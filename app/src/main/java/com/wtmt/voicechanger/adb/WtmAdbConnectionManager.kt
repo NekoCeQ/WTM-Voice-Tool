@@ -104,54 +104,108 @@ class WtmAdbConnectionManager private constructor(
                 error("未检测到本机无线调试服务，请确认已开启「无线调试」并已完成配对")
             }
 
+            var daemonLogTail = ""
             try {
                 val apkPath = appContext.applicationInfo.sourceDir
                     ?: error("无法定位应用 APK 路径")
                 val safeApk = "'" + apkPath.replace("'", "'\\''") + "'"
                 val safeToken = "'" + daemonToken.replace("'", "'\\''") + "'"
+                val logPath = "/data/local/tmp/wtmt_daemon.log"
 
-                // Kill any previous wtmt_adb_daemon and start a clean detached UID-2000 daemon
-                val launchScript = buildString {
-                    append("pkill -f wtmt_adb_daemon 2>/dev/null || true; ")
-                    append("sleep 0.15; ")
-                    append("nohup app_process -Djava.class.path=")
-                    append(safeApk)
+                // Use interactive "shell:" stream to avoid libadb-android one-shot stream close issues
+                // and gracefully handle remote CLSE ("Stream closed") as normal EOF.
+                val startCmd = buildString {
+                    append("pkill -f wtmt_adb_daemon 2>/dev/null || true\n")
+                    append("sleep 0.2\n")
+                    append("export CLASSPATH=").append(safeApk).append("\n")
+                    append("(if command -v setsid >/dev/null 2>&1; then ")
+                    append("setsid app_process -Djava.class.path=").append(safeApk)
                     append(" /system/bin --nice-name=wtmt_adb_daemon ")
-                    append(AdbDaemonMain::class.java.name)
-                    append(" ")
-                    append(daemonPort)
-                    append(" ")
-                    append(safeToken)
-                    append(" >/dev/null 2>&1 </dev/null & ")
-                    append("echo WTMT_LAUNCHED")
+                    append(AdbDaemonMain::class.java.name).append(" ").append(daemonPort).append(" ").append(safeToken)
+                    append("; elif command -v nohup >/dev/null 2>&1; then ")
+                    append("nohup app_process -Djava.class.path=").append(safeApk)
+                    append(" /system/bin --nice-name=wtmt_adb_daemon ")
+                    append(AdbDaemonMain::class.java.name).append(" ").append(daemonPort).append(" ").append(safeToken)
+                    append("; else ")
+                    append("app_process -Djava.class.path=").append(safeApk)
+                    append(" /system/bin --nice-name=wtmt_adb_daemon ")
+                    append(AdbDaemonMain::class.java.name).append(" ").append(daemonPort).append(" ").append(safeToken)
+                    append("; fi) >").append(logPath).append(" 2>&1 </dev/null &\n")
+                    append("sleep 0.4\n")
+                    append("echo WTMT_LAUNCHED\n")
+                    append("exit\n")
                 }
 
-                val stream = openStream("shell:$launchScript")
+                val stream = openStream("shell:")
                 try {
-                    val outText = stream.openInputStream().bufferedReader().use { it.readText() }
-                    if (!outText.contains("WTMT_LAUNCHED") && outText.contains("Exception", ignoreCase = true)) {
-                        error("守护进程启动异常: ${outText.take(200)}")
+                    stream.openOutputStream().apply {
+                        write(startCmd.toByteArray(Charsets.UTF_8))
+                        flush()
+                    }
+                    // Read available output safely; libadb throws IOException("Stream closed") on remote CLSE
+                    val sb = StringBuilder()
+                    val ins = stream.openInputStream()
+                    val buf = ByteArray(4096)
+                    val deadline = System.currentTimeMillis() + 3_000L
+                    while (System.currentTimeMillis() < deadline) {
+                        val readCount = try {
+                            ins.read(buf)
+                        } catch (_: Throwable) {
+                            // Remote adbd closed stream after exit — normal completion
+                            -1
+                        }
+                        if (readCount <= 0) break
+                        sb.append(String(buf, 0, readCount, Charsets.UTF_8))
+                        if (sb.contains("WTMT_LAUNCHED")) break
                     }
                 } finally {
                     runCatching { stream.close() }
                 }
+
+                // Wait up to 4 seconds for the detached daemon to bind 127.0.0.1:daemonPort
+                var pingInfo: DaemonPingInfo? = null
+                repeat(20) {
+                    delay(200L)
+                    val p = client.ping(timeoutMs = 500)
+                    if (p != null) {
+                        pingInfo = p
+                        return@repeat
+                    }
+                }
+
+                if (pingInfo != null) {
+                    return@runCatching pingInfo!!
+                }
+
+                // If daemon did not respond, capture diagnostic log before disconnecting ADB
+                daemonLogTail = runCatching {
+                    val diagStream = openStream("shell:")
+                    try {
+                        diagStream.openOutputStream().apply {
+                            write("cat $logPath 2>/dev/null; echo ''; exit\n".toByteArray(Charsets.UTF_8))
+                            flush()
+                        }
+                        val out = StringBuilder()
+                        val ins = diagStream.openInputStream()
+                        val b = ByteArray(2048)
+                        val tEnd = System.currentTimeMillis() + 1_200L
+                        while (System.currentTimeMillis() < tEnd) {
+                            val r = try { ins.read(b) } catch (_: Throwable) { -1 }
+                            if (r <= 0) break
+                            out.append(String(b, 0, r, Charsets.UTF_8))
+                        }
+                        out.toString().trim().take(240)
+                    } finally {
+                        runCatching { diagStream.close() }
+                    }
+                }.getOrDefault("")
             } finally {
-                // Immediately release ADB TLS session once daemon is spawned
+                // Always release ADB TLS session once activation finishes
                 runCatching { disconnect() }
             }
 
-            // Wait up to 4 seconds for the detached daemon to bind 127.0.0.1:daemonPort
-            var pingInfo: DaemonPingInfo? = null
-            repeat(20) {
-                delay(200L)
-                val p = client.ping(timeoutMs = 500)
-                if (p != null) {
-                    pingInfo = p
-                    return@repeat
-                }
-            }
-
-            pingInfo ?: error("守护进程已发送启动命令但未能在 4 秒内响应，请检查是否已关闭系统省电限制后重试")
+            val logHint = if (daemonLogTail.isNotBlank()) "（日志：$daemonLogTail）" else ""
+            error("守护进程未能响应，请检查是否已关闭系统省电限制后重试$logHint")
         }
     }
 

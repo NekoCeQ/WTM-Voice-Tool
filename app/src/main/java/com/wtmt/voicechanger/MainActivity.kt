@@ -651,32 +651,13 @@ private fun LiquidTopBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "WTMVoiceTool",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
-                    color = WtmColors.TextPrimary
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(ObsidianShapes.Pill)
-                        .background(WtmColors.TechYellow.copy(alpha = 0.14f))
-                        .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.32f), ObsidianShapes.Pill)
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = WtmColors.TechYellow
-                    )
-                }
-            }
+            Text(
+                text = "WTMVoiceTool",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
+                color = WtmColors.TextPrimary
+            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,

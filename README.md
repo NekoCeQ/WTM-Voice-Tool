@@ -1,69 +1,251 @@
-# 战雷手游语音盒 (WTM Voice Tool)
+<div align="center">
 
-专为《战争雷霆手游》(War Thunder Mobile, `com.gaijingames.wtm`) 打造的 Android 原生语音包管理、PC 端游语音包适配转换与 FMOD 自定义语音制作工具。
+# WTMVoiceTool
 
-默认目标音频目录：
+**《战争雷霆手游》(War Thunder Mobile) Android 原生语音包管理、PC 端游适配与 FMOD 自制工坊**
+
+[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20Haze-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
+[![Build](https://img.shields.io/github/actions/workflow/status/NekoQura/WTM-Voice-Tool/build-apk.yml?branch=main&style=flat-square&label=CI%20Build)](https://github.com/NekoQura/WTM-Voice-Tool/actions)
+[![Release](https://img.shields.io/github/v/release/NekoQura/WTM-Voice-Tool?style=flat-square&color=E8A838)](https://github.com/NekoQura/WTM-Voice-Tool/releases)
+
+</div>
+
+---
+
+## 简介
+
+`WTMVoiceTool` 是一款专为 **《战争雷霆手游》（War Thunder Mobile, `com.gaijingames.wtm`）** 设计的 Android 原生语音包工具，集 **防校验热替换启动器**、**PC 端游语音包一键适配**、**FMOD `.bank` 自制语音工坊** 与 **游戏音频目录浏览器** 于一体。
+
+默认管理的游戏音频目录：
+
 ```text
 /storage/emulated/0/Android/data/com.gaijingames.wtm/files/sound/
 ```
 
----
-
-## 核心功能
-
-### 1. 多引擎权限支持（Root + Shizuku + SAF）
-- **Root 模式（`libsu`）**：支持 Magisk / KernelSU / APatch，启用 `FLAG_MOUNT_MASTER` 全局挂载命名空间，写入时自动原子替换并修复权限与 SELinux 上下文。
-- **Shizuku 免 Root 模式**：通过自定义 `UserService`（AIDL + `ParcelFileDescriptor` 流式拷贝），无需 Root 即可在 Android 11–15+ 高速读写 `Android/data/com.gaijingames.wtm/files/sound/`，大体积 `.bank` 文件无 Binder 1MB 限制。
-- **SAF / 直连兜底**：支持系统目录授权（`DocumentFile`）与低版本直连。
-- 默认采用 **自动选择优先级（Root > Shizuku > SAF > 直连）**，也可在「目录与设置」中手动指定引擎或自定义包名/路径。
-
-### 2. 语音包管理与安全替换
-- 支持导入 `.zip` 压缩包、单个/多个 `.bank` 文件、或整个文件夹（自动清理 `sound/mod/` 包装层级并防 Zip Slip）。
-- **首次覆盖自动备份原版**：写入前自动校验哈希并备份原版 `.bank`，支持检测游戏版本更新后的原版文件变化。
-- **防混包热切换 & 一键还原原版**：切换不同语音包时自动清理上一套包的残留文件；随时可一键还原全部原版音频。
-- 内置 **游戏音频目录浏览器**：实时查看手机 `/files/sound/` 下所有文件状态（原版 / 已替换 / 新增），支持提取分享或直接送入自制工坊。
-
-### 3. PC 端游语音包智能适配转换
-- 导入端游 `.zip` 或文件夹，自动剔除 `config.blk`、说明文档等非音频文件，自动校验 FMOD Bank 头部并默认取消勾选不兼容的端游 `masterbank`。
-- **对齐手机真实目录**：读取你手机上 `/files/sound/` 的真实文件列表，自动规范化前导下划线（如 `_crew_dialogs_...` ↔ `crew_dialogs_...`）与国家后缀别名（如 `_en_us` → `_en`、`_ur`/`_su` → `_ru`）。
-- 支持 **语言槽位强制重映射**（如把德系/日系/英系端游语音一键映射到手游中文 `_zh` 槽位）与逐条手动指定目标名。
-
-### 4. 自制工坊（FMOD `.bank` / FSB5 解析与重打包）
-- 直接从手机游戏目录或本地加载任意 `.bank` / `.assets.bank` / `.fsb` 作为模板。
-- 解析 `RIFF/FEV` 结构、`SNDH` 偏移表、`SND ` 数据块及所有 `FSB5` 音频槽位名称、采样率、声道与时长。
-- 内置纯 Kotlin **FADPCM / PCM / IMA-ADPCM** 编解码器与 `MediaCodec` 全格式解码器（支持导入 `.mp3` / `.wav` / `.ogg` / `.m4a` / `.flac` / `.aac`），支持单条试听、导出 WAV、单条替换或**按文件名批量匹配文件夹替换**。
-- 支持重打包输出 **FADPCM（4:1 压缩，手游推荐）** 或 **PCM16（无损高兼容）**，自动更新 `FSB5`、`SND `、`SNDH` 与 `RIFF` 大小并保留原版兼容性哈希。
+> 包名与目标目录均可在应用内「设置」中自定义，以兼容不同区服或测试客户端。
 
 ---
 
-## GitHub Actions 云端打包 APK
+## 核心特性
 
-本项目已配置 `.github/workflows/build-apk.yml`，无需本地安装 Android Studio 或 JDK：
+### 1. 防完整性校验 · 大厅一键热替换
 
-1. 在 GitHub 创建一个新仓库，并将本项目代码推送到 `main` 分支：
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit: WTM Voice Tool"
-   git branch -M main
-   git remote add origin https://github.com/<你的用户名>/<仓库名>.git
-   git push -u origin main
-   ```
-2. 打开仓库的 **Actions** 页面，等待 `Build Android APK` 工作流自动运行完成（自动执行单元测试 + 编译 Debug 与 Release APK）。
-3. 在运行结果页面的 **Artifacts** 区域下载 `WTMVoiceTool-APKs-<run_number>`，解压即可安装 `WTMVoiceTool-release-*.apk`。
-4. 如需自动发布到 GitHub Releases，只需推送一个版本标签：
-   ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
-   ```
-5. （可选）如需使用自定义正式签名密钥打包 Release APK，在仓库 `Settings -> Secrets and variables -> Actions` 中配置以下 4 个 Secret（不配置时将自动回退 Debug 签名，同样可直接安装）：
-   - `KEYSTORE_BASE64`（`.jks` / `.keystore` 文件的 Base64 编码）
-   - `KEYSTORE_PASSWORD`
-   - `KEY_ALIAS`
-   - `KEY_PASSWORD`
+《战争雷霆手游》在启动加载阶段会校验本地音频文件，若在启动前直接修改 `.bank` 文件，客户端会自动下载原版文件将其覆盖。`WTMVoiceTool` 提供全自动的**防校验热替换流程**：
+
+1. **启动前自动确保原版**：点击首页「安全启动战争雷霆」前，自动备份原版音频并确保游戏目录处于原版状态，顺利通过开屏校验。
+2. **边缘自动吸边悬浮胶囊**：进入游戏主大厅后，轻点贴边单按钮「替换语音」即可实时替换（支持拖动并松手自动贴合屏幕左/右边缘，不遮挡按键）。
+3. **静默收起与失败重试**：替换成功后胶囊变绿提示并在 2 秒后自动隐藏；若发生异常则保留重试按钮，随时可一键重试。
+4. **退出游戏自动还原**：后台进程守护检测到游戏退出后，自动将目录还原为原版文件，确保下次启动无感通过校验。
+
+### 2. 多引擎存储权限支持（Root / Shizuku / SAF / Direct）
+
+针对 Android 11–15+ 对 `Android/data` 目录的严格分区存储限制，内置四层存储引擎，默认按 **`Root > Shizuku > SAF > Direct`** 自动选择，也可手动锁定引擎：
+
+| 引擎 | 适用场景 | 核心实现 |
+| :--- | :--- | :--- |
+| **Root** | Magisk / KernelSU / APatch 设备 | 基于 `libsu 6.0.0` + `FLAG_MOUNT_MASTER`，原子替换并自动修复文件权限与 SELinux 上下文 |
+| **Shizuku** | 免 Root（Android 11–15+ 推荐） | 自定义 `UserService`（AIDL）+ `ParcelFileDescriptor` 流式传输，突破 Binder 1MB 限制，高速读写大体积 `.bank` |
+| **SAF** | 支持授权 `Android/data` 的系统 | 基于 `DocumentFile` 树形 URI 读写 |
+| **Direct** | Android 10 及以下或已解除限制的环境 | 标准文件系统直接读写 |
+
+### 3. 语音包管理与智能导入分流
+
+- 支持导入 **`.zip` 压缩包**、**单个/多个 `.bank` 文件** 或 **整个文件夹**，自动剥离 `sound/mod/` 等冗余层级并内置 Zip Slip 安全防护。
+- **智能端游识别**：导入 `.zip` 时自动扫描包内特征（如 `sound/mod/`、`config.blk`、端游命名规则），识别为 PC 端游包时自动弹出底部抽屉一键引导至「PC 适配」。
+- **原版保险箱与防混包切换**：首次替换自动校验 SHA-256 并备份原版；切换不同语音包时自动清理上一套包的残留文件，随时支持一键完整还原原版。
+- **独立游戏文件浏览器**：按「全部 / 仅 `.bank` / 已替换 / 原版」筛选查看手机 `/files/sound/` 目录实时状态，支持单文件提取分享或直接送入自制工坊。
+
+### 4. PC 端游语音包智能适配
+
+- 自动过滤 `config.blk`、说明文档等非音频文件，校验 FMOD Bank 文件头，并默认跳过不兼容移动端的 `masterbank`。
+- **对齐手机真实目录**：直接扫描当前手机 `/files/sound/` 真实文件名，自动处理前导下划线（如 `_crew_dialogs_...` 与 `crew_dialogs_...`）及语言后缀别名（如 `_en_us -> _en`、`_ur/_su -> _ru`）。
+- 支持 **语言槽位一键强制重映射**（例如将任意系别端游语音映射到手游中文 `_zh` 槽位）以及逐条手动指定目标文件名。
+
+### 5. 自制工坊（FMOD `.bank` / FSB5 解析与重打包）
+
+- 直接从手机游戏目录或本地存储加载任意 `.bank` / `.assets.bank` / `.fsb` 作为模板。
+- 纯 Kotlin 解析 `RIFF/FEV` 容器、`SNDH` 偏移表、`SND ` 数据块及所有 `FSB5` 子音频槽位（名称、采样率、声道、编码与时长）。
+- 内置 `MediaCodec` 通用音频解码器（支持导入 `.mp3` / `.wav` / `.ogg` / `.m4a` / `.flac` / `.aac`）与纯 Kotlin **FADPCM / PCM16 / IMA-ADPCM** 编解码器。
+- 支持单条试听、导出 WAV、单条替换或**按文件名批量匹配文件夹替换**，重打包可选 **FADPCM（4:1 压缩，手游推荐）** 或 **PCM16（无损高兼容）**，自动修正 `FSB5` / `SND ` / `SNDH` / `RIFF` 长度与偏移并保留原版兼容哈希。
+
+### 6. 曜石暗黑微光与液态玻璃界面
+
+- 采用 **曜石暗黑微光（Obsidian Pro Audio Glass）** 设计语言，全面屏沉浸（Edge-to-Edge）+ 单手友好的底部抽屉（`ModalBottomSheet`）。
+- 集成 `Haze 1.2.0` 实时背景模糊折射与**悬浮胶囊底栏**（带弹簧物理滑动高亮气泡）。
+- 在 **设置 → 外观与显示** 中提供实时开关，可随时单独开启或关闭「液态玻璃效果」与「悬浮胶囊底栏」（无需重启，兼顾视觉质感与低功耗需求）。
+
+---
+
+## 快速上手
+
+### 环境要求
+
+- **系统版本**：Android 8.0（API 26）及以上（推荐 Android 12+ 以体验硬件加速实时模糊）
+- **文件访问权限**（二选一）：
+  - **免 Root 推荐**：安装并启动 [Shizuku](https://shizuku.rikka.app/)（无线调试即可激活）
+  - **Root 设备**：已安装 Magisk / KernelSU / APatch 并授予超级用户权限
+- **悬浮窗权限**：用于在游戏中显示边缘「替换语音」胶囊（首次启动热替换时会引导开启）
+
+### 下载安装
+
+1. 前往本仓库的 [Releases](https://github.com/NekoQura/WTM-Voice-Tool/releases) 或 [Actions](https://github.com/NekoQura/WTM-Voice-Tool/actions) 页面下载最新的 **`WTMVoiceTool-release-*.apk`**。
+2. 安装后打开应用，按以下 4 步完成替换：
+   1. 在 **设置** 中确认 **Root** 或 **Shizuku** 已显示「就绪」（Shizuku 首次使用点击授权并在 Shizuku 弹窗中允许）。
+   2. 在 **首页** 点击右下角 **「导入」**，导入手游语音包（若是 PC 端游包，按底部提示一键进入 **工坊 → PC 适配** 完成映射保存）。
+   3. 轻点选中语音包，点击顶部主控台的 **「安全启动战争雷霆」**。
+   4. 等待游戏加载并进入 **主大厅界面** 后，点击屏幕边缘的 **「替换语音」** 悬浮胶囊，提示「替换成功」后即可开始游戏。
+
+---
+
+## 常见问题
+
+<details>
+<summary><strong>1. 为什么替换后进游戏语音又变回原版了？</strong></summary>
+
+请勿在启动游戏前直接点击「直接替换」。《战争雷霆手游》开屏会检查资源完整性并重新拉取原版文件。请使用首页的 **「安全启动战争雷霆」**，等待进入**游戏主大厅**后再点击悬浮按钮执行替换。
+
+</details>
+
+<details>
+<summary><strong>2. 免 Root 使用 Shizuku 时没有弹出授权怎么办？</strong></summary>
+
+1. 确认 Shizuku 服务当前处于「正在运行」状态；
+2. 打开 Shizuku 应用 →「已授权应用」列表，确认已开启 **WTMVoiceTool** 的开关；
+3. 返回 WTMVoiceTool「设置」页点击「刷新权限状态」或「请求 Shizuku 授权」。
+
+</details>
+
+<details>
+<summary><strong>3. Android 11 以下或部分机型看不到实时液态玻璃模糊？</strong></summary>
+
+实时背景模糊（RenderEffect）依赖 Android 12（API 31）及以上系统的硬件渲染管线；在 Android 8–11 上会自动优雅降级为高对比度磨砂玻璃样式。你也可以在 **设置 → 外观与显示** 中手动关闭「液态玻璃效果」以换取更低功耗。
+
+</details>
+
+<details>
+<summary><strong>4. Release 版与 Debug 版有什么区别？</strong></summary>
+
+- `WTMVoiceTool-release-*.apk`：正式发布包，包名 `com.wtmt.voicechanger`，使用固定签名，后续版本可直接覆盖升级不丢数据。
+- `WTMVoiceTool-debug-*.apk`：调试构建包，包名 `com.wtmt.voicechanger.debug`，可与正式版并存测试。
+
+</details>
+
+---
+
+## 项目架构
+
+```text
+app/src/main/
+├── aidl/com/wtmt/voicechanger/shizuku/
+│   └── IFileService.aidl              # Shizuku UserService 跨进程文件与进程检测接口
+└── java/com/wtmt/voicechanger/
+    ├── MainActivity.kt                # Edge-to-Edge 主界面、Haze 液态玻璃顶栏与悬浮胶囊底栏
+    ├── WtmVoiceApp.kt                 # Application 单例初始化（Storage / Repository / Config）
+    ├── adapter/
+    │   └── PcVoicePackAdapter.kt      # PC 端游语音包扫描、文件名对齐与语言槽位映射引擎
+    ├── data/
+    │   ├── AppConfig.kt               # 配置持久化（引擎偏好、路径、热替换、外观开关）
+    │   ├── VoicePackModels.kt         # 语音包、原版备份清单与游戏文件状态模型
+    │   └── VoicePackRepository.kt     # 语音包库管理、ZIP/目录导入、安全备份还原与端游侦测
+    ├── fmod/
+    │   ├── FmodModels.kt              # RIFF/FEV 与 FSB5 数据结构定义
+    │   ├── FmodBankParser.kt          # .bank / .fsb 二进制解析器
+    │   ├── FsbAudioCodec.kt           # 纯 Kotlin FADPCM / PCM16 / IMA-ADPCM 编解码与 WAV 封装
+    │   ├── AudioDecoder.kt            # Android MediaCodec 通用音频解码与重采样
+    │   └── FmodBankRepacker.kt        # FSB5 重建与 .bank 无损重打包器
+    ├── service/
+    │   └── HotSwapService.kt          # 前台守护服务、边缘自动吸边悬浮胶囊与退出自动还原
+    ├── shizuku/
+    │   └── ShizukuFileService.kt      # 运行在 Shizuku 特权进程中的流式文件与进程监控服务
+    ├── storage/
+    │   ├── StorageManager.kt          # 多引擎调度与自动降级管理器
+    │   ├── RootStorageProvider.kt     # libsu Root 引擎实现
+    │   ├── ShizukuStorageProvider.kt  # Shizuku UserService + PFD 引擎实现
+    │   ├── SafStorageProvider.kt      # SAF DocumentFile 引擎实现
+    │   └── DirectStorageProvider.kt   # 直连文件系统引擎实现
+    └── ui/
+        ├── MainViewModel.kt           # 统一状态管理与异步任务编排
+        ├── theme/Theme.kt             # 曜石暗黑微光色彩、圆角与排版规范
+        ├── components/CommonComponents.kt # 呼吸流光背景、液态玻璃卡片、分段胶囊与底部抽屉组件
+        └── screens/
+            ├── PacksScreen.kt         # 首页（启动器主控台、语音包列表与智能导入抽屉）
+            ├── PcAdapterScreen.kt     # 工坊 - PC 端游语音包适配页
+            ├── VoiceStudioScreen.kt   # 工坊 - FMOD 自制语音工作台
+            ├── GameFilesScreen.kt     # 独立游戏音频目录浏览器
+            └── SettingsAndFilesScreen.kt # 设置页（外观开关、权限引擎、热替换与备份保险箱）
+```
+
+### 核心技术栈
+
+| 分类 | 技术 / 依赖 | 版本 |
+| :--- | :--- | :--- |
+| 语言与编译 | Kotlin / Android Gradle Plugin / JDK 17 | `2.0.21` / `8.7.3` |
+| UI 框架 | Jetpack Compose BOM / Material 3 | `2024.12.01` |
+| 液态玻璃模糊 | [Haze](https://github.com/chrisbanes/haze) | `1.2.0` |
+| 免 Root 特权 | [Shizuku API & Provider](https://github.com/RikkaApps/Shizuku) | `13.1.5` |
+| Root 引擎 | [libsu](https://github.com/topjohnwu/libsu) | `6.0.0` |
+| 异步与序列化 | Kotlinx Coroutines / Kotlinx Serialization JSON | `1.9.0` / `1.7.3` |
+
+---
+
+## 自行构建
+
+### 方式一：本地构建（Android Studio / CLI）
+
+环境要求：**JDK 17**、**Android SDK 35**。
+
+```bash
+git clone https://github.com/NekoQura/WTM-Voice-Tool.git
+cd WTM-Voice-Tool
+
+# 运行单元测试（FMOD 编解码 / 端游映射引擎）
+./gradlew testDebugUnitTest
+
+# 构建 Debug 与 Release APK
+./gradlew assembleDebug assembleRelease
+```
+
+构建产物位于 `app/build/outputs/apk/`。
+
+### 方式二：GitHub Actions 云端自动打包
+
+本仓库内置 [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml)，Fork 本项目后无需本地环境即可云端构建：
+
+1. 推送代码到 `main` 分支，或在 **Actions** 页面手动触发 `Build Android APK`。
+2. 工作流会自动执行单元测试并打包 `Debug` 与 `Release` APK，完成后在 **Artifacts** 区域下载。
+3. 推送 `v*` 格式标签（如 `git tag v2.1.0 && git push origin v2.1.0`）将自动创建 GitHub Release 并附带 APK。
+4. **（可选）配置固定正式签名**：在仓库 `Settings -> Secrets and variables -> Actions` 中添加以下 4 个 Secret（未配置时自动使用 Debug 签名构建）：
+   - `KEYSTORE_BASE64`：PKCS12 (`.p12` / `.jks`) 签名文件的 Base64 编码
+   - `KEYSTORE_PASSWORD`：Keystore 密码
+   - `KEY_ALIAS`：密钥别名
+   - `KEY_PASSWORD`：密钥密码
+
+> 为兼容 OpenSSL 3.x 生成的 PKCS12 证书与 JDK 17，工作流会在打包前自动标准化证书封装并执行 `keytool` 自检，不改变原有证书指纹。
+
+---
+
+## 参与贡献
+
+欢迎提交 Issue 反馈机型适配、音频映射规则或 Bug，也欢迎直接发起 Pull Request：
+
+1. Fork 本仓库并创建特性分支（`git checkout -b feat/your-feature`）；
+2. 确保现有单元测试通过（`./gradlew testDebugUnitTest`）；
+3. 提交清晰规范的 Commit 信息并发起 Pull Request。
+
+---
+
+## 致谢
+
+- [Shizuku](https://github.com/RikkaApps/Shizuku) — 提供强大的免 Root 系统级 API 能力
+- [libsu](https://github.com/topjohnwu/libsu) — 稳定高效的 Android Root Shell 解决方案
+- [Haze](https://github.com/chrisbanes/haze) — 优雅流畅的 Jetpack Compose 实时背景模糊引擎
 
 ---
 
 ## 免责声明
 
-本工具仅用于本地音频文件管理、格式研究与个人学习交流，不修改游戏可执行代码或内存数据。修改客户端资源可能受游戏官方校验或协议限制，请自行评估风险并做好备份。
+1. 本项目仅用于本地音频资源文件管理、FMOD 音频格式技术研究与个人学习交流，**不修改任何游戏可执行代码、内存数据或网络通信**。
+2. *War Thunder* 及 *War Thunder Mobile* 均为 Gaijin Entertainment 的注册商标，本项目与官方无任何关联。
+3. 修改游戏客户端本地资源可能受游戏官方协议或完整性校验机制限制，请自行评估使用风险并妥善备份原版文件，开发者不对使用本工具产生的任何后果承担责任。

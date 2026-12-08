@@ -1034,7 +1034,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (activeBlockMode == Fsb5Mode.VORBIS) {
                         FsbVorbisRebuilder.ensureLoaded(app)
                         val tmpOgg = File(app.cacheDir, "repack_vorbis_${System.nanoTime()}.ogg")
-                        { sampleInfo, rawBytes ->
+                        val decoder: (Fsb5SampleInfo, ByteArray) -> DecodedAudio? = { sampleInfo, rawBytes ->
                             runCatching {
                                 val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sampleInfo, rawBytes).getOrThrow()
                                 tmpOgg.writeBytes(ogg)
@@ -1043,6 +1043,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 tmpOgg.delete()
                             }.getOrNull()
                         }
+                        decoder
                     } else null
 
                 FmodBankRepacker.repackBank(

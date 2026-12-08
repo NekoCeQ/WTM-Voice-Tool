@@ -1,0 +1,74 @@
+package com.wtmt.voicechanger
+
+import com.wtmt.voicechanger.adapter.LanguageTarget
+import com.wtmt.voicechanger.adapter.MatchConfidence
+import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
+import com.wtmt.voicechanger.data.VoicePackRepository
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.io.File
+
+class PcAdapterAndPathTest {
+
+    private val sampleInstalledWtmBanks = listOf(
+        "crew_dialogs_ground_zh.assets.bank",
+        "crew_dialogs_ground_en.assets.bank",
+        "crew_dialogs_ground_ru.assets.bank",
+        "crew_dialogs_naval_zh.assets.bank",
+        "crew_dialogs_common_zh.assets.bank"
+    )
+
+    @Test
+    fun matchesLeadingUnderscoreAndLanguageAliasesAutomatically() {
+        val m1 = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_ground_zh.assets.bank",
+            installedGameBanks = sampleInstalledWtmBanks,
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        assertEquals("crew_dialogs_ground_zh.assets.bank", m1.targetRelativePath)
+        assertEquals(MatchConfidence.NORMALIZED, m1.confidence)
+
+        val m2 = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_ground_en_us.assets.bank",
+            installedGameBanks = sampleInstalledWtmBanks,
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        assertEquals("crew_dialogs_ground_en.assets.bank", m2.targetRelativePath)
+        assertEquals(MatchConfidence.NORMALIZED, m2.confidence)
+
+        val m3 = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_ground_ur.assets.bank",
+            installedGameBanks = sampleInstalledWtmBanks,
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        assertEquals("crew_dialogs_ground_ru.assets.bank", m3.targetRelativePath)
+        assertEquals(MatchConfidence.NORMALIZED, m3.confidence)
+    }
+
+    @Test
+    fun remapsForeignPcVoicePackToChineseSlot() {
+        val remapped = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_ground_de.assets.bank",
+            installedGameBanks = sampleInstalledWtmBanks,
+            languageTarget = LanguageTarget.ZH
+        )
+        assertEquals("crew_dialogs_ground_zh.assets.bank", remapped.targetRelativePath)
+        assertEquals(MatchConfidence.LANGUAGE_REMAPPED, remapped.confidence)
+    }
+
+    @Test
+    fun normalizesNestedSoundModZipPaths() {
+        val dummy1 = File("a.bank")
+        val dummy2 = File("b.bank")
+        val normalized = VoicePackRepository.normalizeRelativePaths(
+            listOf(
+                "GuP_VoicePack/sound/mod/crew_dialogs_ground_zh.assets.bank" to dummy1,
+                "GuP_VoicePack/sound/mod/crew_dialogs_naval_zh.assets.bank" to dummy2
+            )
+        )
+        assertEquals(
+            setOf("crew_dialogs_ground_zh.assets.bank", "crew_dialogs_naval_zh.assets.bank"),
+            normalized.keys
+        )
+    }
+}

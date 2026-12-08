@@ -1,0 +1,633 @@
+package com.wtmt.voicechanger.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
+import com.wtmt.voicechanger.fmod.FmodBankParser
+import com.wtmt.voicechanger.storage.GameFileEntry
+import com.wtmt.voicechanger.storage.StorageManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+class VoicePackRepository(
+    private val context: Context,
+    private val configStore: ConfigStore,
+    private val storageManager: StorageManager
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        prettyPrint = true
+        encodeDefaults = true
+    }
+
+    private val packsRoot = File(context.filesDir, "packs").apply { mkdirs() }
+    private val backupRoot = File(context.filesDir, "backups/original").apply { mkdirs() }
+    private val backupManifestFile = File(context.filesDir, "backups/manifest.json")
+    private val exportsRoot = File(context.filesDir, "exports").apply { mkdirs() }
+
+    private val _packs = MutableStateFlow<List<VoicePack>>(emptyList())
+    val packs: StateFlow<List<VoicePack>> = _packs.asStateFlow()
+
+    private val _backupManifest = MutableStateFlow(BackupManifest())
+    val backupManifest: StateFlow<BackupManifest> = _backupManifest.asStateFlow()
+
+    suspend fun reloadAll() = withContext(Dispatchers.IO) {
+        _packs.value = readPacksFromDisk()
+        _backupManifest.value = readBackupManifest()
+    }
+
+    private fun readPacksFromDisk(): List<VoicePack> {
+        val dirs = packsRoot.listFiles()?.filter { it.isDirectory } ?: return emptyList()
+        return dirs.mapNotNull { dir ->
+            val mf = File(dir, "manifest.json")
+            if (!mf.exists()) return@mapNotNull null
+            runCatching { json.decodeFromString<VoicePack>(mf.readText()) }.getOrNull()
+        }.sortedByDescending { it.createdAt }
+    }
+
+    private fun readBackupManifest(): BackupManifest {
+        if (!backupManifestFile.exists()) return BackupManifest()
+        return runCatching {
+            json.decodeFromString<BackupManifest>(backupManifestFile.readText())
+        }.getOrDefault(BackupManifest())
+    }
+
+    private fun saveBackupManifest(manifest: BackupManifest) {
+        backupManifestFile.parentFile?.mkdirs()
+        backupManifestFile.writeText(json.encodeToString(manifest))
+        _backupManifest.value = manifest
+    }
+
+    fun getPackFile(packId: String, relativePath: String): File {
+        return File(File(packsRoot, "$packId/files"), relativePath)
+    }
+
+    suspend fun importFromZipUri(
+        uri: Uri,
+        customName: String? = null,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<VoicePack> = withContext(Dispatchers.IO) {
+        runCatching {
+            val displayName = queryDisplayName(uri) ?: "导入语音包.zip"
+            val packName = customName?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: displayName.substringBeforeLast('.').ifBlank { "未命名语音包" }
+
+            val stagingDir = File(context.cacheDir, "zip_import_${System.nanoTime()}").apply { mkdirs() }
+            try {
+                onProgress(0.1f, "正在解压语音包...")
+                val extracted = mutableListOf<Pair<String, File>>()
+                val ins = context.contentResolver.openInputStream(uri)
+                    ?: error("无法打开所选 ZIP 文件")
+
+                ins.use { rawIn ->
+                    ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
+                        val canonicalRoot = stagingDir.canonicalPath + File.separator
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val entry = zis.nextEntry ?: break
+                            if (entry.isDirectory) {
+                                zis.closeEntry()
+                                continue
+                            }
+                            val normName = entry.name.replace('\\', '/').trimStart('/')
+                            if (normName.isBlank() || normName.contains("__MACOSX/") || normName.endsWith(".DS_Store")) {
+                                zis.closeEntry()
+                                continue
+                            }
+                            val outFile = File(stagingDir, normName)
+                            if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
+                                error("ZIP 中存在非法路径穿越条目: $normName")
+                            }
+                            outFile.parentFile?.mkdirs()
+                            FileOutputStream(outFile).use { fos ->
+                                while (true) {
+                                    val r = zis.read(buf)
+                                    if (r <= 0) break
+                                    fos.write(buf, 0, r)
+                                }
+                            }
+                            extracted.add(normName to outFile)
+                            zis.closeEntry()
+                        }
+                    }
+                }
+
+                if (extracted.isEmpty()) error("ZIP 压缩包内没有可用文件")
+
+                // Prefer .bank / .fsb files if present, otherwise include all files
+                val bankOnly = extracted.filter { (path, _) ->
+                    val lower = path.lowercase()
+                    lower.endsWith(".bank") || lower.endsWith(".fsb")
+                }
+                val selected = bankOnly.ifEmpty { extracted }
+                val normalizedMap = normalizeRelativePaths(selected)
+
+                onProgress(0.55f, "正在校验与写入语音包库...")
+                createPackFromStagedFiles(
+                    name = packName,
+                    author = "本地导入",
+                    description = "从 $displayName 导入 (${normalizedMap.size} 个文件)",
+                    sourceType = PackSourceType.MOBILE_IMPORT,
+                    stagedMap = normalizedMap,
+                    onProgress = { p, msg -> onProgress(0.55f + p * 0.45f, msg) }
+                ).getOrThrow()
+            } finally {
+                stagingDir.deleteRecursively()
+            }
+        }
+    }
+
+    suspend fun importFromBankUris(
+        uris: List<Uri>,
+        packName: String,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<VoicePack> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(uris.isNotEmpty()) { "未选择任何文件" }
+            val stagingDir = File(context.cacheDir, "bank_import_${System.nanoTime()}").apply { mkdirs() }
+            try {
+                val stagedMap = linkedMapOf<String, File>()
+                uris.forEachIndexed { idx, uri ->
+                    onProgress(0.5f * idx / uris.size, "正在读取文件 ${idx + 1}/${uris.size}...")
+                    val fileName = queryDisplayName(uri) ?: "voice_${idx + 1}.bank"
+                    val outFile = File(stagingDir, fileName)
+                    val ins = context.contentResolver.openInputStream(uri)
+                        ?: error("无法读取文件: $fileName")
+                    ins.use { input ->
+                        FileOutputStream(outFile).use { output ->
+                            input.copyTo(output, 64 * 1024)
+                        }
+                    }
+                    stagedMap[fileName] = outFile
+                }
+
+                createPackFromStagedFiles(
+                    name = packName.trim().ifEmpty { "自定义 Bank 语音包" },
+                    author = "本地导入",
+                    description = "直接导入 ${stagedMap.size} 个音频 Bank 文件",
+                    sourceType = PackSourceType.MOBILE_IMPORT,
+                    stagedMap = stagedMap,
+                    onProgress = { p, msg -> onProgress(0.5f + p * 0.5f, msg) }
+                ).getOrThrow()
+            } finally {
+                stagingDir.deleteRecursively()
+            }
+        }
+    }
+
+    suspend fun importFromFolderUri(
+        treeUri: Uri,
+        customName: String? = null,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<VoicePack> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
+                ?: error("无法访问所选文件夹")
+            val packName = customName?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: rootDoc.name ?: "文件夹语音包"
+
+            val stagingDir = File(context.cacheDir, "folder_import_${System.nanoTime()}").apply { mkdirs() }
+            try {
+                val collected = mutableListOf<Pair<String, File>>()
+                fun walk(doc: DocumentFile, prefix: String) {
+                    for (child in doc.listFiles()) {
+                        val name = child.name ?: continue
+                        val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                        if (child.isDirectory) {
+                            walk(child, rel)
+                        } else if (child.isFile) {
+                            val outFile = File(stagingDir, rel)
+                            outFile.parentFile?.mkdirs()
+                            context.contentResolver.openInputStream(child.uri)?.use { input ->
+                                FileOutputStream(outFile).use { output ->
+                                    input.copyTo(output, 64 * 1024)
+                                }
+                            }
+                            if (outFile.exists()) collected.add(rel to outFile)
+                        }
+                    }
+                }
+                onProgress(0.15f, "正在扫描并复制文件夹...")
+                walk(rootDoc, "")
+                if (collected.isEmpty()) error("文件夹内没有找到文件")
+
+                val bankOnly = collected.filter { (p, _) ->
+                    val l = p.lowercase()
+                    l.endsWith(".bank") || l.endsWith(".fsb")
+                }
+                val normalized = normalizeRelativePaths(bankOnly.ifEmpty { collected })
+
+                createPackFromStagedFiles(
+                    name = packName,
+                    author = "本地文件夹",
+                    description = "从文件夹导入 ${normalized.size} 个文件",
+                    sourceType = PackSourceType.MOBILE_IMPORT,
+                    stagedMap = normalized,
+                    onProgress = { p, msg -> onProgress(0.5f + p * 0.5f, msg) }
+                ).getOrThrow()
+            } finally {
+                stagingDir.deleteRecursively()
+            }
+        }
+    }
+
+    suspend fun createPackFromStagedFiles(
+        name: String,
+        author: String,
+        description: String,
+        sourceType: PackSourceType,
+        stagedMap: Map<String, File>,
+        version: String = "1.0",
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<VoicePack> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(stagedMap.isNotEmpty()) { "语音包没有任何文件" }
+            val packId = UUID.randomUUID().toString().take(12)
+            val packDir = File(packsRoot, packId)
+            val filesDir = File(packDir, "files").apply { mkdirs() }
+
+            val packFiles = mutableListOf<VoicePackFile>()
+            var totalSize = 0L
+            val entries = stagedMap.entries.toList()
+
+            entries.forEachIndexed { idx, (rawRel, srcFile) ->
+                val rel = rawRel.replace('\\', '/').trimStart('/')
+                onProgress(idx.toFloat() / entries.size, "处理 ${rel.substringAfterLast('/')}...")
+                val dest = File(filesDir, rel)
+                dest.parentFile?.mkdirs()
+                srcFile.copyTo(dest, overwrite = true)
+
+                val sha = computeFileSha256(dest)
+                val parsed = FmodBankParser.parse(dest).getOrNull()
+                val summary = parsed?.summaryLine() ?: "普通文件"
+                val valid = parsed?.isValidFmodFile == true
+
+                packFiles.add(
+                    VoicePackFile(
+                        relativePath = rel,
+                        size = dest.length(),
+                        sha256 = sha,
+                        fmodSummary = summary,
+                        isFmodValid = valid
+                    )
+                )
+                totalSize += dest.length()
+            }
+
+            val pack = VoicePack(
+                id = packId,
+                name = name.trim().ifEmpty { "未命名语音包" },
+                author = author.trim().ifEmpty { "未知作者" },
+                version = version.trim().ifEmpty { "1.0" },
+                description = description.trim(),
+                sourceType = sourceType,
+                createdAt = System.currentTimeMillis(),
+                totalSize = totalSize,
+                files = packFiles.sortedBy { it.relativePath.lowercase() }
+            )
+
+            File(packDir, "manifest.json").writeText(json.encodeToString(pack))
+            _packs.value = readPacksFromDisk()
+            onProgress(1f, "导入完成")
+            pack
+        }
+    }
+
+    suspend fun updatePackMetadata(
+        packId: String,
+        name: String,
+        author: String,
+        version: String,
+        description: String
+    ): Result<VoicePack> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pack = _packs.value.firstOrNull { it.id == packId }
+                ?: error("找不到语音包: $packId")
+            val updated = pack.copy(
+                name = name.trim().ifEmpty { pack.name },
+                author = author.trim().ifEmpty { "未知作者" },
+                version = version.trim().ifEmpty { "1.0" },
+                description = description.trim()
+            )
+            File(File(packsRoot, packId), "manifest.json").writeText(json.encodeToString(updated))
+            _packs.value = readPacksFromDisk()
+            updated
+        }
+    }
+
+    suspend fun deletePack(packId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(packsRoot, packId)
+            if (dir.exists()) dir.deleteRecursively()
+            if (configStore.current.activePackId == packId) {
+                configStore.update { it.copy(activePackId = null) }
+            }
+            _packs.value = readPacksFromDisk()
+        }
+    }
+
+    suspend fun exportPackToZip(packId: String): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pack = _packs.value.firstOrNull { it.id == packId }
+                ?: error("找不到语音包")
+            val safeName = pack.name.replace(Regex("[^a-zA-Z0-9_\\-\\u4e00-\\u9fa5]"), "_")
+            val outZip = File(exportsRoot, "${safeName}_wtm.zip")
+            outZip.parentFile?.mkdirs()
+
+            ZipOutputStream(FileOutputStream(outZip)).use { zos ->
+                for (pf in pack.files) {
+                    val f = getPackFile(packId, pf.relativePath)
+                    if (!f.exists()) continue
+                    zos.putNextEntry(ZipEntry(pf.relativePath))
+                    FileInputStream(f).use { it.copyTo(zos, 64 * 1024) }
+                    zos.closeEntry()
+                }
+            }
+            outZip
+        }
+    }
+
+    /**
+     * Applies a voice pack to /storage/emulated/0/Android/data/<pkg>/<soundSubPath>.
+     * Automatically cleans files from previously applied pack and safely backs up originals first.
+     */
+    suspend fun applyPack(
+        packId: String,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<ApplyPackResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pack = _packs.value.firstOrNull { it.id == packId }
+                ?: error("找不到目标语音包")
+            val provider = storageManager.requireActiveProvider().getOrThrow()
+            val cfg = configStore.current
+            val targetRoot = cfg.resolvedSoundDir.trimEnd('/')
+
+            provider.ensureDirectory(targetRoot).getOrThrow()
+
+            val currentManifest = readBackupManifest()
+            val updatedEntries = currentManifest.entries.toMutableMap()
+            val updatedAdded = currentManifest.addedFiles.toMutableSet()
+            val updatedInstalled = currentManifest.installedFileHashes.toMutableMap()
+
+            val newPackRelPaths = pack.files.map { it.relativePath }.toSet()
+            var cleanedOldCount = 0
+
+            // 1. Clean/restore any previously installed pack files that are NOT in the new pack
+            val staleRelPaths = updatedInstalled.keys.filter { it !in newPackRelPaths }
+            staleRelPaths.forEachIndexed { idx, rel ->
+                onProgress(0.05f + 0.15f * (idx.toFloat() / maxOf(1, staleRelPaths.size)), "清理旧语音包残留: $rel")
+                val gamePath = "$targetRoot/$rel"
+                val backupEntry = updatedEntries[rel]
+                val backupFile = File(backupRoot, rel)
+                if (backupEntry != null && backupFile.exists()) {
+                    provider.copyToGame(backupFile, gamePath).getOrThrow()
+                    cleanedOldCount++
+                } else if (rel in updatedAdded) {
+                    provider.deleteGameFile(gamePath)
+                    updatedAdded.remove(rel)
+                    cleanedOldCount++
+                }
+                updatedInstalled.remove(rel)
+            }
+
+            // 2. Backup original files & copy new pack files
+            var backedUpCount = 0
+            var replacedCount = 0
+
+            pack.files.forEachIndexed { idx, pf ->
+                val baseP = 0.20f + 0.75f * (idx.toFloat() / maxOf(1, pack.files.size))
+                val gamePath = "$targetRoot/${pf.relativePath}"
+                val localPackFile = getPackFile(pack.id, pf.relativePath)
+                require(localPackFile.exists()) { "本地语音包文件缺失: ${pf.relativePath}" }
+
+                val existsInGame = provider.exists(gamePath)
+                if (cfg.autoBackupBeforeApply && existsInGame) {
+                    val existingBackup = updatedEntries[pf.relativePath]
+                    val existingBackupFile = File(backupRoot, pf.relativePath)
+                    val shouldBackup = if (existingBackup == null || !existingBackupFile.exists()) {
+                        true
+                    } else {
+                        // Detect if game updated the file since our last install
+                        val currentGameHash = provider.computeSha256(gamePath).getOrNull()
+                        val knownModHash = updatedInstalled[pf.relativePath]
+                        currentGameHash != null &&
+                            currentGameHash != existingBackup.originalSha256 &&
+                            currentGameHash != knownModHash
+                    }
+
+                    if (shouldBackup) {
+                        onProgress(baseP, "备份原版: ${pf.relativePath}")
+                        val backupDest = File(backupRoot, pf.relativePath)
+                        provider.copyFromGame(gamePath, backupDest).getOrThrow()
+                        val origHash = computeFileSha256(backupDest)
+                        updatedEntries[pf.relativePath] = BackupEntry(
+                            relativePath = pf.relativePath,
+                            originalSha256 = origHash,
+                            originalSize = backupDest.length(),
+                            backedUpAt = System.currentTimeMillis()
+                        )
+                        updatedAdded.remove(pf.relativePath)
+                        backedUpCount++
+                    }
+                } else if (!existsInGame && pf.relativePath !in updatedEntries) {
+                    updatedAdded.add(pf.relativePath)
+                }
+
+                onProgress(baseP + 0.02f, "写入语音: ${pf.relativePath}")
+                provider.copyToGame(localPackFile, gamePath).getOrThrow()
+                updatedInstalled[pf.relativePath] = pf.sha256
+                replacedCount++
+            }
+
+            saveBackupManifest(
+                BackupManifest(
+                    entries = updatedEntries,
+                    addedFiles = updatedAdded,
+                    installedFileHashes = updatedInstalled
+                )
+            )
+            configStore.update { it.copy(activePackId = pack.id) }
+            onProgress(1f, "语音包应用完成")
+
+            ApplyPackResult(
+                packName = pack.name,
+                replacedCount = replacedCount,
+                backedUpCount = backedUpCount,
+                cleanedOldCount = cleanedOldCount
+            )
+        }
+    }
+
+    suspend fun restoreOriginal(
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<RestoreOriginalResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val provider = storageManager.requireActiveProvider().getOrThrow()
+            val targetRoot = configStore.current.resolvedSoundDir.trimEnd('/')
+            val manifest = readBackupManifest()
+
+            val entriesToRestore = manifest.entries.values.toList()
+            val addedToDelete = manifest.addedFiles.toList()
+            val totalOps = maxOf(1, entriesToRestore.size + addedToDelete.size)
+            var done = 0
+            var restoredCount = 0
+            var deletedAddedCount = 0
+
+            for (entry in entriesToRestore) {
+                onProgress(done.toFloat() / totalOps, "还原原版: ${entry.relativePath}")
+                val backupFile = File(backupRoot, entry.relativePath)
+                if (backupFile.exists()) {
+                    provider.copyToGame(backupFile, "$targetRoot/${entry.relativePath}").getOrThrow()
+                    restoredCount++
+                }
+                done++
+            }
+
+            for (rel in addedToDelete) {
+                onProgress(done.toFloat() / totalOps, "清理新增文件: $rel")
+                val gamePath = "$targetRoot/$rel"
+                if (provider.exists(gamePath)) {
+                    provider.deleteGameFile(gamePath).getOrThrow()
+                    deletedAddedCount++
+                }
+                done++
+            }
+
+            // Preserve backup files on disk so user stays protected, clear active mod tracking
+            saveBackupManifest(
+                manifest.copy(
+                    addedFiles = emptySet(),
+                    installedFileHashes = emptyMap()
+                )
+            )
+            configStore.update { it.copy(activePackId = null) }
+            onProgress(1f, "已还原为原版语音")
+
+            RestoreOriginalResult(
+                restoredCount = restoredCount,
+                deletedAddedCount = deletedAddedCount
+            )
+        }
+    }
+
+    suspend fun clearBackupVault(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (backupRoot.exists()) backupRoot.deleteRecursively()
+            backupRoot.mkdirs()
+            saveBackupManifest(BackupManifest())
+            configStore.update { it.copy(activePackId = null) }
+        }
+    }
+
+    suspend fun scanGameSoundDir(): Result<List<GameSoundItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val provider = storageManager.requireActiveProvider().getOrThrow()
+            val targetRoot = configStore.current.resolvedSoundDir.trimEnd('/')
+            val entries = provider.listFiles(targetRoot, recursive = true).getOrThrow()
+            val manifest = readBackupManifest()
+
+            entries.filter { !it.isDirectory }.map { entry ->
+                val rel = entry.relativePath
+                val hasBackup = rel in manifest.entries && File(backupRoot, rel).exists()
+                val status = when {
+                    rel in manifest.addedFiles -> GameFileStatus.ADDED
+                    rel in manifest.installedFileHashes -> GameFileStatus.MODDED
+                    hasBackup -> GameFileStatus.ORIGINAL
+                    entry.name.endsWith(".bank", ignoreCase = true) -> GameFileStatus.ORIGINAL
+                    else -> GameFileStatus.UNKNOWN
+                }
+                GameSoundItem(entry = entry, status = status, hasBackup = hasBackup)
+            }
+        }
+    }
+
+    suspend fun extractGameFileToLocal(entry: GameFileEntry, destFile: File): Result<File> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val provider = storageManager.requireActiveProvider().getOrThrow()
+                provider.copyFromGame(entry.absolutePath, destFile).getOrThrow()
+                destFile
+            }
+        }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    companion object {
+        fun computeFileSha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val r = input.read(buf)
+                    if (r <= 0) break
+                    digest.update(buf, 0, r)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * Strips common wrapper prefixes (e.g. MyPack/sound/mod/foo.bank -> foo.bank)
+         * so extracted voice packs align cleanly with /files/sound/.
+         */
+        fun normalizeRelativePaths(items: List<Pair<String, File>>): Map<String, File> {
+            if (items.isEmpty()) return emptyMap()
+            val cleaned = items.map { (p, f) -> p.replace('\\', '/').trim('/') to f }
+
+            // First strip any ".../sound/mod/" or ".../sound/" or "mod/" prefix
+            val strippedSound = cleaned.map { (path, file) ->
+                val lower = path.lowercase()
+                val newPath = when {
+                    lower.contains("/sound/mod/") -> path.substring(lower.indexOf("/sound/mod/") + "/sound/mod/".length)
+                    lower.startsWith("sound/mod/") -> path.substring("sound/mod/".length)
+                    lower.contains("/sound/") -> path.substring(lower.indexOf("/sound/") + "/sound/".length)
+                    lower.startsWith("sound/") -> path.substring("sound/".length)
+                    lower.startsWith("mod/") -> path.substring("mod/".length)
+                    else -> path
+                }
+                newPath to file
+            }
+
+            // If every path still shares a single top-level directory, strip that common wrapper folder
+            val allHaveSlash = strippedSound.all { it.first.contains('/') }
+            val finalPairs = if (allHaveSlash) {
+                val firstSeg = strippedSound.first().first.substringBefore('/')
+                if (strippedSound.all { it.first.startsWith("$firstSeg/") }) {
+                    strippedSound.map { (p, f) -> p.removePrefix("$firstSeg/") to f }
+                } else {
+                    strippedSound
+                }
+            } else {
+                strippedSound
+            }
+
+            val result = linkedMapOf<String, File>()
+            for ((rel, file) in finalPairs) {
+                val safeRel = rel.trimStart('/').ifBlank { file.name }
+                result[safeRel] = file
+            }
+            return result
+        }
+    }
+}

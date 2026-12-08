@@ -1,0 +1,796 @@
+package com.wtmt.voicechanger.ui
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.wtmt.voicechanger.WtmVoiceApp
+import com.wtmt.voicechanger.adapter.LanguageTarget
+import com.wtmt.voicechanger.adapter.PcAdaptSession
+import com.wtmt.voicechanger.data.AppConfig
+import com.wtmt.voicechanger.data.BackupManifest
+import com.wtmt.voicechanger.data.GameSoundItem
+import com.wtmt.voicechanger.data.PackSourceType
+import com.wtmt.voicechanger.data.VoicePack
+import com.wtmt.voicechanger.fmod.AudioDecoder
+import com.wtmt.voicechanger.fmod.AudioPreviewPlayer
+import com.wtmt.voicechanger.fmod.DecodedAudio
+import com.wtmt.voicechanger.fmod.FmodBankInfo
+import com.wtmt.voicechanger.fmod.FmodBankParser
+import com.wtmt.voicechanger.fmod.FmodBankRepacker
+import com.wtmt.voicechanger.fmod.Fsb5ContainerInfo
+import com.wtmt.voicechanger.fmod.Fsb5Mode
+import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.FsbAudioCodec
+import com.wtmt.voicechanger.storage.AccessMode
+import com.wtmt.voicechanger.storage.GameFileEntry
+import com.wtmt.voicechanger.storage.StorageOverview
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+
+enum class AppTab(val label: String) {
+    PACKS("语音包"),
+    PC_ADAPTER("PC 适配"),
+    STUDIO("自制工坊"),
+    SETTINGS("目录与设置")
+}
+
+data class BusyTask(
+    val title: String,
+    val message: String,
+    val progress: Float = -1f
+)
+
+data class ReplacedSlotAudio(
+    val sourceFileName: String,
+    val audio: DecodedAudio
+)
+
+data class StudioState(
+    val sourceFile: File? = null,
+    val targetBankRelativePath: String = "",
+    val bankInfo: FmodBankInfo? = null,
+    val selectedBlockIndex: Int = 0,
+    val replacements: Map<Int, ReplacedSlotAudio> = emptyMap(),
+    val outputMode: Fsb5Mode = Fsb5Mode.FADPCM,
+    val playingSlotIndex: Int? = null,
+    val searchQuery: String = ""
+) {
+    val activeBlock: Fsb5ContainerInfo?
+        get() = bankInfo?.fsb5Blocks?.getOrNull(selectedBlockIndex)
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as WtmVoiceApp
+    private val configStore = app.configStore
+    private val storageManager = app.storageManager
+    private val repository = app.voicePackRepository
+    private val pcAdapter = app.pcVoicePackAdapter
+    private val previewPlayer = AudioPreviewPlayer()
+
+    val config: StateFlow<AppConfig> = configStore.config
+    val storageOverview: StateFlow<StorageOverview> = storageManager.overview
+    val packs: StateFlow<List<VoicePack>> = repository.packs
+    val backupManifest: StateFlow<BackupManifest> = repository.backupManifest
+
+    private val _selectedTab = MutableStateFlow(AppTab.PACKS)
+    val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
+
+    private val _gameFiles = MutableStateFlow<List<GameSoundItem>>(emptyList())
+    val gameFiles: StateFlow<List<GameSoundItem>> = _gameFiles.asStateFlow()
+
+    private val _isScanningGameDir = MutableStateFlow(false)
+    val isScanningGameDir: StateFlow<Boolean> = _isScanningGameDir.asStateFlow()
+
+    private val _pcSession = MutableStateFlow<PcAdaptSession?>(null)
+    val pcSession: StateFlow<PcAdaptSession?> = _pcSession.asStateFlow()
+
+    private val _studioState = MutableStateFlow(StudioState())
+    val studioState: StateFlow<StudioState> = _studioState.asStateFlow()
+
+    private val _busyTask = MutableStateFlow<BusyTask?>(null)
+    val busyTask: StateFlow<BusyTask?> = _busyTask.asStateFlow()
+
+    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _shareFileEvent = MutableSharedFlow<Pair<File, String>>(extraBufferCapacity = 4)
+    val shareFileEvent: SharedFlow<Pair<File, String>> = _shareFileEvent.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.reloadAll()
+            refreshStorageAndGameDir()
+        }
+    }
+
+    fun selectTab(tab: AppTab) {
+        _selectedTab.value = tab
+    }
+
+    private fun toast(msg: String) {
+        _snackbarEvents.tryEmit(msg)
+    }
+
+    // ==================== Storage & Permissions ====================
+
+    fun refreshStorageAndGameDir() {
+        viewModelScope.launch {
+            val overview = storageManager.refreshStatuses()
+            if (overview.isReady) {
+                scanGameSoundDir(silent = true)
+            } else {
+                _gameFiles.value = emptyList()
+            }
+        }
+    }
+
+    fun requestRootAccess() {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("检测 Root 权限", "正在请求 su 授权，请在弹窗中允许...")
+            val overview = storageManager.requestRootAndRefresh()
+            _busyTask.value = null
+            if (overview.statuses[AccessMode.ROOT]?.isReady == true) {
+                toast("Root 权限已获取")
+                scanGameSoundDir(silent = true)
+            } else {
+                toast(overview.statuses[AccessMode.ROOT]?.message ?: "Root 授权失败")
+            }
+        }
+    }
+
+    fun requestShizukuPermission() {
+        storageManager.requestShizukuPermission()
+    }
+
+    fun onSafTreeGranted(uri: Uri) {
+        runCatching {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            app.contentResolver.takePersistableUriPermission(uri, flags)
+        }
+        configStore.update { it.copy(safTreeUri = uri.toString()) }
+        refreshStorageAndGameDir()
+        toast("已保存 SAF 目录授权")
+    }
+
+    fun setPreferredAccessMode(mode: AccessMode) {
+        configStore.update { it.copy(preferredAccessMode = mode) }
+        refreshStorageAndGameDir()
+    }
+
+    fun updateGamePathConfig(packageName: String, soundSubPath: String, customOverride: String) {
+        configStore.update {
+            it.copy(
+                packageName = packageName.trim().ifEmpty { AppConfig.DEFAULT_PACKAGE_NAME },
+                soundSubPath = soundSubPath.trim().trim('/'),
+                customSoundRootOverride = customOverride.trim().ifEmpty { null }
+            )
+        }
+        refreshStorageAndGameDir()
+        toast("目标路径已更新")
+    }
+
+    fun resetGamePathToDefault() {
+        configStore.update {
+            it.copy(
+                packageName = AppConfig.DEFAULT_PACKAGE_NAME,
+                soundSubPath = AppConfig.DEFAULT_SOUND_SUB_PATH,
+                customSoundRootOverride = null
+            )
+        }
+        refreshStorageAndGameDir()
+        toast("已恢复默认路径: ${AppConfig.DEFAULT_SOUND_DIR}")
+    }
+
+    fun setAutoBackup(enabled: Boolean) {
+        configStore.update { it.copy(autoBackupBeforeApply = enabled) }
+    }
+
+    fun scanGameSoundDir(silent: Boolean = false) {
+        viewModelScope.launch {
+            _isScanningGameDir.value = true
+            val res = repository.scanGameSoundDir()
+            _isScanningGameDir.value = false
+            res.onSuccess { items ->
+                _gameFiles.value = items
+                if (!silent) toast("扫描完成：共 ${items.size} 个文件")
+            }.onFailure { err ->
+                if (!silent) toast("扫描目录失败: ${err.message}")
+            }
+        }
+    }
+
+    // ==================== Voice Packs ====================
+
+    fun importZipPack(uri: Uri) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("导入语音包", "正在解析 ZIP 文件...", 0f)
+            val res = repository.importFromZipUri(uri) { p, msg ->
+                _busyTask.value = BusyTask("导入语音包", msg, p)
+            }
+            _busyTask.value = null
+            res.onSuccess { pack ->
+                toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
+            }.onFailure { e ->
+                toast("导入失败: ${e.message}")
+            }
+        }
+    }
+
+    fun importBankFiles(uris: List<Uri>, packName: String) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("导入 Bank 文件", "正在复制并校验...", 0f)
+            val res = repository.importFromBankUris(uris, packName) { p, msg ->
+                _busyTask.value = BusyTask("导入 Bank 文件", msg, p)
+            }
+            _busyTask.value = null
+            res.onSuccess { pack ->
+                toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
+            }.onFailure { e ->
+                toast("导入失败: ${e.message}")
+            }
+        }
+    }
+
+    fun importFolderPack(treeUri: Uri) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("导入文件夹语音包", "正在扫描文件夹...", 0f)
+            val res = repository.importFromFolderUri(treeUri) { p, msg ->
+                _busyTask.value = BusyTask("导入文件夹语音包", msg, p)
+            }
+            _busyTask.value = null
+            res.onSuccess { pack ->
+                toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
+            }.onFailure { e ->
+                toast("导入失败: ${e.message}")
+            }
+        }
+    }
+
+    fun applyVoicePack(packId: String) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("应用语音包", "正在准备文件...", 0f)
+            val res = repository.applyPack(packId) { p, msg ->
+                _busyTask.value = BusyTask("应用语音包", msg, p)
+            }
+            _busyTask.value = null
+            res.onSuccess { r ->
+                toast("已应用「${r.packName}」：替换 ${r.replacedCount} 个，新备份 ${r.backedUpCount} 个原版文件")
+                scanGameSoundDir(silent = true)
+            }.onFailure { e ->
+                toast("应用失败: ${e.message}")
+            }
+        }
+    }
+
+    fun restoreOriginalVoice() {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("还原原版语音", "正在恢复备份文件...", 0f)
+            val res = repository.restoreOriginal { p, msg ->
+                _busyTask.value = BusyTask("还原原版语音", msg, p)
+            }
+            _busyTask.value = null
+            res.onSuccess { r ->
+                toast("还原完成：恢复 ${r.restoredCount} 个原版文件，清理 ${r.deletedAddedCount} 个新增文件")
+                scanGameSoundDir(silent = true)
+            }.onFailure { e ->
+                toast("还原失败: ${e.message}")
+            }
+        }
+    }
+
+    fun clearBackupVault() {
+        viewModelScope.launch {
+            repository.clearBackupVault().onSuccess {
+                toast("已清空本地原版备份库")
+                scanGameSoundDir(silent = true)
+            }.onFailure { e ->
+                toast("清空失败: ${e.message}")
+            }
+        }
+    }
+
+    fun updatePackMeta(packId: String, name: String, author: String, version: String, desc: String) {
+        viewModelScope.launch {
+            repository.updatePackMetadata(packId, name, author, version, desc)
+                .onSuccess { toast("已保存语音包信息") }
+                .onFailure { toast("保存失败: ${it.message}") }
+        }
+    }
+
+    fun deletePack(packId: String) {
+        viewModelScope.launch {
+            repository.deletePack(packId)
+                .onSuccess { toast("已删除语音包") }
+                .onFailure { toast("删除失败: ${it.message}") }
+        }
+    }
+
+    fun exportPackZip(packId: String) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("导出语音包", "正在打包 ZIP...")
+            val res = repository.exportPackToZip(packId)
+            _busyTask.value = null
+            res.onSuccess { file ->
+                _shareFileEvent.tryEmit(file to "application/zip")
+            }.onFailure { e ->
+                toast("导出失败: ${e.message}")
+            }
+        }
+    }
+
+    fun exportGameFile(entry: GameFileEntry) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("提取游戏音频", "正在提取 ${entry.name}...")
+            val outDir = File(app.filesDir, "exports").apply { mkdirs() }
+            val dest = File(outDir, entry.name)
+            val res = repository.extractGameFileToLocal(entry, dest)
+            _busyTask.value = null
+            res.onSuccess { file ->
+                _shareFileEvent.tryEmit(file to "application/octet-stream")
+            }.onFailure { e ->
+                toast("提取失败: ${e.message}")
+            }
+        }
+    }
+
+    // ==================== PC Adapter ====================
+
+    fun inspectPcZip(uri: Uri) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("分析 PC 语音包", "正在解压并解析 FMOD Bank 结构...")
+            pcAdapter.disposeSession(_pcSession.value)
+            val res = pcAdapter.inspectZip(uri, LanguageTarget.AUTO_MATCH)
+            _busyTask.value = null
+            res.onSuccess { session ->
+                _pcSession.value = session
+                toast("已识别 ${session.items.size} 个 .bank 文件（已自动忽略 ${session.skippedFilesCount} 个端游非音频文件）")
+            }.onFailure { e ->
+                toast("解析 PC 语音包失败: ${e.message}")
+            }
+        }
+    }
+
+    fun inspectPcFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("分析 PC 语音包", "正在扫描目录与解析 FMOD Bank...")
+            pcAdapter.disposeSession(_pcSession.value)
+            val res = pcAdapter.inspectFolder(treeUri, LanguageTarget.AUTO_MATCH)
+            _busyTask.value = null
+            res.onSuccess { session ->
+                _pcSession.value = session
+                toast("已识别 ${session.items.size} 个 .bank 文件")
+            }.onFailure { e ->
+                toast("解析文件夹失败: ${e.message}")
+            }
+        }
+    }
+
+    fun changePcLanguageTarget(target: LanguageTarget) {
+        val current = _pcSession.value ?: return
+        _pcSession.value = pcAdapter.rematchSession(current, target)
+    }
+
+    fun togglePcMappingEnabled(itemId: String, enabled: Boolean) {
+        val current = _pcSession.value ?: return
+        _pcSession.value = current.copy(
+            items = current.items.map { if (it.id == itemId) it.copy(enabled = enabled) else it }
+        )
+    }
+
+    fun updatePcMappingTarget(itemId: String, newTargetRelativePath: String) {
+        val current = _pcSession.value ?: return
+        _pcSession.value = current.copy(
+            items = current.items.map {
+                if (it.id == itemId) it.copy(targetRelativePath = newTargetRelativePath.trim()) else it
+            }
+        )
+    }
+
+    fun clearPcSession() {
+        pcAdapter.disposeSession(_pcSession.value)
+        _pcSession.value = null
+    }
+
+    fun buildAdaptedMobilePack(packName: String, author: String) {
+        val session = _pcSession.value ?: return
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("生成手游语音包", "正在转换并写入语音包库...", 0f)
+            val res = pcAdapter.buildMobilePack(session, packName, author) { p, msg ->
+                _busyTask.value = BusyTask("生成手游语音包", msg, p)
+            }
+            _busyTask.value = null
+            res.onSuccess { pack ->
+                pcAdapter.disposeSession(session)
+                _pcSession.value = null
+                _selectedTab.value = AppTab.PACKS
+                toast("PC 适配完成！「${pack.name}」已加入语音包库，可直接点击应用")
+            }.onFailure { e ->
+                toast("生成失败: ${e.message}")
+            }
+        }
+    }
+
+    // ==================== Voice Studio ====================
+
+    fun openGameFileInStudio(entry: GameFileEntry) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("加载至自制工坊", "正在从游戏目录提取 ${entry.name}...")
+            val studioDir = File(app.cacheDir, "studio_workspace").apply { mkdirs() }
+            val localFile = File(studioDir, entry.name)
+            val res = repository.extractGameFileToLocal(entry, localFile)
+            _busyTask.value = null
+            res.onSuccess { file ->
+                loadBankIntoStudio(file, entry.relativePath)
+                _selectedTab.value = AppTab.STUDIO
+            }.onFailure { e ->
+                toast("提取失败: ${e.message}")
+            }
+        }
+    }
+
+    fun openPackFileInStudio(packId: String, relativePath: String) {
+        val file = repository.getPackFile(packId, relativePath)
+        if (!file.exists()) {
+            toast("本地文件不存在")
+            return
+        }
+        loadBankIntoStudio(file, relativePath)
+        _selectedTab.value = AppTab.STUDIO
+    }
+
+    fun openLocalBankUriInStudio(uri: Uri) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("解析本地 Bank", "正在复制并读取 FMOD 结构...")
+            val copyRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val fileName = queryDisplayName(uri) ?: "custom.bank"
+                    val studioDir = File(app.cacheDir, "studio_workspace").apply { mkdirs() }
+                    val localFile = File(studioDir, fileName)
+                    val ins = app.contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
+                    ins.use { input ->
+                        FileOutputStream(localFile).use { output ->
+                            input.copyTo(output, 64 * 1024)
+                        }
+                    }
+                    localFile to fileName
+                }
+            }
+            _busyTask.value = null
+            copyRes.onSuccess { (file, name) ->
+                loadBankIntoStudio(file, name)
+            }.onFailure { e ->
+                toast("打开失败: ${e.message}")
+            }
+        }
+    }
+
+    private fun loadBankIntoStudio(file: File, targetRelPath: String) {
+        previewPlayer.stop()
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("解析 FMOD Bank", "正在解析 ${file.name}...")
+            val parsed = withContext(Dispatchers.IO) { FmodBankParser.parse(file) }
+            _busyTask.value = null
+            parsed.onSuccess { info ->
+                if (!info.isValidFmodFile || info.fsb5Blocks.isEmpty()) {
+                    toast("「${file.name}」不包含可编辑的 FSB5 音频数据（可能是纯事件路由 Bank）")
+                }
+                val defaultOutMode = if (info.primaryMode == Fsb5Mode.PCM16) Fsb5Mode.PCM16 else Fsb5Mode.FADPCM
+                _studioState.value = StudioState(
+                    sourceFile = file,
+                    targetBankRelativePath = targetRelPath,
+                    bankInfo = info,
+                    selectedBlockIndex = 0,
+                    replacements = emptyMap(),
+                    outputMode = defaultOutMode,
+                    playingSlotIndex = null,
+                    searchQuery = ""
+                )
+            }.onFailure { e ->
+                toast("解析失败: ${e.message}")
+            }
+        }
+    }
+
+    fun selectStudioBlock(index: Int) {
+        previewPlayer.stop()
+        _studioState.value = _studioState.value.copy(
+            selectedBlockIndex = index,
+            replacements = emptyMap(),
+            playingSlotIndex = null
+        )
+    }
+
+    fun setStudioOutputMode(mode: Fsb5Mode) {
+        _studioState.value = _studioState.value.copy(outputMode = mode)
+    }
+
+    fun setStudioSearchQuery(q: String) {
+        _studioState.value = _studioState.value.copy(searchQuery = q)
+    }
+
+    fun clearStudioReplacements() {
+        previewPlayer.stop()
+        _studioState.value = _studioState.value.copy(replacements = emptyMap(), playingSlotIndex = null)
+    }
+
+    fun closeStudioBank() {
+        previewPlayer.stop()
+        _studioState.value = StudioState()
+    }
+
+    fun replaceStudioSlot(slotIndex: Int, audioUri: Uri) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("解码音频", "正在将自定义音频解码为 PCM...")
+            val name = queryDisplayName(audioUri) ?: "custom_audio"
+            val decoded = AudioDecoder.decodeUri(app, audioUri)
+            _busyTask.value = null
+            decoded.onSuccess { audio ->
+                val curr = _studioState.value
+                _studioState.value = curr.copy(
+                    replacements = curr.replacements + (slotIndex to ReplacedSlotAudio(name, audio))
+                )
+                toast("已替换槽位 #${slotIndex + 1}（${name}，${"%.1f".format(audio.durationSec)}s）")
+            }.onFailure { e ->
+                toast("音频解码失败: ${e.message}")
+            }
+        }
+    }
+
+    fun batchReplaceStudioFromFolder(treeUri: Uri) {
+        val block = _studioState.value.activeBlock ?: return
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("批量匹配音频", "正在扫描文件夹...", 0f)
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rootDoc = DocumentFile.fromTreeUri(app, treeUri) ?: error("无法访问文件夹")
+                    val audioExts = setOf("wav", "mp3", "ogg", "m4a", "flac", "aac")
+                    val audioDocs = rootDoc.listFiles().filter { doc ->
+                        doc.isFile && (doc.name?.substringAfterLast('.', "")?.lowercase() in audioExts)
+                    }
+                    if (audioDocs.isEmpty()) error("文件夹中没有找到支持的音频文件 (wav/mp3/ogg/m4a/flac)")
+
+                    val byStem = audioDocs.associateBy {
+                        it.name.orEmpty().substringBeforeLast('.').lowercase()
+                    }
+
+                    val newReplacements = _studioState.value.replacements.toMutableMap()
+                    var matchedCount = 0
+
+                    block.samples.forEachIndexed { idx, sample ->
+                        val lowerName = sample.name.lowercase()
+                        val idxKey3 = "%03d".format(sample.index + 1)
+                        val idxKey0 = "%03d".format(sample.index)
+                        val doc = byStem[lowerName]
+                            ?: byStem["track_$idxKey3"]
+                            ?: byStem[idxKey3]
+                            ?: byStem[idxKey0]
+                            ?: byStem[(sample.index + 1).toString()]
+                            ?: byStem[sample.index.toString()]
+
+                        if (doc != null) {
+                            _busyTask.value = BusyTask(
+                                "批量匹配音频",
+                                "解码 ${doc.name} -> ${sample.name}",
+                                idx.toFloat() / maxOf(1, block.samples.size)
+                            )
+                            val decoded = AudioDecoder.decodeUri(app, doc.uri).getOrNull()
+                            if (decoded != null) {
+                                newReplacements[sample.index] = ReplacedSlotAudio(doc.name ?: sample.name, decoded)
+                                matchedCount++
+                            }
+                        }
+                    }
+                    newReplacements to matchedCount
+                }
+            }
+            _busyTask.value = null
+            res.onSuccess { (updatedMap, count) ->
+                _studioState.value = _studioState.value.copy(replacements = updatedMap)
+                toast("批量匹配完成：成功替换 $count / ${block.samples.size} 条语音槽位")
+            }.onFailure { e ->
+                toast("批量匹配失败: ${e.message}")
+            }
+        }
+    }
+
+    fun removeStudioSlotReplacement(slotIndex: Int) {
+        val curr = _studioState.value
+        _studioState.value = curr.copy(replacements = curr.replacements - slotIndex)
+    }
+
+    fun togglePlayStudioSlot(sample: Fsb5SampleInfo) {
+        val state = _studioState.value
+        if (state.playingSlotIndex == sample.index) {
+            previewPlayer.stop()
+            _studioState.value = state.copy(playingSlotIndex = null)
+            return
+        }
+
+        val replaced = state.replacements[sample.index]
+        if (replaced != null) {
+            _studioState.value = state.copy(playingSlotIndex = sample.index)
+            previewPlayer.playPcm(replaced.audio) {
+                viewModelScope.launch {
+                    if (_studioState.value.playingSlotIndex == sample.index) {
+                        _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                    }
+                }
+            }
+            return
+        }
+
+        val srcFile = state.sourceFile ?: return
+        val block = state.activeBlock ?: return
+
+        viewModelScope.launch {
+            val decodeRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
+                    when {
+                        block.mode.canDecodeToPcm -> {
+                            val pcm = FsbAudioCodec.decodeToPcm16(
+                                rawBytes = raw,
+                                mode = block.mode,
+                                channels = sample.channels,
+                                numFrames = sample.numSamples.toInt()
+                            ).getOrThrow()
+                            DecodedAudio(pcm, sample.sampleRate, sample.channels) to null
+                        }
+                        block.mode.canDirectPlayRaw -> {
+                            val tmp = File(app.cacheDir, "preview_${sample.index}.mp3")
+                            tmp.writeBytes(raw)
+                            null to tmp
+                        }
+                        else -> error("原槽位为 ${block.mode.label} 编码，暂不支持直接试听；替换自定义音频后可随时试听")
+                    }
+                }
+            }
+            decodeRes.onSuccess { (audio, file) ->
+                _studioState.value = _studioState.value.copy(playingSlotIndex = sample.index)
+                if (audio != null) {
+                    previewPlayer.playPcm(audio) {
+                        viewModelScope.launch {
+                            if (_studioState.value.playingSlotIndex == sample.index) {
+                                _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                            }
+                        }
+                    }
+                } else if (file != null) {
+                    previewPlayer.playFile(file) {
+                        viewModelScope.launch {
+                            if (_studioState.value.playingSlotIndex == sample.index) {
+                                _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                            }
+                        }
+                    }
+                }
+            }.onFailure { e ->
+                toast(e.message ?: "无法试听")
+            }
+        }
+    }
+
+    fun exportStudioSlotWav(sample: Fsb5SampleInfo) {
+        val state = _studioState.value
+        val srcFile = state.sourceFile ?: return
+        val block = state.activeBlock ?: return
+
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("导出 WAV", "正在解码 ${sample.name}...")
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val replaced = state.replacements[sample.index]
+                    val audio = if (replaced != null) {
+                        replaced.audio
+                    } else {
+                        require(block.mode.canDecodeToPcm) { "该槽位为 ${block.mode.label} 格式，无法直接导出 WAV" }
+                        val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
+                        val pcm = FsbAudioCodec.decodeToPcm16(
+                            raw, block.mode, sample.channels, sample.numSamples.toInt()
+                        ).getOrThrow()
+                        DecodedAudio(pcm, sample.sampleRate, sample.channels)
+                    }
+                    val safeName = sample.name.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                    val outFile = File(File(app.filesDir, "exports"), "${safeName}.wav")
+                    FsbAudioCodec.writeWavFile(audio.pcm, audio.sampleRate, audio.channels, outFile)
+                    outFile
+                }
+            }
+            _busyTask.value = null
+            res.onSuccess { wavFile ->
+                _shareFileEvent.tryEmit(wavFile to "audio/wav")
+            }.onFailure { e ->
+                toast("导出失败: ${e.message}")
+            }
+        }
+    }
+
+    fun repackStudioAndSaveToPacks(packName: String, targetRelPath: String) {
+        val state = _studioState.value
+        val srcFile = state.sourceFile ?: return
+        val bankInfo = state.bankInfo ?: return
+        if (state.replacements.isEmpty()) {
+            toast("请至少替换 1 条语音后再打包")
+            return
+        }
+
+        previewPlayer.stop()
+        _studioState.value = state.copy(playingSlotIndex = null)
+
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f)
+            val repackRes = withContext(Dispatchers.IO) {
+                val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
+                val replacementAudioMap = state.replacements.mapValues { it.value.audio }
+                FmodBankRepacker.repackBank(
+                    sourceBankFile = srcFile,
+                    bankInfo = bankInfo,
+                    targetBlockIndex = state.selectedBlockIndex,
+                    replacements = replacementAudioMap,
+                    outputMode = state.outputMode,
+                    outputFile = outTmp,
+                    onProgress = { p, msg ->
+                        _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f)
+                    }
+                )
+            }
+
+            repackRes.onSuccess { result ->
+                val cleanTarget = targetRelPath.trim().ifEmpty { srcFile.name }
+                val saveRes = repository.createPackFromStagedFiles(
+                    name = packName.trim().ifEmpty { "自制_${cleanTarget.substringBeforeLast('.')}" },
+                    author = "自制工坊",
+                    description = "基于 ${srcFile.name} 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条，保留 ${result.preservedCount} 条）",
+                    sourceType = PackSourceType.CUSTOM_STUDIO,
+                    stagedMap = mapOf(cleanTarget to result.outputFile),
+                    onProgress = { p, msg ->
+                        _busyTask.value = BusyTask("保存到语音包库", msg, 0.85f + p * 0.15f)
+                    }
+                )
+                result.outputFile.delete()
+                _busyTask.value = null
+                saveRes.onSuccess { pack ->
+                    _selectedTab.value = AppTab.PACKS
+                    val extra = if (result.silenceFallbackCount > 0) {
+                        "（提示: ${result.silenceFallbackCount} 条未替换的 Vorbis 槽位已自动填充静音）"
+                    } else ""
+                    toast("自制包「${pack.name}」已生成！$extra")
+                }.onFailure { e ->
+                    toast("保存失败: ${e.message}")
+                }
+            }.onFailure { e ->
+                _busyTask.value = null
+                toast("重打包失败: ${e.message}")
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        previewPlayer.stop()
+        pcAdapter.disposeSession(_pcSession.value)
+    }
+}

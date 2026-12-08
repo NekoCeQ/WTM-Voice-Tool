@@ -1,0 +1,65 @@
+package com.wtmt.voicechanger.data
+
+import android.content.Context
+import com.wtmt.voicechanger.storage.AccessMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class AppConfig(
+    val packageName: String = DEFAULT_PACKAGE_NAME,
+    val soundSubPath: String = DEFAULT_SOUND_SUB_PATH,
+    val preferredAccessMode: AccessMode = AccessMode.AUTO,
+    val safTreeUri: String? = null,
+    val autoBackupBeforeApply: Boolean = true,
+    val activePackId: String? = null,
+    val customSoundRootOverride: String? = null
+) {
+    val resolvedSoundDir: String
+        get() {
+            val override = customSoundRootOverride?.trim()?.trimEnd('/')
+            if (!override.isNullOrEmpty()) return override
+            val cleanPkg = packageName.trim().ifEmpty { DEFAULT_PACKAGE_NAME }
+            val cleanSub = soundSubPath.trim().trim('/')
+            return if (cleanSub.isEmpty()) {
+                "/storage/emulated/0/Android/data/$cleanPkg"
+            } else {
+                "/storage/emulated/0/Android/data/$cleanPkg/$cleanSub"
+            }
+        }
+
+    companion object {
+        const val DEFAULT_PACKAGE_NAME = "com.gaijingames.wtm"
+        const val DEFAULT_SOUND_SUB_PATH = "files/sound"
+        const val DEFAULT_SOUND_DIR = "/storage/emulated/0/Android/data/com.gaijingames.wtm/files/sound"
+    }
+}
+
+class ConfigStore(context: Context) {
+    private val prefs = context.getSharedPreferences("wtm_voice_config", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private val _config = MutableStateFlow(load())
+    val config: StateFlow<AppConfig> = _config.asStateFlow()
+
+    val current: AppConfig get() = _config.value
+
+    private fun load(): AppConfig {
+        val raw = prefs.getString(KEY_CONFIG_JSON, null) ?: return AppConfig()
+        return runCatching { json.decodeFromString<AppConfig>(raw) }.getOrDefault(AppConfig())
+    }
+
+    fun update(transform: (AppConfig) -> AppConfig) {
+        val next = transform(_config.value)
+        _config.value = next
+        prefs.edit().putString(KEY_CONFIG_JSON, json.encodeToString(next)).apply()
+    }
+
+    companion object {
+        private const val KEY_CONFIG_JSON = "app_config_v1"
+    }
+}

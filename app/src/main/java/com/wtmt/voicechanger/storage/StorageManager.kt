@@ -1,0 +1,102 @@
+package com.wtmt.voicechanger.storage
+
+import android.content.Context
+import com.wtmt.voicechanger.data.ConfigStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class StorageOverview(
+    val activeProviderMode: AccessMode?,
+    val preferredMode: AccessMode,
+    val statuses: Map<AccessMode, ProviderStatus>,
+    val targetDir: String,
+    val targetDirExists: Boolean
+) {
+    val isReady: Boolean get() = activeProviderMode != null
+    val activeStatus: ProviderStatus? get() = activeProviderMode?.let { statuses[it] }
+}
+
+class StorageManager(
+    context: Context,
+    private val configStore: ConfigStore
+) {
+    val rootProvider = RootStorageProvider()
+    val shizukuProvider = ShizukuStorageProvider(context)
+    val safProvider = SafStorageProvider(
+        context = context,
+        treeUriProvider = { configStore.current.safTreeUri },
+        gameRootPathProvider = { configStore.current.resolvedSoundDir }
+    )
+    val directProvider = DirectStorageProvider()
+
+    private val providers = mapOf(
+        AccessMode.ROOT to rootProvider,
+        AccessMode.SHIZUKU to shizukuProvider,
+        AccessMode.SAF to safProvider,
+        AccessMode.DIRECT to directProvider
+    )
+
+    private val _overview = MutableStateFlow(
+        StorageOverview(
+            activeProviderMode = null,
+            preferredMode = configStore.current.preferredAccessMode,
+            statuses = emptyMap(),
+            targetDir = configStore.current.resolvedSoundDir,
+            targetDirExists = false
+        )
+    )
+    val overview: StateFlow<StorageOverview> = _overview.asStateFlow()
+
+    suspend fun refreshStatuses(): StorageOverview {
+        val cfg = configStore.current
+        val targetDir = cfg.resolvedSoundDir
+        val statuses = linkedMapOf<AccessMode, ProviderStatus>()
+
+        val checkOrder = listOf(AccessMode.ROOT, AccessMode.SHIZUKU, AccessMode.SAF, AccessMode.DIRECT)
+        for (m in checkOrder) {
+            statuses[m] = providers.getValue(m).checkAvailability(targetDir)
+        }
+
+        val activeMode: AccessMode? = when (cfg.preferredAccessMode) {
+            AccessMode.AUTO -> checkOrder.firstOrNull { statuses[it]?.isReady == true }
+            else -> cfg.preferredAccessMode.takeIf { statuses[it]?.isReady == true }
+        }
+
+        val dirExists = activeMode?.let { mode ->
+            providers[mode]?.exists(targetDir) == true
+        } ?: false
+
+        val result = StorageOverview(
+            activeProviderMode = activeMode,
+            preferredMode = cfg.preferredAccessMode,
+            statuses = statuses,
+            targetDir = targetDir,
+            targetDirExists = dirExists
+        )
+        _overview.value = result
+        return result
+    }
+
+    suspend fun requireActiveProvider(): Result<StorageProvider> {
+        val current = _overview.value
+        val activeMode = current.activeProviderMode ?: refreshStatuses().activeProviderMode
+        val provider = activeMode?.let { providers[it] }
+        return if (provider != null) {
+            Result.success(provider)
+        } else {
+            Result.failure(
+                IllegalStateException("没有可用的存储权限引擎，请在设置中授予 Root、Shizuku 或 SAF 权限")
+            )
+        }
+    }
+
+    suspend fun requestRootAndRefresh(): StorageOverview {
+        rootProvider.requestRootAccess()
+        return refreshStatuses()
+    }
+
+    fun requestShizukuPermission() {
+        shizukuProvider.requestPermission()
+    }
+}

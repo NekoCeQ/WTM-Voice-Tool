@@ -71,12 +71,10 @@
 - 内置 `MediaCodec` 通用音频解码器（支持导入 `.mp3` / `.wav` / `.ogg` / `.m4a` / `.flac` / `.aac`）与纯 Kotlin **FADPCM / PCM16 / IMA-ADPCM** 编解码器。
 - 支持单条试听、导出 WAV、单条替换或**按文件名批量匹配文件夹替换**，重打包可选 **FADPCM（4:1 压缩，手游推荐）** 或 **PCM16（无损高兼容）**，自动修正 `FSB5` / `SND ` / `SNDH` / `RIFF` 长度与偏移并保留原版兼容哈希。
 
-### 6. 曜石暗黑微光与液态玻璃界面
+### 6. 自动更新与界面选项
 
-- 采用 **曜石暗黑微光（Obsidian Pro Audio Glass）** 设计语言，全面屏沉浸（Edge-to-Edge）+ 单手友好的底部抽屉（`ModalBottomSheet`）。
-- 集成 `Haze 1.2.0` 实时背景模糊折射与**悬浮胶囊底栏**（带弹簧物理滑动高亮气泡）。
-- 在 **设置 → 外观与显示** 中提供实时开关，可随时单独开启或关闭「液态玻璃效果」与「悬浮胶囊底栏」（无需重启，兼顾视觉质感与低功耗需求）。
-- 内置 **GitHub Releases 自动更新检查**：支持启动静默检测与设置页手动检查，发现新版本时通过底部抽屉展示更新日志并提供新版 APK 直链下载（可在设置中关闭自动检查）。
+- **内置更新检查**：支持启动静默检测与设置页手动查询 GitHub Releases 最新版本，发现新版本时展示更新日志并提供 APK 下载链接（可在设置中关闭自动检查）。
+- **可切换外观选项**：支持在「设置 → 外观与显示」中按需开启或关闭背景实时模糊（液态玻璃）与悬浮底栏，即时生效。
 
 ---
 
@@ -171,8 +169,8 @@ app/src/main/
     │   └── UpdateChecker.kt           # GitHub Releases 版本比对与更新检查引擎
     └── ui/
         ├── MainViewModel.kt           # 统一状态管理与异步任务编排
-        ├── theme/Theme.kt             # 曜石暗黑微光色彩、圆角与排版规范
-        ├── components/CommonComponents.kt # 呼吸流光背景、液态玻璃卡片、分段胶囊与底部抽屉组件
+        ├── theme/Theme.kt             # 主题色彩、圆角与排版规范
+        ├── components/CommonComponents.kt # 通用卡片、分段切换与底部抽屉组件
         └── screens/
             ├── PacksScreen.kt         # 首页（启动器主控台、语音包列表与智能导入抽屉）
             ├── PcAdapterScreen.kt     # 工坊 - PC 端游语音包适配页

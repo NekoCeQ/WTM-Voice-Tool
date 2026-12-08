@@ -9,6 +9,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20Haze-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Build](https://img.shields.io/github/actions/workflow/status/NekoQura/WTM-Voice-Tool/build-apk.yml?branch=main&style=flat-square&label=CI%20Build)](https://github.com/NekoQura/WTM-Voice-Tool/actions)
 [![Release](https://img.shields.io/github/v/release/NekoQura/WTM-Voice-Tool?style=flat-square&color=E8A838)](https://github.com/NekoQura/WTM-Voice-Tool/releases)
+![Built with Antigravity](https://img.shields.io/badge/Built%20with-Antigravity%20(Google%20DeepMind)-1A73E8?style=flat-square&logo=googlegemini&logoColor=white)
 
 </div>
 
@@ -244,6 +245,7 @@ cd WTM-Voice-Tool
 - [Shizuku](https://github.com/RikkaApps/Shizuku) — 提供强大的免 Root 系统级 API 能力
 - [libsu](https://github.com/topjohnwu/libsu) — 稳定高效的 Android Root Shell 解决方案
 - [Haze](https://github.com/chrisbanes/haze) — 优雅流畅的 Jetpack Compose 实时背景模糊引擎
+- **Antigravity (Google DeepMind)** — 架构设计、界面实现与全流程代码构建协作
 
 ---
 

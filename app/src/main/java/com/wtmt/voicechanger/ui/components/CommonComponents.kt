@@ -7,8 +7,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,12 +32,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -43,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.wtmt.voicechanger.ui.BusyTask
-import com.wtmt.voicechanger.ui.theme.TechShapes
+import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import java.util.Locale
 
@@ -70,73 +74,146 @@ fun formatDuration(seconds: Double): String {
 }
 
 /**
- * Subtle industrial blueprint grid background with crisp crosshair intersections.
+ * Obsidian dark canvas with a delicate top ambient gold/cyan radial glow.
  */
 @Composable
-fun TechBackgroundGrid(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val spacing = 36.dp.toPx()
-        val lineColor = WtmColors.BgGridLine
-        val crossColor = WtmColors.BorderSubtle.copy(alpha = 0.55f)
-        val crossArm = 2.5.dp.toPx()
+fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(WtmColors.BgDark)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(WtmColors.AmbientGold, Color.Transparent),
+                    center = Offset(540f, 0f),
+                    radius = 900f
+                )
+            )
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(WtmColors.AmbientIndigo, Color.Transparent),
+                    center = Offset(100f, 380f),
+                    radius = 700f
+                )
+            )
+    )
+}
 
-        var x = spacing
-        while (x < size.width) {
-            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-            x += spacing
-        }
-        var y = spacing
-        while (y < size.height) {
-            drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-            y += spacing
-        }
+/**
+ * Refined glass surface card with soft 20dp corners and delicate 1dp translucent rim lighting.
+ */
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    borderColor: Color = WtmColors.BorderGlass,
+    containerColor: Color = WtmColors.SurfaceDark,
+    shape: Shape = ObsidianShapes.CardLarge,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        content()
+    }
+}
 
-        // Small '+' registration ticks at every 2nd grid intersection
-        var cx = spacing * 2
-        while (cx < size.width) {
-            var cy = spacing * 2
-            while (cy < size.height) {
-                drawLine(crossColor, Offset(cx - crossArm, cy), Offset(cx + crossArm, cy), strokeWidth = 1.2f)
-                drawLine(crossColor, Offset(cx, cy - crossArm), Offset(cx, cy + crossArm), strokeWidth = 1.2f)
-                cy += spacing * 2
+/**
+ * Signature warm-gold gradient CTA button.
+ */
+@Composable
+fun ObsidianGradientButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    height: Dp = 50.dp
+) {
+    val bgBrush = if (enabled) {
+        Brush.horizontalGradient(listOf(WtmColors.GoldStart, WtmColors.GoldEnd))
+    } else {
+        Brush.horizontalGradient(listOf(WtmColors.SurfaceHighlight, WtmColors.SurfaceHighlight))
+    }
+    val contentColor = if (enabled) WtmColors.BgDark else WtmColors.TextMuted
+
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(ObsidianShapes.ButtonPrimary)
+            .background(bgBrush)
+            .alpha(if (enabled) 1f else 0.65f)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 20.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(20.dp)
+                )
             }
-            cx += spacing * 2
+            Text(
+                text = text,
+                color = contentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
 
 /**
- * Industrial 45-degree repeating caution stripe bar (Arknights / Techwear signature motif).
+ * Sleek capsule segmented switcher (e.g., PC 适配 | 自制工坊).
  */
 @Composable
-fun HazardStripeBar(
-    modifier: Modifier = Modifier,
-    stripeColor: Color = WtmColors.TechYellow,
-    backgroundColor: Color = WtmColors.BgDark,
-    height: Dp = 6.dp
+fun <T> ObsidianSegmentedBar(
+    items: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Canvas(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(height)
-            .background(backgroundColor)
-            .clipToBounds()
+            .clip(ObsidianShapes.Pill)
+            .background(WtmColors.SurfaceDark)
+            .border(1.dp, WtmColors.BorderGlass, ObsidianShapes.Pill)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        val stripeWidth = 8.dp.toPx()
-        val gap = 8.dp.toPx()
-        val step = stripeWidth + gap
-        val h = size.height
-        var x = -h
-        while (x < size.width + h) {
-            val path = Path().apply {
-                moveTo(x, h)
-                lineTo(x + h, 0f)
-                lineTo(x + h + stripeWidth, 0f)
-                lineTo(x + stripeWidth, h)
-                close()
+        items.forEach { item ->
+            val isSelected = item == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(ObsidianShapes.Pill)
+                    .background(if (isSelected) WtmColors.SurfaceHighlight else Color.Transparent)
+                    .border(
+                        width = if (isSelected) 1.dp else 0.dp,
+                        color = if (isSelected) WtmColors.BorderBright else Color.Transparent,
+                        shape = ObsidianShapes.Pill
+                    )
+                    .clickable { onSelect(item) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = labelOf(item),
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary
+                )
             }
-            drawPath(path, color = stripeColor)
-            x += step
         }
     }
 }
@@ -176,11 +253,11 @@ fun AnimatedAudioWave(
         label = "b4"
     )
 
-    val heights = if (isActive) listOf(bar1, bar2, bar3, bar4) else listOf(0.28f, 0.45f, 0.32f, 0.22f)
+    val heights = if (isActive) listOf(bar1, bar2, bar3, bar4) else listOf(0.3f, 0.5f, 0.35f, 0.25f)
 
     Row(
         modifier = modifier.height(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.Bottom
     ) {
         heights.forEach { frac ->
@@ -188,15 +265,13 @@ fun AnimatedAudioWave(
                 modifier = Modifier
                     .width(2.5.dp)
                     .fillMaxHeight(frac)
+                    .clip(ObsidianShapes.Pill)
                     .background(color)
             )
         }
     }
 }
 
-/**
- * Breathing telemetry status indicator dot.
- */
 @Composable
 fun PulsingStatusDot(
     color: Color,
@@ -205,14 +280,15 @@ fun PulsingStatusDot(
 ) {
     val transition = rememberInfiniteTransition(label = "pulse_dot")
     val alpha by transition.animateFloat(
-        initialValue = 0.35f,
+        initialValue = 0.4f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "dot_alpha"
     )
     Box(
         modifier = modifier
             .size(8.dp)
+            .clip(CircleShape)
             .background(color.copy(alpha = if (isPulsing) alpha else 1f))
     )
 }
@@ -225,86 +301,18 @@ fun StatusPill(
 ) {
     Box(
         modifier = modifier
-            .clip(TechShapes.TagChamfer)
-            .background(color.copy(alpha = 0.14f))
-            .padding(horizontal = 7.dp, vertical = 2.5.dp)
+            .clip(ObsidianShapes.Pill)
+            .background(color.copy(alpha = 0.13f))
+            .border(0.75.dp, color.copy(alpha = 0.28f), ObsidianShapes.Pill)
+            .padding(horizontal = 9.dp, vertical = 3.dp)
     ) {
         Text(
             text = text,
             color = color,
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
-    }
-}
-
-/**
- * Arknights-inspired chamfered industrial card with optional left accent stripe and oversized ghost watermark.
- */
-@Composable
-fun TacticalCard(
-    modifier: Modifier = Modifier,
-    borderColor: Color = WtmColors.BorderSubtle,
-    containerColor: Color = WtmColors.SurfaceDark,
-    accentStripeColor: Color? = null,
-    watermarkText: String? = null,
-    shape: Shape = TechShapes.CardChamfer,
-    content: @Composable () -> Unit
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            // Giant translucent industrial serial watermark in bottom-right corner
-            if (!watermarkText.isNullOrBlank()) {
-                Text(
-                    text = watermarkText,
-                    fontSize = 54.sp,
-                    fontWeight = FontWeight.Black,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = (-2).sp,
-                    color = WtmColors.TextPrimary.copy(alpha = 0.045f),
-                    maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 10.dp, bottom = 0.dp)
-                )
-            }
-
-            // Left vertical accent stripe
-            if (accentStripeColor != null) {
-                Box(modifier = Modifier.matchParentSize()) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .width(3.dp)
-                            .fillMaxHeight()
-                            .background(accentStripeColor)
-                    )
-                }
-            }
-
-            // Top-left crisp micro corner marker
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .size(width = 12.dp, height = 2.dp)
-                    .background(accentStripeColor ?: borderColor)
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = if (accentStripeColor != null) 3.dp else 0.dp)
-            ) {
-                content()
-            }
-        }
     }
 }
 
@@ -312,7 +320,6 @@ fun TacticalCard(
 fun SectionHeader(
     title: String,
     subtitle: String? = null,
-    codeTag: String? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -322,45 +329,19 @@ fun SectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(28.dp)
-                    .background(WtmColors.TechYellow)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = WtmColors.TextPrimary
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (!codeTag.isNullOrBlank()) {
-                        Text(
-                            text = "$codeTag //",
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Black,
-                            color = WtmColors.TechYellow
-                        )
-                    }
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = WtmColors.TextPrimary
-                    )
-                }
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = WtmColors.TextSecondary
-                    )
-                }
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = WtmColors.TextSecondary
+                )
             }
         }
         if (trailing != null) {
@@ -371,68 +352,109 @@ fun SectionHeader(
 }
 
 @Composable
+fun SheetActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    tint: Color = WtmColors.TextPrimary,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ObsidianShapes.ButtonPrimary)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(tint.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (tint == WtmColors.AlertCrimson) WtmColors.AlertCrimson else WtmColors.TextPrimary
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = WtmColors.TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun BusyOverlayDialog(task: BusyTask) {
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
     ) {
-        TacticalCard(
-            borderColor = WtmColors.TechYellow,
-            containerColor = WtmColors.SurfaceElevated,
-            watermarkText = "BUSY"
+        GlassCard(
+            borderColor = WtmColors.BorderBright,
+            containerColor = WtmColors.SurfaceElevated
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HazardStripeBar(stripeColor = WtmColors.TechYellow, height = 5.dp)
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Text(
+                        text = task.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = WtmColors.TextPrimary
+                    )
+                    if (task.progress in 0f..1f) {
                         Text(
-                            text = task.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
+                            text = "${(task.progress * 100).toInt()}%",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
                             color = WtmColors.TechYellow
                         )
-                        if (task.progress in 0f..1f) {
-                            Text(
-                                text = "${(task.progress * 100).toInt()}%",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = WtmColors.ElectricCyan
-                            )
-                        }
                     }
-                    if (task.progress in 0f..1f) {
-                        LinearProgressIndicator(
-                            progress = { task.progress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp),
-                            color = WtmColors.TechYellow,
-                            trackColor = WtmColors.BgDark
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp),
-                            color = WtmColors.TechYellow,
-                            trackColor = WtmColors.BgDark
-                        )
-                    }
-                    Text(
-                        text = task.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = WtmColors.TextSecondary
+                }
+                if (task.progress in 0f..1f) {
+                    LinearProgressIndicator(
+                        progress = { task.progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(ObsidianShapes.Pill),
+                        color = WtmColors.TechYellow,
+                        trackColor = WtmColors.BgDark
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(ObsidianShapes.Pill),
+                        color = WtmColors.TechYellow,
+                        trackColor = WtmColors.BgDark
                     )
                 }
+                Text(
+                    text = task.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = WtmColors.TextSecondary
+                )
             }
         }
     }

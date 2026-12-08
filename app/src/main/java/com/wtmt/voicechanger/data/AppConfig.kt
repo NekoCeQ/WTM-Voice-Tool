@@ -17,6 +17,7 @@ data class AppConfig(
     val safTreeUri: String? = null,
     val autoBackupBeforeApply: Boolean = true,
     val activePackId: String? = null,
+    val selectedPackId: String? = null,
     val customSoundRootOverride: String? = null,
     val enableFloatingOverlay: Boolean = true,
     val autoRestoreBeforeLaunch: Boolean = true,

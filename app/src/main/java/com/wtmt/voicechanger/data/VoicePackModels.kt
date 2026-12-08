@@ -75,3 +75,10 @@ data class RestoreOriginalResult(
     val restoredCount: Int,
     val deletedAddedCount: Int
 )
+
+data class PcPackHint(
+    val displayName: String,
+    val isLikelyPcPack: Boolean,
+    val reason: String,
+    val bankCount: Int = 0
+)

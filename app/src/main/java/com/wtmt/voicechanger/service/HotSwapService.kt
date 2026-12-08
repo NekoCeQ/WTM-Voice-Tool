@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.service
 
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,6 +21,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -45,11 +47,11 @@ import kotlin.math.abs
 enum class HotSwapStage(val label: String) {
     IDLE("未启动"),
     PREPARING_LAUNCH("正在确保原版通过开屏校验..."),
-    WAITING_FOR_LOBBY("等待进入游戏主界面，进入后点「替换语音」"),
-    REPLACING("正在热替换语音包..."),
-    REPLACED("语音包已替换，退出游戏将自动还原原版"),
+    WAITING_FOR_LOBBY("等待进入游戏主界面，进入后点击悬浮按钮替换"),
+    REPLACING("正在替换语音包..."),
+    REPLACED("语音包已替换，退出游戏后将自动还原原版"),
     RESTORING("正在还原原版语音..."),
-    ERROR("操作失败")
+    ERROR("替换失败，点击按钮重试")
 }
 
 data class HotSwapStatus(
@@ -72,22 +74,19 @@ class HotSwapService : Service() {
     private var currentPackName: String = ""
     private var stage: HotSwapStage = HotSwapStage.IDLE
     private var detailText: String = ""
-    private var isCollapsed: Boolean = false
+    private var pillLabelText: String = "替换语音"
     private var isBusy: Boolean = false
 
     private var watcherJob: Job? = null
     private var actionJob: Job? = null
+    private var snapAnimator: ValueAnimator? = null
 
-    // Floating overlay views
-    private var overlayRoot: LinearLayout? = null
-    private var overlayParams: WindowManager.LayoutParams? = null
-    private var titleView: TextView? = null
-    private var statusView: TextView? = null
-    private var primaryBtn: TextView? = null
-    private var secondaryBtn: TextView? = null
-    private var collapseBtn: TextView? = null
-    private var expandedContent: LinearLayout? = null
-    private var collapsedOrb: TextView? = null
+    // Edge-snap single-button obsidian pill views
+    private var pillContainer: LinearLayout? = null
+    private var pillParams: WindowManager.LayoutParams? = null
+    private var statusDotView: View? = null
+    private var pillTextView: TextView? = null
+    private var errorCloseView: TextView? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -118,7 +117,7 @@ class HotSwapService : Service() {
 
             ACTION_INJECT_NOW -> {
                 promoteToForeground()
-                triggerInject()
+                triggerReplace()
             }
 
             ACTION_RESTORE_NOW -> {
@@ -155,18 +154,20 @@ class HotSwapService : Service() {
             try {
                 val cfg = app.configStore.current
                 if (cfg.enableFloatingOverlay && Settings.canDrawOverlays(this@HotSwapService)) {
-                    showOrUpdateOverlay()
+                    showOrUpdatePill()
                 }
 
                 // Step 1: Ensure game launches with original files so startup integrity check passes
                 if (shouldLaunchGame && cfg.autoRestoreBeforeLaunch) {
-                    updateState(HotSwapStage.PREPARING_LAUNCH, "确保原版语音就绪以跳过开屏校验...")
+                    pillLabelText = "准备原版..."
+                    updateState(HotSwapStage.PREPARING_LAUNCH, "确保原版语音就绪以通过开屏校验...")
                     val restoreRes = app.voicePackRepository.ensureOriginalBeforeLaunch { _, msg ->
                         serviceScope.launch { updateState(HotSwapStage.PREPARING_LAUNCH, msg) }
                     }
                     if (restoreRes.isFailure) {
                         val err = restoreRes.exceptionOrNull()?.message ?: "未知错误"
                         isBusy = false
+                        pillLabelText = "准备失败 · 重试"
                         updateState(HotSwapStage.ERROR, "启动前还原失败: $err")
                         return@launch
                     }
@@ -174,6 +175,7 @@ class HotSwapService : Service() {
 
                 // Step 2: Launch War Thunder Mobile if requested
                 isBusy = false
+                pillLabelText = "替换语音"
                 if (shouldLaunchGame) {
                     val launchIntent = packageManager.getLaunchIntentForPackage(cfg.packageName)
                     if (launchIntent != null) {
@@ -181,7 +183,7 @@ class HotSwapService : Service() {
                         runCatching { startActivity(launchIntent) }
                         updateState(
                             HotSwapStage.WAITING_FOR_LOBBY,
-                            "已启动游戏，进入主界面后点击下方按钮替换"
+                            "已启动游戏，进入主界面后点击边缘按钮替换"
                         )
                     } else {
                         updateState(
@@ -192,7 +194,7 @@ class HotSwapService : Service() {
                 } else {
                     updateState(
                         HotSwapStage.WAITING_FOR_LOBBY,
-                        "悬浮窗已就绪，进入游戏主界面后点击替换"
+                        "悬浮按钮已就绪，进入游戏主界面后点击替换"
                     )
                 }
 
@@ -201,46 +203,53 @@ class HotSwapService : Service() {
                 }
             } finally {
                 isBusy = false
-                refreshOverlayContent()
+                refreshPillVisual()
             }
         }
     }
 
-    private fun triggerInject() {
+    private fun triggerReplace() {
         val packId = currentPackId ?: return
         if (isBusy) return
         actionJob?.cancel()
         actionJob = serviceScope.launch {
             isBusy = true
             try {
+                pillLabelText = "替换中..."
                 updateState(HotSwapStage.REPLACING, "正在替换「$currentPackName」...")
                 val res = app.voicePackRepository.applyPack(packId) { p, msg ->
                     val pct = (p * 100).toInt().coerceIn(0, 100)
                     serviceScope.launch {
+                        pillLabelText = "替换中 $pct%"
                         updateState(HotSwapStage.REPLACING, "$pct% · $msg")
                     }
                 }
                 isBusy = false
                 res.onSuccess { r ->
-                    val autoMsg = if (app.configStore.current.autoRestoreOnGameExit) {
-                        "已替换 ${r.replacedCount} 个文件（退出游戏将自动还原）"
+                    val autoWatch = app.configStore.current.autoRestoreOnGameExit
+                    pillLabelText = "替换成功"
+                    val autoMsg = if (autoWatch) {
+                        "已替换 ${r.replacedCount} 个文件，悬浮窗 2 秒后自动隐藏，退出游戏将自动还原"
                     } else {
-                        "已替换 ${r.replacedCount} 个文件（下次开游戏前请点还原）"
+                        "已替换 ${r.replacedCount} 个文件，悬浮窗 2 秒后自动关闭"
                     }
                     updateState(HotSwapStage.REPLACED, autoMsg)
-                    Toast.makeText(this@HotSwapService, "语音包「${r.packName}」替换成功", Toast.LENGTH_SHORT).show()
-                    // Auto-collapse overlay into compact badge after replacement so it doesn't obstruct gameplay
-                    delay(1800L)
-                    if (stage == HotSwapStage.REPLACED && !isCollapsed) {
-                        setOverlayCollapsed(true)
+
+                    // Wait 2 seconds showing success inside the pill, then auto-dismiss overlay
+                    delay(2000L)
+                    removeOverlay()
+                    if (!autoWatch) {
+                        stopSelfSafely()
                     }
                 }.onFailure { e ->
-                    updateState(HotSwapStage.ERROR, "替换失败: ${e.message ?: "未知错误"}")
-                    Toast.makeText(this@HotSwapService, "替换失败: ${e.message}", Toast.LENGTH_LONG).show()
+                    pillLabelText = "替换失败 · 重试"
+                    val errMsg = e.message ?: "未知错误"
+                    updateState(HotSwapStage.ERROR, "替换失败: $errMsg")
+                    Toast.makeText(this@HotSwapService, "替换失败: $errMsg", Toast.LENGTH_LONG).show()
                 }
             } finally {
                 isBusy = false
-                refreshOverlayContent()
+                refreshPillVisual()
             }
         }
     }
@@ -251,10 +260,12 @@ class HotSwapService : Service() {
         actionJob = serviceScope.launch {
             isBusy = true
             try {
+                pillLabelText = "还原中..."
                 updateState(HotSwapStage.RESTORING, "正在还原游戏原版语音...")
                 val res = app.voicePackRepository.restoreOriginal { p, msg ->
                     val pct = (p * 100).toInt().coerceIn(0, 100)
                     serviceScope.launch {
+                        pillLabelText = "还原中 $pct%"
                         updateState(HotSwapStage.RESTORING, "$pct% · $msg")
                     }
                 }
@@ -268,22 +279,24 @@ class HotSwapService : Service() {
                     if (stopAfter) {
                         stopSelfSafely()
                     } else {
+                        pillLabelText = "替换语音"
                         updateState(HotSwapStage.WAITING_FOR_LOBBY, "已还原为原版，随时可再次替换")
                     }
                 }.onFailure { e ->
+                    pillLabelText = "还原失败 · 重试"
                     updateState(HotSwapStage.ERROR, "还原失败: ${e.message ?: "未知错误"}")
                     Toast.makeText(this@HotSwapService, "还原失败: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             } finally {
                 isBusy = false
-                refreshOverlayContent()
+                refreshPillVisual()
             }
         }
     }
 
     /**
      * Monitors the target game process via Root/Shizuku.
-     * Only triggers auto-restore after seeing the game running at least once and then closed for 6s consecutively.
+     * Triggers auto-restore after seeing the game running at least once and then closed for 6s consecutively.
      */
     private fun startGameExitWatcher(packageName: String) {
         watcherJob?.cancel()
@@ -311,7 +324,7 @@ class HotSwapService : Service() {
                             val res = app.voicePackRepository.restoreOriginal()
                             withContext(Dispatchers.Main) {
                                 val msg = if (res.isSuccess) {
-                                    "检测到游戏已退出，已自动还原原版语音，下次启动免重新下载！"
+                                    "检测到游戏已退出，已自动还原原版语音"
                                 } else {
                                     "游戏已退出，但自动还原失败，请手动打开 App 还原"
                                 }
@@ -339,11 +352,11 @@ class HotSwapService : Service() {
             stage = newStage,
             detail = detail
         )
-        refreshOverlayContent()
+        refreshPillVisual()
         notificationManager.notify(NOTIFICATION_ID, buildNotification())
     }
 
-    // ==================== Floating Tactical Overlay ====================
+    // ==================== Edge-Snap Single-Button Obsidian Pill ====================
 
     private fun dp(value: Int): Int {
         return TypedValue.applyDimension(
@@ -353,172 +366,71 @@ class HotSwapService : Service() {
         ).toInt()
     }
 
-    private fun makeRoundedBg(fillColor: Int, strokeColor: Int, radiusDp: Int, strokeWidthDp: Int = 1): GradientDrawable {
+    private fun makePillDrawable(fillColor: Int, strokeColor: Int): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(radiusDp).toFloat()
+            cornerRadius = dp(999).toFloat()
             setColor(fillColor)
-            setStroke(dp(strokeWidthDp), strokeColor)
+            setStroke(dp(1), strokeColor)
         }
     }
 
-    private fun showOrUpdateOverlay() {
-        if (overlayRoot != null) {
-            refreshOverlayContent()
+    private fun makeCircleDrawable(color: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+    }
+
+    private fun showOrUpdatePill() {
+        if (pillContainer != null) {
+            refreshPillVisual()
             return
         }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = makeRoundedBg(
-                fillColor = Color.parseColor("#F20A0C0F"),
-                strokeColor = Color.parseColor("#FACC15"),
-                radiusDp = 4,
-                strokeWidthDp = 1
-            )
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-        }
-
-        // Collapsed mini badge (shown when minimized)
-        val orb = TextView(this).apply {
-            text = "WTM // 待替换"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 11.5f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            isClickable = true
-            visibility = View.GONE
-            setOnClickListener { setOverlayCollapsed(false) }
-        }
-        collapsedOrb = orb
-        root.addView(orb)
-
-        // Expanded content
-        val expanded = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        expandedContent = expanded
-
-        // Top industrial caution accent bar
-        val topBar = View(this).apply {
-            setBackgroundColor(Color.parseColor("#FACC15"))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(3)
-            ).apply {
-                bottomMargin = dp(6)
-            }
-        }
-        expanded.addView(topBar)
-
-        // Top bar (drag handle): Title + Collapse + Close
-        val topRow = LinearLayout(this).apply {
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(2))
+            background = makePillDrawable(
+                fillColor = Color.parseColor("#EB11131A"),
+                strokeColor = Color.parseColor("#88FACC15")
+            )
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            elevation = dp(6).toFloat()
+            isClickable = true
         }
 
-        val titleTv = TextView(this).apply {
-            text = "WTM // 热替换"
+        val dot = View(this).apply {
+            background = makeCircleDrawable(Color.parseColor("#FACC15"))
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                marginEnd = dp(8)
+            }
+        }
+        statusDotView = dot
+        container.addView(dot)
+
+        val labelTv = TextView(this).apply {
+            text = pillLabelText
             setTextColor(Color.parseColor("#F8FAFC"))
-            textSize = 11.5f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        titleView = titleTv
-        topRow.addView(titleTv)
+        pillTextView = labelTv
+        container.addView(labelTv)
 
-        val minBtn = TextView(this).apply {
-            text = "收起"
-            setTextColor(Color.parseColor("#22D3EE"))
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            isClickable = true
-            setPadding(dp(10), dp(4), dp(8), dp(4))
-            setOnClickListener { setOverlayCollapsed(true) }
-        }
-        collapseBtn = minBtn
-        topRow.addView(minBtn)
-
-        val closeBtn = TextView(this).apply {
+        val closeTv = TextView(this).apply {
             text = "关闭"
-            setTextColor(Color.parseColor("#FF3B5C"))
+            setTextColor(Color.parseColor("#FCA5A5"))
             textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
             isClickable = true
-            setPadding(dp(8), dp(4), dp(4), dp(4))
+            setPadding(dp(10), dp(2), dp(2), dp(2))
+            visibility = View.GONE
             setOnClickListener { stopSelfSafely() }
         }
-        topRow.addView(closeBtn)
-        expanded.addView(topRow)
-
-        val statusTv = TextView(this).apply {
-            text = "WAITING // 进入游戏主界面后替换"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 10.5f
-            setPadding(0, dp(4), 0, dp(8))
-            maxWidth = dp(220)
-        }
-        statusView = statusTv
-        expanded.addView(statusTv)
-
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val pBtn = TextView(this).apply {
-            text = "进大厅后点此替换"
-            setTextColor(Color.parseColor("#0A0C0F"))
-            textSize = 12.5f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            isClickable = true
-            background = makeRoundedBg(
-                fillColor = Color.parseColor("#FACC15"),
-                strokeColor = Color.parseColor("#FACC15"),
-                radiusDp = 3
-            )
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            setOnClickListener {
-                if (stage == HotSwapStage.REPLACED) {
-                    triggerRestore(stopAfter = false)
-                } else {
-                    triggerInject()
-                }
-            }
-        }
-        primaryBtn = pBtn
-        btnRow.addView(pBtn)
-
-        val sBtn = TextView(this).apply {
-            text = "还原并关闭"
-            setTextColor(Color.parseColor("#FECDD3"))
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            isClickable = true
-            background = makeRoundedBg(
-                fillColor = Color.parseColor("#4C0D1A"),
-                strokeColor = Color.parseColor("#FF3B5C"),
-                radiusDp = 3
-            )
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.marginStart = dp(6)
-            layoutParams = lp
-            visibility = View.GONE
-            setOnClickListener { triggerRestore(stopAfter = true) }
-        }
-        secondaryBtn = sBtn
-        btnRow.addView(sBtn)
-
-        expanded.addView(btnRow)
-        root.addView(expanded)
+        errorCloseView = closeTv
+        container.addView(closeTv)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -528,144 +440,148 @@ class HotSwapService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(14)
-            y = dp(72)
+            x = dp(10)
+            y = dp(110)
         }
 
-        // Attach drag handler only to header title, status text, and collapsed badge so buttons always receive taps cleanly
         val touchSlopPx = dp(8)
-        val dragListener = object : View.OnTouchListener {
-            private var initialX = 0
-            private var initialY = 0
-            private var initialTouchX = 0f
-            private var initialTouchY = 0f
-            private var moved = false
+        var longPressTriggered = false
+        val longPressRunnable = Runnable {
+            if (!isBusy) {
+                longPressTriggered = true
+                Toast.makeText(this@HotSwapService, "已关闭悬浮按钮", Toast.LENGTH_SHORT).show()
+                removeOverlay()
+                if (!app.configStore.current.autoRestoreOnGameExit) {
+                    stopSelfSafely()
+                }
+            }
+        }
 
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        moved = false
-                        return true
+        container.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    snapAnimator?.cancel()
+                    longPressTriggered = false
+                    v.tag = FloatArray(4).apply {
+                        this[0] = params.x.toFloat()
+                        this[1] = params.y.toFloat()
+                        this[2] = event.rawX
+                        this[3] = event.rawY
                     }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - initialTouchX).toInt()
-                        val dy = (event.rawY - initialTouchY).toInt()
-                        if (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx) {
-                            moved = true
-                            params.x = initialX + dx
-                            params.y = initialY + dy
-                            runCatching { windowManager.updateViewLayout(root, params) }
+                    v.postDelayed(longPressRunnable, 750L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val start = v.tag as? FloatArray ?: return@setOnTouchListener true
+                    val dx = (event.rawX - start[2]).toInt()
+                    val dy = (event.rawY - start[3]).toInt()
+                    if (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx) {
+                        v.removeCallbacks(longPressRunnable)
+                        params.x = (start[0].toInt() + dx).coerceAtLeast(0)
+                        params.y = (start[1].toInt() + dy).coerceAtLeast(dp(24))
+                        runCatching { windowManager.updateViewLayout(container, params) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(longPressRunnable)
+                    val start = v.tag as? FloatArray
+                    val moved = if (start != null) {
+                        abs(event.rawX - start[2]) > touchSlopPx || abs(event.rawY - start[3]) > touchSlopPx
+                    } else false
+
+                    if (moved) {
+                        snapPillToNearestEdge(container, params)
+                    } else if (!longPressTriggered && event.action == MotionEvent.ACTION_UP) {
+                        v.performClick()
+                        if (!isBusy && stage != HotSwapStage.REPLACED) {
+                            triggerReplace()
                         }
-                        return true
                     }
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) v.performClick()
-                        return true
-                    }
+                    true
                 }
-                return false
-            }
-        }
-        titleTv.setOnTouchListener(dragListener)
-        statusTv.setOnTouchListener(dragListener)
-        orb.setOnTouchListener(dragListener)
-
-        overlayRoot = root
-        overlayParams = params
-        runCatching { windowManager.addView(root, params) }
-        refreshOverlayContent()
-    }
-
-    private fun setOverlayCollapsed(collapsed: Boolean) {
-        isCollapsed = collapsed
-        expandedContent?.visibility = if (collapsed) View.GONE else View.VISIBLE
-        collapsedOrb?.visibility = if (collapsed) View.VISIBLE else View.GONE
-        refreshOverlayContent()
-    }
-
-    private fun refreshOverlayContent() {
-        val root = overlayRoot ?: return
-        val accentColor = when (stage) {
-            HotSwapStage.REPLACED -> Color.parseColor("#34D399")
-            HotSwapStage.ERROR -> Color.parseColor("#FF3B5C")
-            else -> Color.parseColor("#FACC15")
-        }
-        root.background = makeRoundedBg(
-            fillColor = Color.parseColor("#F20A0C0F"),
-            strokeColor = accentColor,
-            radiusDp = 4,
-            strokeWidthDp = 1
-        )
-
-        titleView?.text = "WTM // $currentPackName"
-        statusView?.text = detailText.ifBlank { stage.label }
-
-        collapsedOrb?.apply {
-            text = when (stage) {
-                HotSwapStage.REPLACED -> "WTM // 已替换"
-                HotSwapStage.REPLACING -> "WTM // 替换中"
-                HotSwapStage.RESTORING -> "WTM // 还原中"
-                else -> "WTM // 待替换"
-            }
-            setTextColor(accentColor)
-        }
-
-        primaryBtn?.apply {
-            isEnabled = !isBusy
-            alpha = if (isBusy) 0.55f else 1f
-            when (stage) {
-                HotSwapStage.REPLACED -> {
-                    text = "还原原版"
-                    setTextColor(Color.parseColor("#F8FAFC"))
-                    background = makeRoundedBg(
-                        fillColor = Color.parseColor("#064E3B"),
-                        strokeColor = Color.parseColor("#34D399"),
-                        radiusDp = 3
-                    )
-                }
-                HotSwapStage.REPLACING -> {
-                    text = "替换中..."
-                    setTextColor(Color.parseColor("#0A0C0F"))
-                    background = makeRoundedBg(
-                        fillColor = Color.parseColor("#FACC15"),
-                        strokeColor = Color.parseColor("#FACC15"),
-                        radiusDp = 3
-                    )
-                }
-                HotSwapStage.RESTORING -> {
-                    text = "还原中..."
-                    setTextColor(Color.parseColor("#F8FAFC"))
-                    background = makeRoundedBg(
-                        fillColor = Color.parseColor("#1E293B"),
-                        strokeColor = Color.parseColor("#64748B"),
-                        radiusDp = 3
-                    )
-                }
-                else -> {
-                    text = "进大厅后点此替换"
-                    setTextColor(Color.parseColor("#0A0C0F"))
-                    background = makeRoundedBg(
-                        fillColor = Color.parseColor("#FACC15"),
-                        strokeColor = Color.parseColor("#FACC15"),
-                        radiusDp = 3
-                    )
-                }
+                else -> false
             }
         }
 
-        secondaryBtn?.visibility = if (stage == HotSwapStage.REPLACED) View.VISIBLE else View.GONE
+        pillContainer = container
+        pillParams = params
+        runCatching { windowManager.addView(container, params) }
+        refreshPillVisual()
     }
+
+    private fun snapPillToNearestEdge(view: View, params: WindowManager.LayoutParams) {
+        val screenWidth = resources.displayMetrics.widthPixels
+        val margin = dp(10)
+        val viewWidth = view.width.coerceAtLeast(dp(96))
+        val center = params.x + viewWidth / 2
+        val targetX = if (center < screenWidth / 2) {
+            margin
+        } else {
+            (screenWidth - viewWidth - margin).coerceAtLeast(margin)
+        }
+
+        snapAnimator?.cancel()
+        snapAnimator = ValueAnimator.ofInt(params.x, targetX).apply {
+            duration = 200L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                params.x = anim.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(view, params) }
+            }
+            start()
+        }
+    }
+
+    private fun refreshPillVisual() {
+        val container = pillContainer ?: return
+        val (fillColor, strokeColor, dotColor, textColor) = when (stage) {
+            HotSwapStage.REPLACED -> QuadColor(
+                fill = Color.parseColor("#F0083324"),
+                stroke = Color.parseColor("#34D399"),
+                dot = Color.parseColor("#34D399"),
+                text = Color.parseColor("#D1FAE5")
+            )
+            HotSwapStage.ERROR -> QuadColor(
+                fill = Color.parseColor("#F23F0B16"),
+                stroke = Color.parseColor("#FF4D6A"),
+                dot = Color.parseColor("#FF4D6A"),
+                text = Color.parseColor("#FFE4E6")
+            )
+            HotSwapStage.REPLACING, HotSwapStage.PREPARING_LAUNCH, HotSwapStage.RESTORING -> QuadColor(
+                fill = Color.parseColor("#EB171923"),
+                stroke = Color.parseColor("#FACC15"),
+                dot = Color.parseColor("#FACC15"),
+                text = Color.parseColor("#FEF08A")
+            )
+            else -> QuadColor(
+                fill = Color.parseColor("#EB11131A"),
+                stroke = Color.parseColor("#99FACC15"),
+                dot = Color.parseColor("#FACC15"),
+                text = Color.parseColor("#F8FAFC")
+            )
+        }
+
+        container.background = makePillDrawable(fillColor, strokeColor)
+        container.alpha = if (isBusy) 0.9f else 1f
+        statusDotView?.background = makeCircleDrawable(dotColor)
+        pillTextView?.apply {
+            text = pillLabelText
+            setTextColor(textColor)
+        }
+        errorCloseView?.visibility = if (stage == HotSwapStage.ERROR) View.VISIBLE else View.GONE
+    }
+
+    private data class QuadColor(val fill: Int, val stroke: Int, val dot: Int, val text: Int)
 
     private fun removeOverlay() {
-        overlayRoot?.let { view ->
+        snapAnimator?.cancel()
+        snapAnimator = null
+        pillContainer?.let { view ->
             runCatching { windowManager.removeView(view) }
         }
-        overlayRoot = null
-        overlayParams = null
+        pillContainer = null
+        pillParams = null
     }
 
     // ==================== Notification ====================
@@ -701,7 +617,7 @@ class HotSwapService : Service() {
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentTitle("WTMVoiceTool // $currentPackName")
+            .setContentTitle("WTMVoiceTool · $currentPackName")
             .setContentText(detailText.ifBlank { stage.label })
             .setOngoing(true)
             .setOnlyAlertOnce(true)

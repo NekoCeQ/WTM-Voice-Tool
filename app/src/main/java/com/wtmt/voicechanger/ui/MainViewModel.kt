@@ -14,6 +14,7 @@ import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.GameSoundItem
 import com.wtmt.voicechanger.data.PackSourceType
+import com.wtmt.voicechanger.data.PcPackHint
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.fmod.AudioDecoder
 import com.wtmt.voicechanger.fmod.AudioPreviewPlayer
@@ -43,11 +44,21 @@ import java.io.File
 import java.io.FileOutputStream
 
 enum class AppTab(val label: String) {
-    PACKS("语音包"),
-    PC_ADAPTER("PC 适配"),
-    STUDIO("自制工坊"),
-    SETTINGS("目录与设置")
+    HOME("首页"),
+    WORKSHOP("工坊"),
+    FILES("文件"),
+    SETTINGS("设置")
 }
+
+enum class WorkshopSubTab(val label: String) {
+    PC_ADAPTER("PC 适配"),
+    STUDIO("自制工坊")
+}
+
+data class SmartZipPrompt(
+    val uri: Uri,
+    val hint: PcPackHint
+)
 
 data class BusyTask(
     val title: String,
@@ -89,8 +100,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val backupManifest: StateFlow<BackupManifest> = repository.backupManifest
     val hotSwapStatus: StateFlow<HotSwapStatus> = HotSwapService.status
 
-    private val _selectedTab = MutableStateFlow(AppTab.PACKS)
+    private val _selectedTab = MutableStateFlow(AppTab.HOME)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
+
+    private val _workshopSubTab = MutableStateFlow(WorkshopSubTab.PC_ADAPTER)
+    val workshopSubTab: StateFlow<WorkshopSubTab> = _workshopSubTab.asStateFlow()
+
+    private val _pendingSmartZip = MutableStateFlow<SmartZipPrompt?>(null)
+    val pendingSmartZip: StateFlow<SmartZipPrompt?> = _pendingSmartZip.asStateFlow()
 
     private val _gameFiles = MutableStateFlow<List<GameSoundItem>>(emptyList())
     val gameFiles: StateFlow<List<GameSoundItem>> = _gameFiles.asStateFlow()
@@ -122,6 +139,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: AppTab) {
         _selectedTab.value = tab
+    }
+
+    fun selectWorkshopSubTab(subTab: WorkshopSubTab) {
+        _workshopSubTab.value = subTab
+    }
+
+    fun selectVoicePack(packId: String) {
+        configStore.update { it.copy(selectedPackId = packId) }
+    }
+
+    fun dismissSmartZipPrompt() {
+        _pendingSmartZip.value = null
+    }
+
+    fun smartImportZip(uri: Uri) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("检测压缩包结构", "正在识别语音包格式...")
+            val hint = repository.detectPcPackSignature(uri)
+            _busyTask.value = null
+            if (hint.isLikelyPcPack) {
+                _pendingSmartZip.value = SmartZipPrompt(uri, hint)
+            } else {
+                importZipPack(uri)
+            }
+        }
+    }
+
+    fun acceptSmartZipAsPcAdapter() {
+        val prompt = _pendingSmartZip.value ?: return
+        _pendingSmartZip.value = null
+        _selectedTab.value = AppTab.WORKSHOP
+        _workshopSubTab.value = WorkshopSubTab.PC_ADAPTER
+        inspectPcZip(prompt.uri)
+    }
+
+    fun acceptSmartZipAsMobilePack() {
+        val prompt = _pendingSmartZip.value ?: return
+        _pendingSmartZip.value = null
+        importZipPack(prompt.uri)
     }
 
     private fun toast(msg: String) {
@@ -260,6 +316,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { pack ->
+                configStore.update { it.copy(selectedPackId = pack.id) }
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
@@ -276,6 +333,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { pack ->
+                configStore.update { it.copy(selectedPackId = pack.id) }
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
@@ -291,6 +349,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { pack ->
+                configStore.update { it.copy(selectedPackId = pack.id) }
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
@@ -454,8 +513,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { pack ->
                 pcAdapter.disposeSession(session)
                 _pcSession.value = null
-                _selectedTab.value = AppTab.PACKS
-                toast("PC 适配完成！「${pack.name}」已加入语音包库，可直接点击应用")
+                configStore.update { it.copy(selectedPackId = pack.id) }
+                _selectedTab.value = AppTab.HOME
+                toast("PC 适配完成，「${pack.name}」已设为默认启动语音包")
             }.onFailure { e ->
                 toast("生成失败: ${e.message}")
             }
@@ -473,7 +533,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _busyTask.value = null
             res.onSuccess { file ->
                 loadBankIntoStudio(file, entry.relativePath)
-                _selectedTab.value = AppTab.STUDIO
+                _selectedTab.value = AppTab.WORKSHOP
+                _workshopSubTab.value = WorkshopSubTab.STUDIO
             }.onFailure { e ->
                 toast("提取失败: ${e.message}")
             }
@@ -487,7 +548,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         loadBankIntoStudio(file, relativePath)
-        _selectedTab.value = AppTab.STUDIO
+        _selectedTab.value = AppTab.WORKSHOP
+        _workshopSubTab.value = WorkshopSubTab.STUDIO
     }
 
     fun openLocalBankUriInStudio(uri: Uri) {
@@ -802,11 +864,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 result.outputFile.delete()
                 _busyTask.value = null
                 saveRes.onSuccess { pack ->
-                    _selectedTab.value = AppTab.PACKS
+                    configStore.update { it.copy(selectedPackId = pack.id) }
+                    _selectedTab.value = AppTab.HOME
                     val extra = if (result.silenceFallbackCount > 0) {
                         "（提示: ${result.silenceFallbackCount} 条未替换的 Vorbis 槽位已自动填充静音）"
                     } else ""
-                    toast("自制包「${pack.name}」已生成！$extra")
+                    toast("自制包「${pack.name}」已生成并设为当前语音包 $extra")
                 }.onFailure { e ->
                     toast("保存失败: ${e.message}")
                 }

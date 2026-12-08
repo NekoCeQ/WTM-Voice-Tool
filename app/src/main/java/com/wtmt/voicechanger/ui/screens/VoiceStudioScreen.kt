@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,17 +30,17 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,15 +60,15 @@ import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.ui.ReplacedSlotAudio
 import com.wtmt.voicechanger.ui.StudioState
 import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
-import com.wtmt.voicechanger.ui.components.HazardStripeBar
-import com.wtmt.voicechanger.ui.components.SectionHeader
+import com.wtmt.voicechanger.ui.components.GlassCard
+import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.StatusPill
-import com.wtmt.voicechanger.ui.components.TacticalCard
 import com.wtmt.voicechanger.ui.components.formatDuration
 import com.wtmt.voicechanger.ui.components.formatFileSize
-import com.wtmt.voicechanger.ui.theme.TechShapes
+import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceStudioScreen(
     studioState: StudioState,
@@ -86,8 +87,8 @@ fun VoiceStudioScreen(
     onCloseBank: () -> Unit,
     onRepackAndSave: (String, String) -> Unit
 ) {
-    var showGameBankPicker by remember { mutableStateOf(false) }
-    var showRepackDialog by remember { mutableStateOf(false) }
+    var showGameBankSheet by remember { mutableStateOf(false) }
+    var showRepackSheet by remember { mutableStateOf(false) }
 
     val gameBankItems = remember(gameFiles) {
         gameFiles.filter { it.entry.name.lowercase().endsWith(".bank") }
@@ -97,96 +98,77 @@ fun VoiceStudioScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            SectionHeader(
-                codeTag = "03",
-                title = "自定义语音制作工坊",
-                subtitle = "FMOD FSB5 WORKBENCH · 槽位试听 / 自定义音频替换 / 重打包"
-            )
-
-            TacticalCard(
-                borderColor = WtmColors.TechYellow.copy(alpha = 0.55f),
-                containerColor = WtmColors.SurfaceElevated,
-                watermarkText = "FSB5"
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HazardStripeBar(stripeColor = WtmColors.TechYellow, height = 5.dp)
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+            GlassCard(containerColor = WtmColors.SurfaceElevated) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = WtmColors.TechYellow,
-                                modifier = Modifier.size(30.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "BINARY BANK SYNTHESIS LAB",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = WtmColors.TechYellow
-                                )
-                                Text(
-                                    text = "选择基础 .bank 母版开始制作",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = WtmColors.TextPrimary
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StatusPill(text = "FADPCM 4:1", color = WtmColors.TechYellow)
-                            StatusPill(text = "PCM16 LOSSLESS", color = WtmColors.ElectricCyan)
-                            StatusPill(text = "BATCH MATCH", color = WtmColors.SignalGreen)
-                        }
-
-                        Text(
-                            text = "01. 从游戏目录 (/files/sound/) 或本地加载原版 .bank / .assets.bank 作为母版\n" +
-                                "02. 浏览所有语音槽位名称、采样率与时长，支持直接试听与导出 WAV\n" +
-                                "03. 单条替换 mp3/wav/ogg/m4a/flac，或按文件名一键批量匹配整个文件夹\n" +
-                                "04. 自动重打包为 FADPCM 或 PCM16，保留原版兼容性哈希并存入语音包库",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WtmColors.TextSecondary,
-                            lineHeight = 20.sp
+                        Icon(
+                            Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = WtmColors.TechYellow,
+                            modifier = Modifier.size(28.dp)
                         )
-
-                        Button(
-                            onClick = { showGameBankPicker = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = TechShapes.ButtonChamfer,
-                            enabled = gameBankItems.isNotEmpty()
-                        ) {
-                            Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
+                        Column {
                             Text(
-                                text = if (gameBankItems.isNotEmpty()) {
-                                    "从游戏目录选择原版 Bank (${gameBankItems.size} 个)"
-                                } else {
-                                    "游戏目录未扫描（请先在设置中授权）"
-                                },
-                                fontWeight = FontWeight.Black
+                                text = "FMOD Bank 自制语音工坊",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = "解析槽位 · 在线试听 · 替换音频并重打包",
+                                fontSize = 12.sp,
+                                color = WtmColors.TextSecondary
                             )
                         }
+                    }
 
-                        OutlinedButton(
-                            onClick = onPickLocalBank,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = TechShapes.ButtonChamfer
-                        ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("从手机本地选择 .bank / .fsb 文件", fontWeight = FontWeight.Bold)
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusPill(text = "FADPCM 4:1", color = WtmColors.TechYellow)
+                        StatusPill(text = "PCM16 无损", color = WtmColors.ElectricCyan)
+                        StatusPill(text = "批量匹配", color = WtmColors.SignalGreen)
+                    }
+
+                    Text(
+                        text = "• 选择游戏原版或本地 .bank / .assets.bank 作为母版\n" +
+                            "• 查看全部槽位名称与时长，支持试听与导出 WAV\n" +
+                            "• 用自定义 mp3/wav/ogg/m4a/flac 单条替换或按文件名批量替换文件夹\n" +
+                            "• 重打包保留兼容性哈希并直接存入首页语音包库",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextSecondary,
+                        lineHeight = 20.sp
+                    )
+
+                    ObsidianGradientButton(
+                        text = if (gameBankItems.isNotEmpty()) {
+                            "从游戏目录选原版 Bank (${gameBankItems.size} 个)"
+                        } else {
+                            "游戏目录未扫描（请先在设置授权）"
+                        },
+                        icon = Icons.Rounded.AudioFile,
+                        onClick = { showGameBankSheet = true },
+                        enabled = gameBankItems.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedButton(
+                        onClick = onPickLocalBank,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = ObsidianShapes.ButtonPrimary
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("从手机本地选择 .bank / .fsb 文件", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -206,113 +188,105 @@ fun VoiceStudioScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    TacticalCard(
-                        borderColor = WtmColors.TechYellow.copy(alpha = 0.55f),
-                        containerColor = WtmColors.SurfaceElevated,
-                        watermarkText = "LAB"
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            HazardStripeBar(stripeColor = WtmColors.TechYellow, height = 4.dp)
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    GlassCard(containerColor = WtmColors.SurfaceElevated) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = bankInfo.fileName,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = WtmColors.TechYellow,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${formatFileSize(bankInfo.fileSize)} · ${bankInfo.summaryLine()}",
+                                        fontSize = 12.sp,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                                IconButton(onClick = onCloseBank) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = WtmColors.TextSecondary)
+                                }
+                            }
+
+                            if (bankInfo.fsb5Blocks.size > 1) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = bankInfo.fileName,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = WtmColors.TechYellow,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    bankInfo.fsb5Blocks.forEachIndexed { idx, b ->
+                                        FilterChip(
+                                            selected = idx == studioState.selectedBlockIndex,
+                                            onClick = { onSelectBlock(idx) },
+                                            shape = ObsidianShapes.Pill,
+                                            label = { Text("FSB #${idx + 1} (${b.samples.size}条)", fontSize = 11.sp) }
                                         )
-                                        Text(
-                                            text = "${formatFileSize(bankInfo.fileSize)} · ${bankInfo.summaryLine()}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = WtmColors.TextSecondary
-                                        )
-                                    }
-                                    IconButton(onClick = onCloseBank) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "关闭模板", tint = WtmColors.TextSecondary)
                                     }
                                 }
+                            }
 
-                                if (bankInfo.fsb5Blocks.size > 1) {
+                            if (block != null && !block.mode.canDecodeToPcm) {
+                                GlassCard(
+                                    borderColor = WtmColors.TechYellow.copy(alpha = 0.45f),
+                                    containerColor = WtmColors.BgDark,
+                                    shape = ObsidianShapes.ButtonCompact
+                                ) {
                                     Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top
                                     ) {
-                                        bankInfo.fsb5Blocks.forEachIndexed { idx, b ->
-                                            FilterChip(
-                                                selected = idx == studioState.selectedBlockIndex,
-                                                onClick = { onSelectBlock(idx) },
-                                                shape = TechShapes.TagChamfer,
-                                                label = { Text("FSB #${idx + 1} (${b.samples.size}条)", fontSize = 11.sp) }
-                                            )
-                                        }
+                                        Icon(
+                                            Icons.Rounded.Warning,
+                                            contentDescription = null,
+                                            tint = WtmColors.TechYellow,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "该原版 Bank 为 ${block.mode.label} 编码：可解析槽位名并重打包为 FADPCM/PCM16（未替换槽位将填充静音）。若原版为 FADPCM/PCM，支持单条无损增量替换。",
+                                            fontSize = 11.sp,
+                                            color = WtmColors.TextSecondary,
+                                            lineHeight = 16.sp
+                                        )
                                     }
                                 }
+                            }
 
-                                if (block != null && !block.mode.canDecodeToPcm) {
-                                    TacticalCard(
-                                        borderColor = WtmColors.TechYellow.copy(alpha = 0.5f),
-                                        containerColor = WtmColors.BgDark,
-                                        accentStripeColor = WtmColors.TechYellow,
-                                        shape = TechShapes.CardSmall
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(10.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Warning,
-                                                contentDescription = null,
-                                                tint = WtmColors.TechYellow,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "该原版 Bank 为 ${block.mode.label} 编码：可解析全部槽位名并重打包为 FADPCM/PCM16；建议批量替换所需槽位（未替换槽位将填充静音）。若原版为 FADPCM/PCM，则支持单条无损增量替换。",
-                                                fontSize = 11.sp,
-                                                color = WtmColors.TextSecondary,
-                                                lineHeight = 16.sp
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onBatchReplaceFolder,
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    shape = ObsidianShapes.ButtonCompact
                                 ) {
+                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("文件夹批量匹配", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (studioState.replacements.isNotEmpty()) {
                                     OutlinedButton(
-                                        onClick = onBatchReplaceFolder,
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        shape = TechShapes.ButtonChamfer
+                                        onClick = onClearReplacements,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        shape = ObsidianShapes.ButtonCompact
                                     ) {
-                                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("文件夹批量匹配", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    if (studioState.replacements.isNotEmpty()) {
-                                        OutlinedButton(
-                                            onClick = onClearReplacements,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            shape = TechShapes.ButtonChamfer
-                                        ) {
-                                            Text("清空(${studioState.replacements.size})", fontSize = 12.sp)
-                                        }
+                                        Text("清空(${studioState.replacements.size})", fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -329,7 +303,7 @@ fun VoiceStudioScreen(
                             placeholder = { Text("搜索槽位名称或编号...") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             singleLine = true,
-                            shape = TechShapes.CardSmall
+                            shape = ObsidianShapes.InputField
                         )
                     }
 
@@ -348,7 +322,7 @@ fun VoiceStudioScreen(
                     }
                 } else {
                     item {
-                        TacticalCard {
+                        GlassCard {
                             Text(
                                 text = "该 Bank 未包含可编辑的 FSB5 音频槽位（可能是纯事件索引 Bank，请选择对应的 *.assets.bank）。",
                                 modifier = Modifier.padding(16.dp),
@@ -373,121 +347,140 @@ fun VoiceStudioScreen(
                         FilterChip(
                             selected = studioState.outputMode == Fsb5Mode.FADPCM,
                             onClick = { onSetOutputMode(Fsb5Mode.FADPCM) },
-                            shape = TechShapes.TagChamfer,
-                            label = { Text("FADPCM", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                            shape = ObsidianShapes.Pill,
+                            label = { Text("FADPCM", fontSize = 11.5.sp) }
                         )
                         FilterChip(
                             selected = studioState.outputMode == Fsb5Mode.PCM16,
                             onClick = { onSetOutputMode(Fsb5Mode.PCM16) },
-                            shape = TechShapes.TagChamfer,
-                            label = { Text("PCM16", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                            shape = ObsidianShapes.Pill,
+                            label = { Text("PCM16", fontSize = 11.5.sp) }
                         )
                     }
-                    Button(
-                        onClick = { showRepackDialog = true },
+                    ObsidianGradientButton(
+                        text = "重打包 (${studioState.replacements.size})",
+                        onClick = { showRepackSheet = true },
                         enabled = studioState.replacements.isNotEmpty(),
-                        shape = TechShapes.ButtonChamfer,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text("重打包 (${studioState.replacements.size})", fontWeight = FontWeight.Black, fontSize = 13.sp)
-                    }
+                        height = 42.dp
+                    )
                 }
             }
         }
     }
 
-    if (showGameBankPicker) {
-        AlertDialog(
-            onDismissRequest = { showGameBankPicker = false },
-            shape = TechShapes.CardChamfer,
-            title = { Text("选择游戏原版 Bank", fontWeight = FontWeight.ExtraBold) },
-            text = {
+    if (showGameBankSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showGameBankSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = WtmColors.SurfaceElevated,
+            shape = ObsidianShapes.SheetTop
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "选择游戏原版 Bank (${gameBankItems.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = WtmColors.TextPrimary
+                )
                 LazyColumn(
-                    modifier = Modifier.height(320.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.height(340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(gameBankItems, key = { it.entry.relativePath }) { item ->
-                        TacticalCard(
-                            containerColor = WtmColors.SurfaceElevated,
-                            accentStripeColor = WtmColors.TechYellow,
-                            shape = TechShapes.CardSmall,
+                        GlassCard(
+                            containerColor = WtmColors.SurfaceDark,
+                            shape = ObsidianShapes.CardMedium,
                             modifier = Modifier.clickable {
-                                showGameBankPicker = false
+                                showGameBankSheet = false
                                 onOpenGameBank(item.entry)
                             }
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                            Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
                                     text = item.entry.relativePath,
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = WtmColors.TextPrimary
                                 )
                                 Text(
                                     text = "${formatFileSize(item.entry.size)} · ${item.status.label}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.5.sp,
                                     color = WtmColors.TextSecondary
                                 )
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showGameBankPicker = false }) { Text("关闭") }
             }
-        )
+        }
     }
 
-    if (showRepackDialog && studioState.bankInfo != null) {
+    if (showRepackSheet && studioState.bankInfo != null) {
         var packName by remember(studioState.bankInfo.fileName) {
             mutableStateOf("自制_${studioState.bankInfo.fileName.substringBeforeLast('.')}")
         }
         var targetRel by remember(studioState.targetBankRelativePath) {
             mutableStateOf(studioState.targetBankRelativePath.ifBlank { studioState.bankInfo.fileName })
         }
-        AlertDialog(
-            onDismissRequest = { showRepackDialog = false },
-            shape = TechShapes.CardChamfer,
-            title = { Text("打包自定义语音模块", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "CODEC // ${studioState.outputMode.label} · 替换 ${studioState.replacements.size} 条语音",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = WtmColors.ElectricCyan
-                    )
-                    OutlinedTextField(
-                        value = packName,
-                        onValueChange = { packName = it },
-                        label = { Text("语音包名称") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = targetRel,
-                        onValueChange = { targetRel = it },
-                        label = { Text("目标 Bank 路径 (位于 files/sound/)") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    shape = TechShapes.ButtonChamfer,
+        ModalBottomSheet(
+            onDismissRequest = { showRepackSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = WtmColors.SurfaceElevated,
+            shape = ObsidianShapes.SheetTop
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "打包自定义语音包",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = WtmColors.TextPrimary
+                )
+                Text(
+                    text = "输出格式：${studioState.outputMode.label} · 替换 ${studioState.replacements.size} 条语音",
+                    fontSize = 12.sp,
+                    color = WtmColors.ElectricCyan
+                )
+                OutlinedTextField(
+                    value = packName,
+                    onValueChange = { packName = it },
+                    label = { Text("语音包名称") },
+                    singleLine = true,
+                    shape = ObsidianShapes.InputField,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = targetRel,
+                    onValueChange = { targetRel = it },
+                    label = { Text("目标 Bank 路径 (位于 files/sound/)") },
+                    singleLine = true,
+                    shape = ObsidianShapes.InputField,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ObsidianGradientButton(
+                    text = "开始打包并存入首页",
                     onClick = {
-                        showRepackDialog = false
+                        showRepackSheet = false
                         onRepackAndSave(packName, targetRel)
-                    }
-                ) {
-                    Text("开始打包", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRepackDialog = false }) { Text("取消") }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        )
+        }
     }
 }
 
@@ -505,29 +498,24 @@ private fun StudioSampleRow(
 ) {
     val isReplaced = replacement != null
 
-    TacticalCard(
+    GlassCard(
         borderColor = when {
-            isPlaying -> WtmColors.TechYellow
-            isReplaced -> WtmColors.SignalGreen
+            isPlaying -> WtmColors.TechYellow.copy(alpha = 0.7f)
+            isReplaced -> WtmColors.SignalGreen.copy(alpha = 0.6f)
             else -> WtmColors.BorderSubtle
         },
-        accentStripeColor = when {
-            isPlaying -> WtmColors.TechYellow
-            isReplaced -> WtmColors.SignalGreen
-            else -> WtmColors.BorderBright
-        },
-        shape = TechShapes.CardSmall
+        shape = ObsidianShapes.CardMedium
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
                 onClick = onPlayToggle,
                 enabled = isReplaced || canDecodeOriginal,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
@@ -554,13 +542,13 @@ private fun StudioSampleRow(
                         text = "#${"%03d".format(sample.index + 1)}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Black,
+                        fontWeight = FontWeight.Bold,
                         color = WtmColors.ElectricCyan
                     )
                     Text(
                         text = sample.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = WtmColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -569,17 +557,16 @@ private fun StudioSampleRow(
                     if (isPlaying) {
                         AnimatedAudioWave(color = WtmColors.TechYellow, isActive = true)
                     } else if (isReplaced) {
-                        StatusPill(text = "MOD", color = WtmColors.SignalGreen)
+                        StatusPill(text = "已替换", color = WtmColors.SignalGreen)
                     }
                 }
                 Text(
                     text = if (replacement != null) {
-                        "NEW // ${replacement.sourceFileName} (${formatDuration(replacement.audio.durationSec)})"
+                        "新音频：${replacement.sourceFileName} (${formatDuration(replacement.audio.durationSec)})"
                     } else {
                         "${sample.sampleRate}Hz · ${sample.channels}ch · ${formatDuration(sample.durationSec)}"
                     },
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     color = if (isReplaced) WtmColors.SignalGreen else WtmColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

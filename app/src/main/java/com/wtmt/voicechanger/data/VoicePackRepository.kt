@@ -334,11 +334,58 @@ class VoicePackRepository(
         runCatching {
             val dir = File(packsRoot, packId)
             if (dir.exists()) dir.deleteRecursively()
-            if (configStore.current.activePackId == packId) {
-                configStore.update { it.copy(activePackId = null) }
+            configStore.update { cfg ->
+                cfg.copy(
+                    activePackId = if (cfg.activePackId == packId) null else cfg.activePackId,
+                    selectedPackId = if (cfg.selectedPackId == packId) null else cfg.selectedPackId
+                )
             }
             _packs.value = readPacksFromDisk()
         }
+    }
+
+    /**
+     * Quickly inspects a ZIP archive's entry names (without full extraction)
+     * to detect whether it looks like a PC War Thunder voice pack (sound/mod/, config.blk, leading underscore banks).
+     */
+    suspend fun detectPcPackSignature(uri: Uri): PcPackHint = withContext(Dispatchers.IO) {
+        runCatching {
+            val displayName = queryDisplayName(uri) ?: "voice_pack.zip"
+            var hasConfigBlk = false
+            var hasSoundModDir = false
+            var hasLeadingUnderscoreBank = false
+            var bankCount = 0
+
+            val ins = context.contentResolver.openInputStream(uri)
+                ?: return@runCatching PcPackHint(displayName, isLikelyPcPack = false, reason = "")
+            ins.use { raw ->
+                ZipInputStream(BufferedInputStream(raw)).use { zis ->
+                    while (true) {
+                        val entry = zis.nextEntry ?: break
+                        val norm = entry.name.replace('\\', '/').lowercase()
+                        val fileName = norm.substringAfterLast('/')
+                        if (fileName == "config.blk") hasConfigBlk = true
+                        if (norm.contains("sound/mod/") || norm.startsWith("mod/")) hasSoundModDir = true
+                        if (fileName.endsWith(".bank")) {
+                            bankCount++
+                            if (fileName.startsWith("_")) hasLeadingUnderscoreBank = true
+                        }
+                        zis.closeEntry()
+                    }
+                }
+            }
+            val reasons = buildList {
+                if (hasSoundModDir) add("包含 sound/mod 目录")
+                if (hasConfigBlk) add("包含端游 config.blk")
+                if (hasLeadingUnderscoreBank) add("包含端游下划线命名 Bank")
+            }
+            PcPackHint(
+                displayName = displayName,
+                isLikelyPcPack = bankCount > 0 && reasons.isNotEmpty(),
+                reason = reasons.joinToString("、"),
+                bankCount = bankCount
+            )
+        }.getOrDefault(PcPackHint("voice_pack.zip", false, ""))
     }
 
     suspend fun exportPackToZip(packId: String): Result<File> = withContext(Dispatchers.IO) {

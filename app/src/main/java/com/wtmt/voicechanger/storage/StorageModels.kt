@@ -9,8 +9,7 @@ enum class AccessMode(val displayName: String, val shortLabel: String) {
     ROOT("Root 权限 (libsu)", "Root"),
     SHIZUKU("Shizuku 免 Root", "Shizuku"),
     WIRELESS_ADB("内置无线 ADB（离线保活）", "无线 ADB"),
-    SAF("SAF 目录授权", "SAF"),
-    DIRECT("传统直连读写", "直连")
+    SAF("SAF 目录授权", "SAF")
 }
 
 enum class ProviderState {

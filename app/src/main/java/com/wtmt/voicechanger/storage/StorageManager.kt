@@ -31,14 +31,12 @@ class StorageManager(
         treeUriProvider = { configStore.current.safTreeUri },
         gameRootPathProvider = { configStore.current.resolvedSoundDir }
     )
-    val directProvider = DirectStorageProvider()
 
     private val providers = mapOf(
         AccessMode.ROOT to rootProvider,
         AccessMode.SHIZUKU to shizukuProvider,
         AccessMode.WIRELESS_ADB to adbProvider,
-        AccessMode.SAF to safProvider,
-        AccessMode.DIRECT to directProvider
+        AccessMode.SAF to safProvider
     )
 
     private val refreshMutex = Mutex()
@@ -63,8 +61,7 @@ class StorageManager(
             AccessMode.ROOT,
             AccessMode.SHIZUKU,
             AccessMode.WIRELESS_ADB,
-            AccessMode.SAF,
-            AccessMode.DIRECT
+            AccessMode.SAF
         )
         for (m in checkOrder) {
             statuses[m] = providers.getValue(m).checkAvailability(targetDir)

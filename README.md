@@ -41,9 +41,9 @@
 3. **静默收起与失败重试**：替换成功后胶囊变绿提示并在 2 秒后自动隐藏；若发生异常则保留重试按钮，随时可一键重试。
 4. **退出游戏自动还原**：后台进程守护检测到游戏退出后，自动将目录还原为原版文件，确保下次启动无感通过校验。
 
-### 2. 多引擎存储权限支持（Root / Shizuku / 内置无线 ADB / SAF / Direct）
+### 2. 多引擎存储权限支持（Root / Shizuku / 内置无线 ADB / SAF）
 
-针对 Android 11–15+ 对 `Android/data` 目录的严格分区存储限制，内置五层存储引擎，默认按 **`Root > Shizuku > 内置无线 ADB > SAF > Direct`** 自动选择，也可手动锁定引擎：
+针对 Android 11–15+ 对 `Android/data` 目录的严格分区存储限制，内置四层存储引擎，默认按 **`Root > Shizuku > 内置无线 ADB > SAF`** 自动选择，也可手动锁定引擎：
 
 | 引擎 | 适用场景 | 核心实现 |
 | :--- | :--- | :--- |
@@ -51,7 +51,6 @@
 | **Shizuku** | 免 Root（已安装 Shizuku） | 自定义 `UserService`（AIDL）+ `ParcelFileDescriptor` 流式传输，超时自动降级 Shizuku 原生流式直连 |
 | **内置无线 ADB** | 免 Root（无需安装 Shizuku，Android 11+） | 基于 `libadb-android` 通知栏无线配对，激活后拉起独立离线保活守护进程，可关闭无线调试与 Wi-Fi 离线使用 |
 | **SAF** | 支持授权 `Android/data` 的系统 | 基于 `DocumentFile` 树形 URI 读写 |
-| **Direct** | Android 10 及以下或已解除限制的环境 | 标准文件系统直接读写 |
 
 ### 3. 语音包管理与智能导入分流
 
@@ -164,9 +163,9 @@ app/src/main/
     ├── storage/
     │   ├── StorageManager.kt          # 多引擎调度与自动降级管理器
     │   ├── RootStorageProvider.kt     # libsu Root 引擎实现
-    │   ├── ShizukuStorageProvider.kt  # Shizuku UserService + PFD 引擎实现
-    │   ├── SafStorageProvider.kt      # SAF DocumentFile 引擎实现
-    │   └── DirectStorageProvider.kt   # 直连文件系统引擎实现
+    │   ├── ShizukuStorageProvider.kt  # Shizuku UserService + 兼容直连双通道实现
+    │   ├── AdbStorageProvider.kt      # 内置无线 ADB 离线保活引擎实现
+    │   └── SafStorageProvider.kt      # SAF DocumentFile 引擎实现
     ├── update/
     │   └── UpdateChecker.kt           # GitHub Releases 版本比对与更新检查引擎
     └── ui/

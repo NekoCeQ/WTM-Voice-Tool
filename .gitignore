@@ -10,3 +10,8 @@
 .cxx/
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.pem
+*.key
+keystore-secrets.txt

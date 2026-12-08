@@ -171,7 +171,7 @@ fun PacksScreen(
                                     )
                                 }
                                 IconButton(onClick = onStopHotSwap) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "停止热注入助手", tint = WtmColors.AlertCrimson)
+                                    Icon(Icons.Rounded.Close, contentDescription = "停止热替换助手", tint = WtmColors.AlertCrimson)
                                 }
                             }
                         }
@@ -196,7 +196,7 @@ fun PacksScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "防校验机制：战雷手游启动时会检测原版完整性。推荐点击语音包的「启动并热注入」→ 自动保原版过开屏 → 进入主界面点悬浮球/通知栏注入 → 退出自动还原。",
+                                text = "防校验机制：战雷手游启动时会检测原版完整性。推荐点击语音包的「启动并热替换」→ 自动保原版过开屏 → 进入主界面点悬浮窗/通知栏替换 → 退出自动还原。",
                                 fontSize = 11.sp,
                                 color = WtmColors.TextSecondary,
                                 lineHeight = 16.sp
@@ -211,7 +211,7 @@ fun PacksScreen(
                 SectionHeader(
                     codeTag = "01",
                     title = "语音包模块库 (${packs.size})",
-                    subtitle = "VOICE CARTRIDGE BAY · 支持热注入与防混包切换"
+                    subtitle = "VOICE CARTRIDGE BAY · 支持热替换与防混包切换"
                 )
             }
 
@@ -294,15 +294,15 @@ fun PacksScreen(
         AlertDialog(
             onDismissRequest = { pendingHotSwapPack = null },
             shape = TechShapes.CardChamfer,
-            title = { Text("安全启动并热注入 · ${pack.name}", fontWeight = FontWeight.ExtraBold) },
+            title = { Text("安全启动并热替换 · ${pack.name}", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = buildString {
                             append("标准防校验流程：\n")
                             append("01. 启动前自动保持原版语音，跳过开屏完整性检测\n")
-                            append("02. 拉起战争雷霆手游并挂载悬浮注入球与通知栏按钮\n")
-                            append("03. 进入「游戏主界面」后点击悬浮球「⚡ 注入语音」\n")
+                            append("02. 拉起战争雷霆手游并挂载悬浮窗与通知栏快捷按钮\n")
+                            append("03. 进入「游戏主界面」后点击悬浮窗「进大厅后点此替换」\n")
                             if (config.autoRestoreOnGameExit) {
                                 append("04. 退出游戏后后台自动还原原版，下次启动免重下")
                             }
@@ -321,7 +321,7 @@ fun PacksScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "尚未授予「悬浮窗权限」：未授权时也可下拉通知栏点击注入；授权后可在游戏内直接点迷你悬浮球。",
+                                    text = "尚未授予「悬浮窗权限」：未授权时也可下拉通知栏点击替换；授权后可在游戏内直接点迷你悬浮窗。",
                                     fontSize = 11.sp,
                                     color = WtmColors.TechYellow
                                 )
@@ -329,7 +329,7 @@ fun PacksScreen(
                                     onClick = { onRequestOverlayPermission() },
                                     contentPadding = PaddingValues(0.dp)
                                 ) {
-                                    Text("去开启悬浮窗权限 →", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("去开启悬浮窗权限", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -346,7 +346,7 @@ fun PacksScreen(
                 ) {
                     Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("启动游戏并挂悬浮球", fontWeight = FontWeight.Bold)
+                    Text("启动游戏并开悬浮窗", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -357,7 +357,7 @@ fun PacksScreen(
                             onStartHotSwap(pack.id, false)
                         }
                     ) {
-                        Text("仅开悬浮球")
+                        Text("仅开悬浮窗")
                     }
                     TextButton(onClick = { pendingHotSwapPack = null }) { Text("取消") }
                 }
@@ -374,7 +374,7 @@ fun PacksScreen(
             text = {
                 Text(
                     buildString {
-                        append("⚠️ 仅建议在你「已经进入游戏主界面」后使用直接替换；如果在启动游戏前替换，开屏校验会重新下载原版语音。\n\n")
+                        append("注意：仅建议在你「已经进入游戏主界面」后使用直接替换；如果在启动游戏前替换，开屏校验会重新下载原版语音。\n\n")
                         append("写入规模：${pack.files.size} 个文件 (${formatFileSize(pack.totalSize)})\n")
                         append("目标目录：${storageOverview.targetDir}\n\n")
                         if (config.autoBackupBeforeApply) {
@@ -738,7 +738,7 @@ private fun VoicePackCard(
                 ) {
                     Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("启动并热注入", fontSize = 13.sp, fontWeight = FontWeight.Black)
+                    Text("启动并热替换", fontSize = 13.sp, fontWeight = FontWeight.Black)
                 }
 
                 OutlinedButton(

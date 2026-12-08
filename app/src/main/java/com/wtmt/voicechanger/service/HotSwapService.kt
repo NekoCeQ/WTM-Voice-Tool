@@ -45,9 +45,9 @@ import kotlin.math.abs
 enum class HotSwapStage(val label: String) {
     IDLE("未启动"),
     PREPARING_LAUNCH("正在确保原版通过开屏校验..."),
-    WAITING_FOR_LOBBY("等待进入游戏主界面，进入后点「注入语音」"),
-    INJECTING("正在热注入语音包..."),
-    INJECTED("语音包已注入！退出游戏将自动还原原版"),
+    WAITING_FOR_LOBBY("等待进入游戏主界面，进入后点「替换语音」"),
+    REPLACING("正在热替换语音包..."),
+    REPLACED("语音包已替换，退出游戏将自动还原原版"),
     RESTORING("正在还原原版语音..."),
     ERROR("操作失败")
 }
@@ -152,51 +152,56 @@ class HotSwapService : Service() {
         actionJob?.cancel()
         actionJob = serviceScope.launch {
             isBusy = true
-            val cfg = app.configStore.current
-            if (cfg.enableFloatingOverlay && Settings.canDrawOverlays(this@HotSwapService)) {
-                showOrUpdateOverlay()
-            }
-
-            // Step 1: Ensure game launches with original files so startup integrity check passes
-            if (shouldLaunchGame && cfg.autoRestoreBeforeLaunch) {
-                updateState(HotSwapStage.PREPARING_LAUNCH, "确保原版语音就绪以跳过开屏校验...")
-                val restoreRes = app.voicePackRepository.ensureOriginalBeforeLaunch { _, msg ->
-                    serviceScope.launch { updateState(HotSwapStage.PREPARING_LAUNCH, msg) }
+            try {
+                val cfg = app.configStore.current
+                if (cfg.enableFloatingOverlay && Settings.canDrawOverlays(this@HotSwapService)) {
+                    showOrUpdateOverlay()
                 }
-                if (restoreRes.isFailure) {
-                    val err = restoreRes.exceptionOrNull()?.message ?: "未知错误"
-                    updateState(HotSwapStage.ERROR, "启动前还原失败: $err")
-                    isBusy = false
-                    return@launch
-                }
-            }
 
-            // Step 2: Launch War Thunder Mobile if requested
-            if (shouldLaunchGame) {
-                val launchIntent = packageManager.getLaunchIntentForPackage(cfg.packageName)
-                if (launchIntent != null) {
-                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { startActivity(launchIntent) }
-                    updateState(
-                        HotSwapStage.WAITING_FOR_LOBBY,
-                        "已拉起游戏！请等进入「主界面」后再点下方注入"
-                    )
+                // Step 1: Ensure game launches with original files so startup integrity check passes
+                if (shouldLaunchGame && cfg.autoRestoreBeforeLaunch) {
+                    updateState(HotSwapStage.PREPARING_LAUNCH, "确保原版语音就绪以跳过开屏校验...")
+                    val restoreRes = app.voicePackRepository.ensureOriginalBeforeLaunch { _, msg ->
+                        serviceScope.launch { updateState(HotSwapStage.PREPARING_LAUNCH, msg) }
+                    }
+                    if (restoreRes.isFailure) {
+                        val err = restoreRes.exceptionOrNull()?.message ?: "未知错误"
+                        isBusy = false
+                        updateState(HotSwapStage.ERROR, "启动前还原失败: $err")
+                        return@launch
+                    }
+                }
+
+                // Step 2: Launch War Thunder Mobile if requested
+                isBusy = false
+                if (shouldLaunchGame) {
+                    val launchIntent = packageManager.getLaunchIntentForPackage(cfg.packageName)
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { startActivity(launchIntent) }
+                        updateState(
+                            HotSwapStage.WAITING_FOR_LOBBY,
+                            "已启动游戏，进入主界面后点击下方按钮替换"
+                        )
+                    } else {
+                        updateState(
+                            HotSwapStage.WAITING_FOR_LOBBY,
+                            "未找到游戏启动入口，请手动打开游戏进入主界面后点替换"
+                        )
+                    }
                 } else {
                     updateState(
                         HotSwapStage.WAITING_FOR_LOBBY,
-                        "未自动找到游戏启动入口，请手动打开游戏进入主界面后点注入"
+                        "悬浮窗已就绪，进入游戏主界面后点击替换"
                     )
                 }
-            } else {
-                updateState(
-                    HotSwapStage.WAITING_FOR_LOBBY,
-                    "悬浮球已就绪，进入游戏主界面后点击注入"
-                )
-            }
 
-            isBusy = false
-            if (cfg.autoRestoreOnGameExit) {
-                startGameExitWatcher(cfg.packageName)
+                if (cfg.autoRestoreOnGameExit) {
+                    startGameExitWatcher(cfg.packageName)
+                }
+            } finally {
+                isBusy = false
+                refreshOverlayContent()
             }
         }
     }
@@ -207,30 +212,35 @@ class HotSwapService : Service() {
         actionJob?.cancel()
         actionJob = serviceScope.launch {
             isBusy = true
-            updateState(HotSwapStage.INJECTING, "正在写入「$currentPackName」...")
-            val res = app.voicePackRepository.applyPack(packId) { p, msg ->
-                val pct = (p * 100).toInt().coerceIn(0, 100)
-                serviceScope.launch {
-                    updateState(HotSwapStage.INJECTING, "$pct% · $msg")
+            try {
+                updateState(HotSwapStage.REPLACING, "正在替换「$currentPackName」...")
+                val res = app.voicePackRepository.applyPack(packId) { p, msg ->
+                    val pct = (p * 100).toInt().coerceIn(0, 100)
+                    serviceScope.launch {
+                        updateState(HotSwapStage.REPLACING, "$pct% · $msg")
+                    }
                 }
-            }
-            isBusy = false
-            res.onSuccess { r ->
-                val autoMsg = if (app.configStore.current.autoRestoreOnGameExit) {
-                    "已写入 ${r.replacedCount} 个文件（退出游戏将自动还原）"
-                } else {
-                    "已写入 ${r.replacedCount} 个文件（下次开游戏前请点还原）"
+                isBusy = false
+                res.onSuccess { r ->
+                    val autoMsg = if (app.configStore.current.autoRestoreOnGameExit) {
+                        "已替换 ${r.replacedCount} 个文件（退出游戏将自动还原）"
+                    } else {
+                        "已替换 ${r.replacedCount} 个文件（下次开游戏前请点还原）"
+                    }
+                    updateState(HotSwapStage.REPLACED, autoMsg)
+                    Toast.makeText(this@HotSwapService, "语音包「${r.packName}」替换成功", Toast.LENGTH_SHORT).show()
+                    // Auto-collapse overlay into compact badge after replacement so it doesn't obstruct gameplay
+                    delay(1800L)
+                    if (stage == HotSwapStage.REPLACED && !isCollapsed) {
+                        setOverlayCollapsed(true)
+                    }
+                }.onFailure { e ->
+                    updateState(HotSwapStage.ERROR, "替换失败: ${e.message ?: "未知错误"}")
+                    Toast.makeText(this@HotSwapService, "替换失败: ${e.message}", Toast.LENGTH_LONG).show()
                 }
-                updateState(HotSwapStage.INJECTED, autoMsg)
-                Toast.makeText(this@HotSwapService, "语音包「${r.packName}」注入成功！", Toast.LENGTH_SHORT).show()
-                // Auto-collapse overlay into mini orb after successful injection so it doesn't obstruct gameplay
-                delay(1800L)
-                if (stage == HotSwapStage.INJECTED && !isCollapsed) {
-                    setOverlayCollapsed(true)
-                }
-            }.onFailure { e ->
-                updateState(HotSwapStage.ERROR, "注入失败: ${e.message ?: "未知错误"}")
-                Toast.makeText(this@HotSwapService, "注入失败: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                isBusy = false
+                refreshOverlayContent()
             }
         }
     }
@@ -240,28 +250,33 @@ class HotSwapService : Service() {
         actionJob?.cancel()
         actionJob = serviceScope.launch {
             isBusy = true
-            updateState(HotSwapStage.RESTORING, "正在还原游戏原版语音...")
-            val res = app.voicePackRepository.restoreOriginal { p, msg ->
-                val pct = (p * 100).toInt().coerceIn(0, 100)
-                serviceScope.launch {
-                    updateState(HotSwapStage.RESTORING, "$pct% · $msg")
+            try {
+                updateState(HotSwapStage.RESTORING, "正在还原游戏原版语音...")
+                val res = app.voicePackRepository.restoreOriginal { p, msg ->
+                    val pct = (p * 100).toInt().coerceIn(0, 100)
+                    serviceScope.launch {
+                        updateState(HotSwapStage.RESTORING, "$pct% · $msg")
+                    }
                 }
-            }
-            isBusy = false
-            res.onSuccess { r ->
-                Toast.makeText(
-                    this@HotSwapService,
-                    "已还原原版语音（恢复 ${r.restoredCount} 个文件）",
-                    Toast.LENGTH_SHORT
-                ).show()
-                if (stopAfter) {
-                    stopSelfSafely()
-                } else {
-                    updateState(HotSwapStage.WAITING_FOR_LOBBY, "已还原为原版，随时可再次注入")
+                isBusy = false
+                res.onSuccess { r ->
+                    Toast.makeText(
+                        this@HotSwapService,
+                        "已还原原版语音（恢复 ${r.restoredCount} 个文件）",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    if (stopAfter) {
+                        stopSelfSafely()
+                    } else {
+                        updateState(HotSwapStage.WAITING_FOR_LOBBY, "已还原为原版，随时可再次替换")
+                    }
+                }.onFailure { e ->
+                    updateState(HotSwapStage.ERROR, "还原失败: ${e.message ?: "未知错误"}")
+                    Toast.makeText(this@HotSwapService, "还原失败: ${e.message}", Toast.LENGTH_LONG).show()
                 }
-            }.onFailure { e ->
-                updateState(HotSwapStage.ERROR, "还原失败: ${e.message ?: "未知错误"}")
-                Toast.makeText(this@HotSwapService, "还原失败: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                isBusy = false
+                refreshOverlayContent()
             }
         }
     }
@@ -287,7 +302,7 @@ class HotSwapService : Service() {
                 } else if (seenRunning) {
                     consecutiveStopped++
                     if (consecutiveStopped >= 2) {
-                        val needsRestore = stage == HotSwapStage.INJECTED ||
+                        val needsRestore = stage == HotSwapStage.REPLACED ||
                             app.configStore.current.activePackId != null
                         if (needsRestore) {
                             withContext(Dispatchers.Main) {
@@ -364,13 +379,14 @@ class HotSwapService : Service() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
 
-        // Collapsed mini orb (shown when minimized)
+        // Collapsed mini badge (shown when minimized)
         val orb = TextView(this).apply {
-            text = "▌WTM ⚡"
+            text = "WTM // 待替换"
             setTextColor(Color.parseColor("#FACC15"))
             textSize = 11.5f
-            typeface = Typeface.MONOSPACE
-            setPadding(dp(6), dp(2), dp(6), dp(2))
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            isClickable = true
             visibility = View.GONE
             setOnClickListener { setOverlayCollapsed(false) }
         }
@@ -395,14 +411,15 @@ class HotSwapService : Service() {
         }
         expanded.addView(topBar)
 
-        // Top bar: Title + Collapse + Close
+        // Top bar (drag handle): Title + Collapse + Close
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(2))
         }
 
         val titleTv = TextView(this).apply {
-            text = "WTM // HOTSWAP"
+            text = "WTM // 热替换"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 11.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -415,30 +432,33 @@ class HotSwapService : Service() {
         val minBtn = TextView(this).apply {
             text = "收起"
             setTextColor(Color.parseColor("#22D3EE"))
-            textSize = 11f
-            setPadding(dp(8), dp(2), dp(6), dp(2))
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            isClickable = true
+            setPadding(dp(10), dp(4), dp(8), dp(4))
             setOnClickListener { setOverlayCollapsed(true) }
         }
         collapseBtn = minBtn
         topRow.addView(minBtn)
 
         val closeBtn = TextView(this).apply {
-            text = "✕"
+            text = "关闭"
             setTextColor(Color.parseColor("#FF3B5C"))
-            textSize = 12f
+            textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(6), dp(2), dp(2), dp(2))
+            isClickable = true
+            setPadding(dp(8), dp(4), dp(4), dp(4))
             setOnClickListener { stopSelfSafely() }
         }
         topRow.addView(closeBtn)
         expanded.addView(topRow)
 
         val statusTv = TextView(this).apply {
-            text = "WAITING // 进入游戏主界面后注入"
+            text = "WAITING // 进入游戏主界面后替换"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 10.5f
             setPadding(0, dp(4), 0, dp(8))
-            maxWidth = dp(215)
+            maxWidth = dp(220)
         }
         statusView = statusTv
         expanded.addView(statusTv)
@@ -449,19 +469,20 @@ class HotSwapService : Service() {
         }
 
         val pBtn = TextView(this).apply {
-            text = "⚡ 注入语音"
+            text = "进大厅后点此替换"
             setTextColor(Color.parseColor("#0A0C0F"))
-            textSize = 12f
+            textSize = 12.5f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            isClickable = true
             background = makeRoundedBg(
                 fillColor = Color.parseColor("#FACC15"),
                 strokeColor = Color.parseColor("#FACC15"),
                 radiusDp = 3
             )
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener {
-                if (stage == HotSwapStage.INJECTED) {
+                if (stage == HotSwapStage.REPLACED) {
                     triggerRestore(stopAfter = false)
                 } else {
                     triggerInject()
@@ -472,16 +493,18 @@ class HotSwapService : Service() {
         btnRow.addView(pBtn)
 
         val sBtn = TextView(this).apply {
-            text = "还原并关"
+            text = "还原并关闭"
             setTextColor(Color.parseColor("#FECDD3"))
-            textSize = 11f
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            isClickable = true
             background = makeRoundedBg(
                 fillColor = Color.parseColor("#4C0D1A"),
                 strokeColor = Color.parseColor("#FF3B5C"),
                 radiusDp = 3
             )
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -509,7 +532,8 @@ class HotSwapService : Service() {
             y = dp(72)
         }
 
-        // Smooth drag handler for both root & collapsed orb
+        // Attach drag handler only to header title, status text, and collapsed badge so buttons always receive taps cleanly
+        val touchSlopPx = dp(8)
         val dragListener = object : View.OnTouchListener {
             private var initialX = 0
             private var initialY = 0
@@ -530,7 +554,7 @@ class HotSwapService : Service() {
                     MotionEvent.ACTION_MOVE -> {
                         val dx = (event.rawX - initialTouchX).toInt()
                         val dy = (event.rawY - initialTouchY).toInt()
-                        if (abs(dx) > 10 || abs(dy) > 10) {
+                        if (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx) {
                             moved = true
                             params.x = initialX + dx
                             params.y = initialY + dy
@@ -546,7 +570,8 @@ class HotSwapService : Service() {
                 return false
             }
         }
-        root.setOnTouchListener(dragListener)
+        titleTv.setOnTouchListener(dragListener)
+        statusTv.setOnTouchListener(dragListener)
         orb.setOnTouchListener(dragListener)
 
         overlayRoot = root
@@ -565,7 +590,7 @@ class HotSwapService : Service() {
     private fun refreshOverlayContent() {
         val root = overlayRoot ?: return
         val accentColor = when (stage) {
-            HotSwapStage.INJECTED -> Color.parseColor("#34D399")
+            HotSwapStage.REPLACED -> Color.parseColor("#34D399")
             HotSwapStage.ERROR -> Color.parseColor("#FF3B5C")
             else -> Color.parseColor("#FACC15")
         }
@@ -581,10 +606,10 @@ class HotSwapService : Service() {
 
         collapsedOrb?.apply {
             text = when (stage) {
-                HotSwapStage.INJECTED -> "▌WTM ✓"
-                HotSwapStage.INJECTING -> "▌SYNC..."
-                HotSwapStage.RESTORING -> "▌RESET..."
-                else -> "▌WTM ⚡"
+                HotSwapStage.REPLACED -> "WTM // 已替换"
+                HotSwapStage.REPLACING -> "WTM // 替换中"
+                HotSwapStage.RESTORING -> "WTM // 还原中"
+                else -> "WTM // 待替换"
             }
             setTextColor(accentColor)
         }
@@ -593,8 +618,8 @@ class HotSwapService : Service() {
             isEnabled = !isBusy
             alpha = if (isBusy) 0.55f else 1f
             when (stage) {
-                HotSwapStage.INJECTED -> {
-                    text = "↺ 还原原版"
+                HotSwapStage.REPLACED -> {
+                    text = "还原原版"
                     setTextColor(Color.parseColor("#F8FAFC"))
                     background = makeRoundedBg(
                         fillColor = Color.parseColor("#064E3B"),
@@ -602,8 +627,8 @@ class HotSwapService : Service() {
                         radiusDp = 3
                     )
                 }
-                HotSwapStage.INJECTING -> {
-                    text = "注入中..."
+                HotSwapStage.REPLACING -> {
+                    text = "替换中..."
                     setTextColor(Color.parseColor("#0A0C0F"))
                     background = makeRoundedBg(
                         fillColor = Color.parseColor("#FACC15"),
@@ -621,7 +646,7 @@ class HotSwapService : Service() {
                     )
                 }
                 else -> {
-                    text = "⚡ 进大厅后点此注入"
+                    text = "进大厅后点此替换"
                     setTextColor(Color.parseColor("#0A0C0F"))
                     background = makeRoundedBg(
                         fillColor = Color.parseColor("#FACC15"),
@@ -632,7 +657,7 @@ class HotSwapService : Service() {
             }
         }
 
-        secondaryBtn?.visibility = if (stage == HotSwapStage.INJECTED) View.VISIBLE else View.GONE
+        secondaryBtn?.visibility = if (stage == HotSwapStage.REPLACED) View.VISIBLE else View.GONE
     }
 
     private fun removeOverlay() {
@@ -648,10 +673,10 @@ class HotSwapService : Service() {
     private fun ensureNotificationChannel() {
         val ch = NotificationChannel(
             CHANNEL_ID,
-            "游戏大厅语音热注入控制",
+            "游戏大厅语音热替换控制",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "进入战争雷霆手游主界面后快捷注入语音包，退出游戏自动还原原版"
+            description = "进入战争雷霆手游主界面后快捷替换语音包，退出游戏自动还原原版"
         }
         notificationManager.createNotificationChannel(ch)
     }
@@ -682,11 +707,11 @@ class HotSwapService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
 
-        if (stage == HotSwapStage.INJECTED) {
+        if (stage == HotSwapStage.REPLACED) {
             builder.addAction(0, "还原原版", serviceActionPendingIntent(ACTION_RESTORE_NOW, 202))
             builder.addAction(0, "还原并关闭", serviceActionPendingIntent(ACTION_RESTORE_AND_STOP, 203))
         } else {
-            builder.addAction(0, "⚡ 立即注入语音", serviceActionPendingIntent(ACTION_INJECT_NOW, 201))
+            builder.addAction(0, "立即替换语音", serviceActionPendingIntent(ACTION_INJECT_NOW, 201))
             builder.addAction(0, "关闭助手", serviceActionPendingIntent(ACTION_STOP_SESSION, 204))
         }
         return builder.build()

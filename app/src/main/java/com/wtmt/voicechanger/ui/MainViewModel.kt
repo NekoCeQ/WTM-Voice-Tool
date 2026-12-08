@@ -224,16 +224,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         toast(
             if (launchGame) {
-                "正在启动游戏与热注入助手，请等进入游戏主界面后点注入"
+                "正在启动游戏与热替换悬浮窗，请等进入游戏主界面后点替换"
             } else {
-                "热注入悬浮球与通知栏控制已开启"
+                "热替换悬浮窗与通知栏控制已开启"
             }
         )
     }
 
     fun stopHotSwapSession() {
         HotSwapService.stopHotSwap(app)
-        toast("已关闭热注入助手")
+        toast("已关闭热替换助手")
     }
 
     fun scanGameSoundDir(silent: Boolean = false) {

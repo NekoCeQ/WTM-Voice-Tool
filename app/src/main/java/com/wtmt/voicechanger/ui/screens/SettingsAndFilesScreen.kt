@@ -172,7 +172,7 @@ fun SettingsAndFilesScreen(
             Spacer(Modifier.size(4.dp))
             SectionHeader(
                 codeTag = "02",
-                title = "防校验与大厅热注入",
+                title = "防校验与大厅热替换",
                 subtitle = "LOBBY HOT-SWAP · 绕开开屏完整性校验"
             )
         }
@@ -200,7 +200,7 @@ fun SettingsAndFilesScreen(
                                 color = WtmColors.TextPrimary
                             )
                             Text(
-                                text = if (hasOverlayPermission) "OVERLAY // 已授予（游戏内显示机能悬浮球）" else "OVERLAY // 未授予（仅使用通知栏快捷按钮）",
+                                text = if (hasOverlayPermission) "OVERLAY // 已授予（游戏内显示悬浮窗）" else "OVERLAY // 未授予（仅使用通知栏快捷按钮）",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.5.sp,
                                 color = if (hasOverlayPermission) WtmColors.SignalGreen else WtmColors.TechYellow
@@ -224,13 +224,13 @@ fun SettingsAndFilesScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "启用游戏内悬浮热注入球",
+                                text = "启用游戏内悬浮热替换窗",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.TextPrimary
                             )
                             Text(
-                                text = "进入游戏主界面后无需切出应用，直接点悬浮球注入",
+                                text = "进入游戏主界面后无需切出应用，直接点悬浮窗替换",
                                 fontSize = 11.sp,
                                 color = WtmColors.TextSecondary
                             )

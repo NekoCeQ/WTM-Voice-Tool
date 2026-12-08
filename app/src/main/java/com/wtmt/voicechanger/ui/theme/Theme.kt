@@ -9,20 +9,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 object WtmColors {
-    // Obsidian Pro Audio Glass palette
-    val BgDark = Color(0xFF090A0E)
-    val AmbientGold = Color(0x28FACC15)
-    val AmbientIndigo = Color(0x1C38BDF8)
+    // Liquid Glass Obsidian Pro palette
+    val BgDark = Color(0xFF07080D)
+    val AmbientGold = Color(0x33FACC15)
+    val AmbientIndigo = Color(0x2838BDF8)
+    val AmbientViolet = Color(0x22818CF8)
 
-    val SurfaceDark = Color(0xFF11131A)
-    val SurfaceElevated = Color(0xFF161923)
-    val SurfaceGlass = Color(0x0DFFFFFF)
-    val SurfaceGlassElevated = Color(0x14FFFFFF)
-    val SurfaceHighlight = Color(0xFF1F2433)
+    val SurfaceDark = Color(0xFF10131D)
+    val SurfaceElevated = Color(0xFF161A28)
+    val SurfaceGlass = Color(0x99141825)
+    val SurfaceGlassElevated = Color(0xB81A2030)
+    val SurfaceHighlight = Color(0xFF23293D)
 
     val BorderSubtle = Color(0x18FFFFFF)
-    val BorderGlass = Color(0x24FFFFFF)
-    val BorderBright = Color(0x38FFFFFF)
+    val BorderGlass = Color(0x2EFFFFFF)
+    val BorderBright = Color(0x4DFFFFFF)
 
     // Refined Pro Audio accents
     val TechYellow = Color(0xFFFACC15)

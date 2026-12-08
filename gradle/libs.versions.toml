@@ -10,6 +10,7 @@ serializationJson = "1.7.3"
 documentfile = "1.0.1"
 shizuku = "13.1.5"
 libsu = "6.0.0"
+haze = "1.2.0"
 junit = "4.13.2"
 
 [libraries]
@@ -32,6 +33,7 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 libsu-core = { group = "com.github.topjohnwu.libsu", name = "core", version.ref = "libsu" }
+haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

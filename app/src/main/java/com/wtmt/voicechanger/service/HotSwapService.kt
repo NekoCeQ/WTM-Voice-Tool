@@ -367,12 +367,23 @@ class HotSwapService : Service() {
     }
 
     private fun makePillDrawable(fillColor: Int, strokeColor: Int): GradientDrawable {
-        return GradientDrawable().apply {
+        val topHighlight = blendLight(fillColor, 0.14f)
+        return GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(topHighlight, fillColor)
+        ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
-            setColor(fillColor)
             setStroke(dp(1), strokeColor)
         }
+    }
+
+    private fun blendLight(color: Int, factor: Float): Int {
+        val a = Color.alpha(color)
+        val r = (Color.red(color) + (255 - Color.red(color)) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) + (255 - Color.green(color)) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) + (255 - Color.blue(color)) * factor).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
     }
 
     private fun makeCircleDrawable(color: Int): GradientDrawable {

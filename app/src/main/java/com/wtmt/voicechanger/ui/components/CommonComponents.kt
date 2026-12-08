@@ -1,17 +1,23 @@
 package com.wtmt.voicechanger.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +58,9 @@ import com.wtmt.voicechanger.ui.BusyTask
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 fun formatFileSize(bytes: Long): String {
     if (bytes < 0) return "0 B"
@@ -74,54 +85,176 @@ fun formatDuration(seconds: Double): String {
 }
 
 /**
- * Obsidian dark canvas with a delicate top ambient gold/cyan radial glow.
+ * Directional Liquid Glass specular rim brush (bright top-left specular edge -> soft middle -> refracted bottom-right).
+ */
+fun liquidGlassRimBrush(accent: Color? = null): Brush {
+    return if (accent != null) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.45f),
+                accent.copy(alpha = 0.55f),
+                accent.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.25f)
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.34f),
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.05f),
+                Color.White.copy(alpha = 0.20f)
+            )
+        )
+    }
+}
+
+fun liquidGlassSheenBrush(): Brush = Brush.verticalGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.12f),
+        Color.White.copy(alpha = 0.03f),
+        Color.White.copy(alpha = 0.06f)
+    )
+)
+
+val LocalLiquidGlassEnabled = compositionLocalOf { true }
+
+/**
+ * Living Liquid Glass ambient canvas with gently drifting luminous orbs behind the frosted surfaces.
+ * Falls back to a static low-power obsidian glow when Liquid Glass is turned off in Settings.
  */
 @Composable
 fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
-    Box(
+    val liquidEnabled = LocalLiquidGlassEnabled.current
+    if (!liquidEnabled) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(WtmColors.BgDark)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(WtmColors.AmbientGold.copy(alpha = 0.12f), Color.Transparent),
+                        center = Offset(540f, 0f),
+                        radius = 850f
+                    )
+                )
+        )
+        return
+    }
+
+    val transition = rememberInfiniteTransition(label = "liquid_ambient")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "orb_phase"
+    )
+
+    Canvas(
         modifier = modifier
             .fillMaxSize()
             .background(WtmColors.BgDark)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(WtmColors.AmbientGold, Color.Transparent),
-                    center = Offset(540f, 0f),
-                    radius = 900f
-                )
-            )
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(WtmColors.AmbientIndigo, Color.Transparent),
-                    center = Offset(100f, 380f),
-                    radius = 700f
-                )
-            )
-    )
+    ) {
+        val w = size.width
+        val h = size.height
+
+        // Top warm gold ambient orb
+        val goldCenter = Offset(
+            x = w * (0.62f + 0.12f * cos(phase)),
+            y = h * (0.08f + 0.04f * sin(phase))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(WtmColors.AmbientGold, Color.Transparent),
+                center = goldCenter,
+                radius = w * 0.85f
+            ),
+            radius = w * 0.85f,
+            center = goldCenter
+        )
+
+        // Mid-left electric cyan orb
+        val cyanCenter = Offset(
+            x = w * (0.14f + 0.10f * sin(phase * 0.8f)),
+            y = h * (0.42f + 0.06f * cos(phase * 0.8f))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(WtmColors.AmbientIndigo, Color.Transparent),
+                center = cyanCenter,
+                radius = w * 0.72f
+            ),
+            radius = w * 0.72f,
+            center = cyanCenter
+        )
+
+        // Bottom-right subtle violet/gold orb (gives rich refraction through the floating bottom dock!)
+        val bottomCenter = Offset(
+            x = w * (0.76f + 0.10f * cos(phase + 1.8f)),
+            y = h * (0.90f + 0.04f * sin(phase + 1.8f))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(WtmColors.AmbientViolet, Color.Transparent),
+                center = bottomCenter,
+                radius = w * 0.78f
+            ),
+            radius = w * 0.78f,
+            center = bottomCenter
+        )
+    }
 }
 
 /**
- * Refined glass surface card with soft 20dp corners and delicate 1dp translucent rim lighting.
+ * Multi-layer Liquid Glass card with translucent smoked tint, internal vertical glass sheen,
+ * and directional diagonal specular rim lighting.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     borderColor: Color = WtmColors.BorderGlass,
-    containerColor: Color = WtmColors.SurfaceDark,
+    containerColor: Color = WtmColors.SurfaceGlass,
     shape: Shape = ObsidianShapes.CardLarge,
     content: @Composable () -> Unit
 ) {
+    val liquidEnabled = LocalLiquidGlassEnabled.current
+    if (!liquidEnabled) {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = if (containerColor == WtmColors.SurfaceGlass) WtmColors.SurfaceDark else containerColor.copy(alpha = 1f),
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            content()
+        }
+        return
+    }
+
+    val isCustomAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
+    val rimBrush = if (isCustomAccentBorder) liquidGlassRimBrush(borderColor) else liquidGlassRimBrush(null)
+    val glassFill = if (containerColor.alpha > 0.92f) containerColor.copy(alpha = 0.72f) else containerColor
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        color = glassFill,
+        border = BorderStroke(1.dp, rimBrush)
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(liquidGlassSheenBrush())
+        ) {
+            content()
+        }
     }
 }
 
 /**
- * Signature warm-gold gradient CTA button.
+ * Signature warm-gold liquid gradient CTA button with crisp top specular glint.
  */
 @Composable
 fun ObsidianGradientButton(
@@ -144,6 +277,16 @@ fun ObsidianGradientButton(
             .height(height)
             .clip(ObsidianShapes.ButtonPrimary)
             .background(bgBrush)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (enabled) 0.55f else 0.12f),
+                        Color.Transparent
+                    )
+                ),
+                shape = ObsidianShapes.ButtonPrimary
+            )
             .alpha(if (enabled) 1f else 0.65f)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -172,7 +315,7 @@ fun ObsidianGradientButton(
 }
 
 /**
- * Sleek capsule segmented switcher (e.g., PC 适配 | 自制工坊).
+ * Liquid Glass pill segmented switcher with spring-animated sliding glass indicator.
  */
 @Composable
 fun <T> ObsidianSegmentedBar(
@@ -182,45 +325,69 @@ fun <T> ObsidianSegmentedBar(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val selectedIndex = items.indexOf(selected).coerceAtLeast(0)
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .height(46.dp)
             .clip(ObsidianShapes.Pill)
-            .background(WtmColors.SurfaceDark)
-            .border(1.dp, WtmColors.BorderGlass, ObsidianShapes.Pill)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .background(WtmColors.SurfaceGlass)
+            .background(liquidGlassSheenBrush())
+            .border(1.dp, liquidGlassRimBrush(), ObsidianShapes.Pill)
+            .padding(4.dp)
     ) {
-        items.forEach { item ->
-            val isSelected = item == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(38.dp)
-                    .clip(ObsidianShapes.Pill)
-                    .background(if (isSelected) WtmColors.SurfaceHighlight else Color.Transparent)
-                    .border(
-                        width = if (isSelected) 1.dp else 0.dp,
-                        color = if (isSelected) WtmColors.BorderBright else Color.Transparent,
-                        shape = ObsidianShapes.Pill
+        val segmentWidth = maxWidth / items.size.coerceAtLeast(1)
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "seg_offset"
+        )
+
+        // Sliding liquid glass capsule
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .clip(ObsidianShapes.Pill)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.20f),
+                            Color.White.copy(alpha = 0.08f)
+                        )
                     )
-                    .clickable { onSelect(item) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = labelOf(item),
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary
                 )
+                .border(1.dp, liquidGlassRimBrush(WtmColors.TechYellow), ObsidianShapes.Pill)
+        )
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            items.forEach { item ->
+                val isSelected = item == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(ObsidianShapes.Pill)
+                        .clickable { onSelect(item) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = labelOf(item),
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary
+                    )
+                }
             }
         }
     }
 }
 
-/**
- * Animated vertical equalizer bars indicating active voice pack or playing audio track.
- */
 @Composable
 fun AnimatedAudioWave(
     color: Color = WtmColors.SignalGreen,
@@ -302,8 +469,8 @@ fun StatusPill(
     Box(
         modifier = modifier
             .clip(ObsidianShapes.Pill)
-            .background(color.copy(alpha = 0.13f))
-            .border(0.75.dp, color.copy(alpha = 0.28f), ObsidianShapes.Pill)
+            .background(color.copy(alpha = 0.14f))
+            .border(0.75.dp, color.copy(alpha = 0.32f), ObsidianShapes.Pill)
             .padding(horizontal = 9.dp, vertical = 3.dp)
     ) {
         Text(
@@ -372,7 +539,8 @@ fun SheetActionRow(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
-                .background(tint.copy(alpha = 0.12f)),
+                .background(tint.copy(alpha = 0.14f))
+                .border(0.75.dp, tint.copy(alpha = 0.25f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
@@ -402,8 +570,8 @@ fun BusyOverlayDialog(task: BusyTask) {
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
     ) {
         GlassCard(
-            borderColor = WtmColors.BorderBright,
-            containerColor = WtmColors.SurfaceElevated
+            borderColor = WtmColors.TechYellow,
+            containerColor = WtmColors.SurfaceGlassElevated
         ) {
             Column(
                 modifier = Modifier.padding(22.dp),

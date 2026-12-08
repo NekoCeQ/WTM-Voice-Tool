@@ -21,7 +21,9 @@ data class AppConfig(
     val customSoundRootOverride: String? = null,
     val enableFloatingOverlay: Boolean = true,
     val autoRestoreBeforeLaunch: Boolean = true,
-    val autoRestoreOnGameExit: Boolean = true
+    val autoRestoreOnGameExit: Boolean = true,
+    val enableLiquidGlass: Boolean = true,
+    val enableFloatingBottomBar: Boolean = true
 ) {
     val resolvedSoundDir: String
         get() {

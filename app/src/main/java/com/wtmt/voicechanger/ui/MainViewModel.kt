@@ -270,6 +270,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configStore.update { it.copy(autoRestoreOnGameExit = enabled) }
     }
 
+    fun setEnableLiquidGlass(enabled: Boolean) {
+        configStore.update { it.copy(enableLiquidGlass = enabled) }
+    }
+
+    fun setEnableFloatingBottomBar(enabled: Boolean) {
+        configStore.update { it.copy(enableFloatingBottomBar = enabled) }
+    }
+
     fun startSafeLaunchHotSwap(packId: String, launchGame: Boolean = true) {
         val pack = packs.value.firstOrNull { it.id == packId } ?: return
         HotSwapService.startHotSwap(

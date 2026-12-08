@@ -72,6 +72,7 @@ fun GameFilesScreen(
     storageOverview: StorageOverview,
     gameFiles: List<GameSoundItem>,
     isScanning: Boolean,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInStudio: (GameFileEntry) -> Unit,
@@ -99,7 +100,12 @@ fun GameFilesScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 12.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {

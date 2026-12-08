@@ -95,6 +95,7 @@ fun PacksScreen(
     hotSwapStatus: HotSwapStatus,
     hasOverlayPermission: Boolean,
     pendingSmartZip: SmartZipPrompt?,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     onOpenSettings: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onSelectPack: (String) -> Unit,
@@ -141,7 +142,12 @@ fun PacksScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 12.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. Hero Launcher Console

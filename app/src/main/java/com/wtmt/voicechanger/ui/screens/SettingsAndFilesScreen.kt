@@ -66,6 +66,7 @@ fun SettingsScreen(
     storageOverview: StorageOverview,
     backupManifest: BackupManifest,
     hasOverlayPermission: Boolean,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     onRefreshAll: () -> Unit,
     onSelectAccessMode: (AccessMode) -> Unit,
     onRequestRoot: () -> Unit,
@@ -75,6 +76,8 @@ fun SettingsScreen(
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onToggleAutoRestoreBeforeLaunch: (Boolean) -> Unit,
     onToggleAutoRestoreOnExit: (Boolean) -> Unit,
+    onToggleLiquidGlass: (Boolean) -> Unit,
+    onToggleFloatingBottomBar: (Boolean) -> Unit,
     onSaveGamePath: (String, String, String) -> Unit,
     onResetGamePath: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
@@ -89,9 +92,45 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 12.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Appearance & Liquid Glass Switches
+        item {
+            SectionHeader(
+                title = "外观与显示",
+                subtitle = "液态玻璃实时模糊与悬浮底栏均支持即时开关"
+            )
+        }
+
+        item {
+            GlassCard(containerColor = WtmColors.SurfaceGlassElevated) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsSwitchRow(
+                        title = "液态玻璃效果",
+                        subtitle = "开启实时背景折射模糊、动态呼吸流光与斜向高光描边；关闭切换纯净低功耗深色",
+                        checked = config.enableLiquidGlass,
+                        onCheckedChange = onToggleLiquidGlass
+                    )
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+                    SettingsSwitchRow(
+                        title = "悬浮胶囊底栏",
+                        subtitle = "底栏悬空浮于内容之上并带弹簧液态滑块；关闭恢复经典贴底导航栏",
+                        checked = config.enableFloatingBottomBar,
+                        onCheckedChange = onToggleFloatingBottomBar
+                    )
+                }
+            }
+        }
+
         // 1. Permission Engine
         item {
             SectionHeader(

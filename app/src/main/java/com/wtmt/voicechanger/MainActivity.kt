@@ -9,23 +9,38 @@ import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -33,11 +48,11 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -60,9 +77,12 @@ import com.wtmt.voicechanger.ui.AppTab
 import com.wtmt.voicechanger.ui.MainViewModel
 import com.wtmt.voicechanger.ui.WorkshopSubTab
 import com.wtmt.voicechanger.ui.components.BusyOverlayDialog
+import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
 import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.PulsingStatusDot
+import com.wtmt.voicechanger.ui.components.liquidGlassRimBrush
+import com.wtmt.voicechanger.ui.components.liquidGlassSheenBrush
 import com.wtmt.voicechanger.ui.screens.GameFilesScreen
 import com.wtmt.voicechanger.ui.screens.PacksScreen
 import com.wtmt.voicechanger.ui.screens.PcAdapterScreen
@@ -71,6 +91,11 @@ import com.wtmt.voicechanger.ui.screens.VoiceStudioScreen
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTheme
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import rikka.shizuku.Shizuku
 import java.io.File
 
@@ -148,6 +173,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
         Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
@@ -170,6 +200,7 @@ class MainActivity : ComponentActivity() {
                 val busyTask by viewModel.busyTask.collectAsStateWithLifecycle()
 
                 val snackbarHostState = remember { SnackbarHostState() }
+                val hazeState = remember { HazeState() }
 
                 LaunchedEffect(Unit) {
                     viewModel.snackbarEvents.collect { msg ->
@@ -183,26 +214,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    ObsidianAmbientBackground()
+                val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val topContentInset = statusBarTop + 68.dp
+                val bottomContentInset = navBarBottom + if (config.enableFloatingBottomBar) 94.dp else 68.dp
+                val screenInsets = PaddingValues(top = topContentInset, bottom = bottomContentInset)
 
-                    Scaffold(
-                        containerColor = Color.Transparent,
-                        topBar = {
-                            ObsidianTopBar(
-                                storageOverview = storageOverview,
-                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) }
-                            )
-                        },
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
-                        bottomBar = {
-                            ObsidianBottomBar(
-                                selectedTab = selectedTab,
-                                onSelectTab = { viewModel.selectTab(it) }
-                            )
-                        }
-                    ) { innerPadding ->
-                        Box(modifier = Modifier.padding(innerPadding)) {
+                CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Layer 1 (hazeSource): Living background + Edge-to-edge scrolling screens
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = hazeState)
+                        ) {
+                            ObsidianAmbientBackground()
+
                             when (selectedTab) {
                                 AppTab.HOME -> PacksScreen(
                                     config = config,
@@ -212,6 +239,7 @@ class MainActivity : ComponentActivity() {
                                     hotSwapStatus = hotSwapStatus,
                                     hasOverlayPermission = hasOverlayPermission,
                                     pendingSmartZip = pendingSmartZip,
+                                    contentPadding = screenInsets,
                                     onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                     onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                     onSelectPack = { viewModel.selectVoicePack(it) },
@@ -234,7 +262,11 @@ class MainActivity : ComponentActivity() {
                                     onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) }
                                 )
 
-                                AppTab.WORKSHOP -> Column(modifier = Modifier.fillMaxSize()) {
+                                AppTab.WORKSHOP -> Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(top = topContentInset, bottom = bottomContentInset)
+                                ) {
                                     ObsidianSegmentedBar(
                                         items = WorkshopSubTab.entries,
                                         selected = workshopSubTab,
@@ -284,6 +316,7 @@ class MainActivity : ComponentActivity() {
                                     storageOverview = storageOverview,
                                     gameFiles = gameFiles,
                                     isScanning = isScanning,
+                                    contentPadding = screenInsets,
                                     onRefresh = { viewModel.refreshStorageAndGameDir() },
                                     onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                     onOpenInStudio = { viewModel.openGameFileInStudio(it) },
@@ -295,6 +328,7 @@ class MainActivity : ComponentActivity() {
                                     storageOverview = storageOverview,
                                     backupManifest = backupManifest,
                                     hasOverlayPermission = hasOverlayPermission,
+                                    contentPadding = screenInsets,
                                     onRefreshAll = { viewModel.refreshStorageAndGameDir() },
                                     onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
                                     onRequestRoot = { viewModel.requestRootAccess() },
@@ -304,6 +338,8 @@ class MainActivity : ComponentActivity() {
                                     onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
                                     onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },
                                     onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
+                                    onToggleLiquidGlass = { viewModel.setEnableLiquidGlass(it) },
+                                    onToggleFloatingBottomBar = { viewModel.setEnableFloatingBottomBar(it) },
                                     onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
                                     onResetGamePath = { viewModel.resetGamePathToDefault() },
                                     onToggleAutoBackup = { viewModel.setAutoBackup(it) },
@@ -311,6 +347,38 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+
+                        // Layer 2: Floating Liquid Glass Top Bar
+                        LiquidTopBar(
+                            hazeState = hazeState,
+                            liquidEnabled = config.enableLiquidGlass,
+                            storageOverview = storageOverview,
+                            onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+
+                        // Layer 3: Floating Liquid Glass Bottom Dock (or Classic Docked Bar)
+                        LiquidBottomNavigation(
+                            hazeState = hazeState,
+                            liquidEnabled = config.enableLiquidGlass,
+                            floatingEnabled = config.enableFloatingBottomBar,
+                            selectedTab = selectedTab,
+                            onSelectTab = { viewModel.selectTab(it) },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+
+                        // Layer 4: Snackbar safely hovering above bottom bar
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    bottom = if (config.enableFloatingBottomBar) 92.dp else 72.dp
+                                )
+                        )
                     }
                 }
 
@@ -389,54 +457,85 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ObsidianTopBar(
+private fun LiquidTopBar(
+    hazeState: HazeState,
+    liquidEnabled: Boolean,
     storageOverview: StorageOverview,
-    onStatusClick: () -> Unit
+    onStatusClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val statusColor = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
     val statusText = storageOverview.activeProviderMode?.shortLabel ?: "未授权"
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column {
-            Text(
-                text = "WTMVoiceTool",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp,
-                color = WtmColors.TextPrimary
+    val bgModifier = if (liquidEnabled) {
+        Modifier
+            .hazeEffect(
+                state = hazeState,
+                style = HazeStyle(
+                    backgroundColor = WtmColors.BgDark,
+                    tint = HazeTint(Color(0xFF0E111B).copy(alpha = 0.56f)),
+                    blurRadius = 22.dp,
+                    noiseFactor = 0.05f
+                )
             )
-            Text(
-                text = "v${BuildConfig.VERSION_NAME}",
-                fontSize = 11.sp,
-                color = WtmColors.TextMuted
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)
+                )
             )
-        }
+    } else {
+        Modifier.background(WtmColors.BgDark.copy(alpha = 0.94f))
+    }
 
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(bgModifier)
+            .statusBarsPadding()
+    ) {
         Row(
             modifier = Modifier
-                .clip(ObsidianShapes.Pill)
-                .background(statusColor.copy(alpha = 0.13f))
-                .border(0.75.dp, statusColor.copy(alpha = 0.3f), ObsidianShapes.Pill)
-                .clickable(onClick = onStatusClick)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .fillMaxWidth()
+                .height(64.dp)
+                .padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            PulsingStatusDot(color = statusColor, isPulsing = storageOverview.isReady)
-            Text(
-                text = statusText,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = statusColor
-            )
+            Column {
+                Text(
+                    text = "WTMVoiceTool",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                    color = WtmColors.TextPrimary
+                )
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    fontSize = 11.sp,
+                    color = WtmColors.TextMuted
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(ObsidianShapes.Pill)
+                    .background(statusColor.copy(alpha = 0.14f))
+                    .border(0.75.dp, statusColor.copy(alpha = 0.35f), ObsidianShapes.Pill)
+                    .clickable(onClick = onStatusClick)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PulsingStatusDot(color = statusColor, isPulsing = storageOverview.isReady)
+                Text(
+                    text = statusText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor
+                )
+            }
         }
+        HorizontalDivider(color = Color.White.copy(alpha = if (liquidEnabled) 0.10f else 0.06f))
     }
 }
 
@@ -446,9 +545,13 @@ private data class NavTabSpec(
 )
 
 @Composable
-private fun ObsidianBottomBar(
+private fun LiquidBottomNavigation(
+    hazeState: HazeState,
+    liquidEnabled: Boolean,
+    floatingEnabled: Boolean,
     selectedTab: AppTab,
-    onSelectTab: (AppTab) -> Unit
+    onSelectTab: (AppTab) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val tabs = remember {
         listOf(
@@ -458,48 +561,188 @@ private fun ObsidianBottomBar(
             NavTabSpec(AppTab.SETTINGS, Icons.Rounded.Settings)
         )
     }
+    val selectedIndex = tabs.indexOfFirst { it.tab == selectedTab }.coerceAtLeast(0)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(WtmColors.SurfaceDark.copy(alpha = 0.96f))
-            .navigationBarsPadding()
-    ) {
-        HorizontalDivider(color = WtmColors.BorderSubtle)
-        Row(
-            modifier = Modifier
+    if (floatingEnabled) {
+        val dockBlurMod = if (liquidEnabled) {
+            Modifier
+                .hazeEffect(
+                    state = hazeState,
+                    style = HazeStyle(
+                        backgroundColor = WtmColors.BgDark,
+                        tint = HazeTint(Color(0xFF131724).copy(alpha = 0.44f)),
+                        blurRadius = 28.dp,
+                        noiseFactor = 0.06f
+                    )
+                )
+                .background(liquidGlassSheenBrush())
+        } else {
+            Modifier.background(WtmColors.SurfaceElevated.copy(alpha = 0.96f))
+        }
+
+        Box(
+            modifier = modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
-            tabs.forEach { spec ->
-                val selected = selectedTab == spec.tab
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .shadow(
+                        elevation = 18.dp,
+                        shape = ObsidianShapes.Pill,
+                        ambientColor = Color.Black,
+                        spotColor = Color.Black
+                    )
+                    .clip(ObsidianShapes.Pill)
+                    .then(dockBlurMod)
+                    .border(
+                        width = 1.2.dp,
+                        brush = if (liquidEnabled) liquidGlassRimBrush() else Brush.linearGradient(
+                            listOf(WtmColors.BorderGlass, WtmColors.BorderSubtle)
+                        ),
+                        shape = ObsidianShapes.Pill
+                    )
+                    .padding(6.dp)
+            ) {
+                val tabWidth = maxWidth / tabs.size
+                val indicatorOffset by animateDpAsState(
+                    targetValue = tabWidth * selectedIndex,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "floating_dock_indicator"
+                )
+
+                // Sliding Liquid Glass Bubble Indicator
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                        .offset(x = indicatorOffset)
+                        .width(tabWidth)
+                        .fillMaxHeight()
                         .clip(ObsidianShapes.Pill)
-                        .background(if (selected) WtmColors.SurfaceHighlight else Color.Transparent)
-                        .clickable { onSelectTab(spec.tab) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .background(
+                            if (liquidEnabled) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.22f),
+                                        Color.White.copy(alpha = 0.07f)
+                                    )
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    listOf(WtmColors.SurfaceHighlight, WtmColors.SurfaceHighlight)
+                                )
+                            }
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = if (liquidEnabled) {
+                                liquidGlassRimBrush(WtmColors.TechYellow)
+                            } else {
+                                Brush.linearGradient(listOf(WtmColors.BorderBright, WtmColors.BorderSubtle))
+                            },
+                            shape = ObsidianShapes.Pill
+                        )
+                )
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    tabs.forEach { spec ->
+                        val isSelected = spec.tab == selectedTab
+                        val interaction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = null
+                                ) { onSelectTab(spec.tab) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = spec.icon,
+                                    contentDescription = spec.tab.label,
+                                    tint = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = spec.tab.label,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) WtmColors.TextPrimary else WtmColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Classic docked full-width bar
+        val dockedBg = if (liquidEnabled) {
+            Modifier.hazeEffect(
+                state = hazeState,
+                style = HazeStyle(
+                    backgroundColor = WtmColors.BgDark,
+                    tint = HazeTint(Color(0xFF0E111B).copy(alpha = 0.62f)),
+                    blurRadius = 24.dp,
+                    noiseFactor = 0.05f
+                )
+            )
+        } else {
+            Modifier.background(WtmColors.SurfaceDark)
+        }
+
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .then(dockedBg)
+                .navigationBarsPadding()
+        ) {
+            HorizontalDivider(color = WtmColors.BorderSubtle)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { spec ->
+                    val isSelected = spec.tab == selectedTab
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(ObsidianShapes.Pill)
+                            .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+                            .clickable { onSelectTab(spec.tab) },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = spec.icon,
-                            contentDescription = spec.tab.label,
-                            tint = if (selected) WtmColors.TechYellow else WtmColors.TextMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = spec.tab.label,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) WtmColors.TextPrimary else WtmColors.TextSecondary
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = spec.icon,
+                                contentDescription = spec.tab.label,
+                                tint = if (isSelected) WtmColors.TechYellow else WtmColors.TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = spec.tab.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) WtmColors.TextPrimary else WtmColors.TextSecondary
+                            )
+                        }
                     }
                 }
             }

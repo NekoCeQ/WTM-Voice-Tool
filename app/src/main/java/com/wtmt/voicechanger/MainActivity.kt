@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
-        viewModel.refreshStorageAndGameDir()
+        viewModel.onShizukuBinderDead()
     }
 
     // File pickers

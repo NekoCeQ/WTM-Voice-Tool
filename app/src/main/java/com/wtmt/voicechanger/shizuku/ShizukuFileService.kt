@@ -1,6 +1,8 @@
 package com.wtmt.voicechanger.shizuku
 
+import android.content.Context
 import android.os.ParcelFileDescriptor
+import androidx.annotation.Keep
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -9,7 +11,15 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import kotlin.system.exitProcess
 
-class ShizukuFileService : IFileService.Stub() {
+@Keep
+class ShizukuFileService : IFileService.Stub {
+
+    @Keep
+    constructor() : super()
+
+    @Keep
+    @Suppress("UNUSED_PARAMETER")
+    constructor(context: Context) : super()
 
     override fun destroy() {
         exitProcess(0)

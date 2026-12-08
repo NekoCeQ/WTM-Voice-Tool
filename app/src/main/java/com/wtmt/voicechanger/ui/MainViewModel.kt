@@ -234,6 +234,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         storageManager.requestShizukuPermission()
     }
 
+    fun onShizukuBinderDead() {
+        storageManager.onShizukuBinderDead()
+        refreshStorageAndGameDir()
+    }
+
     fun onSafTreeGranted(uri: Uri) {
         runCatching {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION

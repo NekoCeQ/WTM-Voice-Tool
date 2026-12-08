@@ -5,6 +5,8 @@ import com.wtmt.voicechanger.data.ConfigStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class StorageOverview(
     val activeProviderMode: AccessMode?,
@@ -37,6 +39,8 @@ class StorageManager(
         AccessMode.DIRECT to directProvider
     )
 
+    private val refreshMutex = Mutex()
+
     private val _overview = MutableStateFlow(
         StorageOverview(
             activeProviderMode = null,
@@ -48,7 +52,7 @@ class StorageManager(
     )
     val overview: StateFlow<StorageOverview> = _overview.asStateFlow()
 
-    suspend fun refreshStatuses(): StorageOverview {
+    suspend fun refreshStatuses(): StorageOverview = refreshMutex.withLock {
         val cfg = configStore.current
         val targetDir = cfg.resolvedSoundDir
         val statuses = linkedMapOf<AccessMode, ProviderStatus>()
@@ -75,7 +79,7 @@ class StorageManager(
             targetDirExists = dirExists
         )
         _overview.value = result
-        return result
+        return@withLock result
     }
 
     suspend fun requireActiveProvider(): Result<StorageProvider> {
@@ -98,5 +102,9 @@ class StorageManager(
 
     fun requestShizukuPermission() {
         shizukuProvider.requestPermission()
+    }
+
+    fun onShizukuBinderDead() {
+        shizukuProvider.resetConnection()
     }
 }

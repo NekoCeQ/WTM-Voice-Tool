@@ -27,12 +27,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -41,16 +43,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -77,10 +89,14 @@ import com.wtmt.voicechanger.ui.AppTab
 import com.wtmt.voicechanger.ui.MainViewModel
 import com.wtmt.voicechanger.ui.WorkshopSubTab
 import com.wtmt.voicechanger.ui.components.BusyOverlayDialog
+import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
 import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
+import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.PulsingStatusDot
+import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.liquidGlassRimBrush
 import com.wtmt.voicechanger.ui.components.liquidGlassSheenBrush
 import com.wtmt.voicechanger.ui.screens.GameFilesScreen
@@ -91,6 +107,7 @@ import com.wtmt.voicechanger.ui.screens.VoiceStudioScreen
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTheme
+import com.wtmt.voicechanger.update.AppReleaseInfo
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -198,6 +215,7 @@ class MainActivity : ComponentActivity() {
                 val pcSession by viewModel.pcSession.collectAsStateWithLifecycle()
                 val studioState by viewModel.studioState.collectAsStateWithLifecycle()
                 val busyTask by viewModel.busyTask.collectAsStateWithLifecycle()
+                val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 val hazeState = remember { HazeState() }
@@ -328,6 +346,7 @@ class MainActivity : ComponentActivity() {
                                     storageOverview = storageOverview,
                                     backupManifest = backupManifest,
                                     hasOverlayPermission = hasOverlayPermission,
+                                    updateState = updateState,
                                     contentPadding = screenInsets,
                                     onRefreshAll = { viewModel.refreshStorageAndGameDir() },
                                     onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
@@ -340,6 +359,10 @@ class MainActivity : ComponentActivity() {
                                     onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
                                     onToggleLiquidGlass = { viewModel.setEnableLiquidGlass(it) },
                                     onToggleFloatingBottomBar = { viewModel.setEnableFloatingBottomBar(it) },
+                                    onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                                    onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                                    onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
+                                    onOpenUrl = { openExternalUrl(it) },
                                     onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
                                     onResetGamePath = { viewModel.resetGamePathToDefault() },
                                     onToggleAutoBackup = { viewModel.setAutoBackup(it) },
@@ -384,6 +407,22 @@ class MainActivity : ComponentActivity() {
 
                 busyTask?.let { task ->
                     BusyOverlayDialog(task = task)
+                }
+
+                val availableRelease = updateState.availableRelease
+                if (updateState.showReleaseSheet && availableRelease != null) {
+                    UpdateAvailableBottomSheet(
+                        release = availableRelease,
+                        onDismiss = { viewModel.dismissUpdateSheet() },
+                        onDownloadApk = { url ->
+                            viewModel.dismissUpdateSheet()
+                            openExternalUrl(url)
+                        },
+                        onOpenReleasePage = { url ->
+                            viewModel.dismissUpdateSheet()
+                            openExternalUrl(url)
+                        }
+                    )
                 }
             }
         }
@@ -432,6 +471,15 @@ class MainActivity : ComponentActivity() {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")
             )
+            startActivity(intent)
+        }
+    }
+
+    private fun openExternalUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             startActivity(intent)
         }
     }
@@ -744,6 +792,109 @@ private fun LiquidBottomNavigation(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UpdateAvailableBottomSheet(
+    release: AppReleaseInfo,
+    onDismiss: () -> Unit,
+    onDownloadApk: (String) -> Unit,
+    onOpenReleasePage: (String) -> Unit
+) {
+    val downloadUrl = release.apkDownloadUrl ?: release.htmlUrl
+    val sizeSuffix = if (release.apkSizeBytes > 0L) " (${formatFileSize(release.apkSizeBytes)})" else ""
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = WtmColors.SurfaceElevated,
+        shape = ObsidianShapes.SheetTop
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "发现新版本",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = WtmColors.TextPrimary
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} -> v${release.versionName}" +
+                            if (release.publishedAt.isNotBlank()) " · ${release.publishedAt}" else "",
+                        fontSize = 12.sp,
+                        color = WtmColors.TextSecondary
+                    )
+                }
+                StatusPill(text = release.tagName, color = WtmColors.TechYellow)
+            }
+
+            GlassCard(
+                containerColor = WtmColors.SurfaceDark,
+                shape = ObsidianShapes.CardMedium
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = release.releaseTitle,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WtmColors.TechYellow
+                    )
+                    Text(
+                        text = release.releaseNotes,
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
+                        color = WtmColors.TextSecondary
+                    )
+                }
+            }
+
+            ObsidianGradientButton(
+                text = if (release.apkDownloadUrl != null) "下载新版 APK$sizeSuffix" else "前往下载新版本",
+                icon = Icons.Rounded.Download,
+                onClick = { onDownloadApk(downloadUrl) },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { onOpenReleasePage(release.htmlUrl) },
+                    modifier = Modifier.weight(1f),
+                    shape = ObsidianShapes.ButtonCompact
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("GitHub 发布页", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("暂不更新", fontSize = 12.5.sp, color = WtmColors.TextSecondary)
                 }
             }
         }

@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.wtmt.voicechanger.BuildConfig
 import com.wtmt.voicechanger.WtmVoiceApp
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.PcAdaptSession
@@ -31,6 +32,9 @@ import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.StorageOverview
+import com.wtmt.voicechanger.update.AppReleaseInfo
+import com.wtmt.voicechanger.update.UpdateCheckOutcome
+import com.wtmt.voicechanger.update.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +68,14 @@ data class BusyTask(
     val title: String,
     val message: String,
     val progress: Float = -1f
+)
+
+data class UpdateUiState(
+    val isChecking: Boolean = false,
+    val availableRelease: AppReleaseInfo? = null,
+    val showReleaseSheet: Boolean = false,
+    val statusText: String = "点击检查 GitHub Releases 最新版本",
+    val isError: Boolean = false
 )
 
 data class ReplacedSlotAudio(
@@ -124,6 +136,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _busyTask = MutableStateFlow<BusyTask?>(null)
     val busyTask: StateFlow<BusyTask?> = _busyTask.asStateFlow()
 
+    private val _updateState = MutableStateFlow(UpdateUiState())
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
@@ -134,6 +149,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.reloadAll()
             refreshStorageAndGameDir()
+        }
+        if (configStore.current.autoCheckUpdates) {
+            checkForUpdates(manual = false)
         }
     }
 
@@ -276,6 +294,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEnableFloatingBottomBar(enabled: Boolean) {
         configStore.update { it.copy(enableFloatingBottomBar = enabled) }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        configStore.update { it.copy(autoCheckUpdates = enabled) }
+    }
+
+    fun dismissUpdateSheet() {
+        _updateState.value = _updateState.value.copy(showReleaseSheet = false)
+    }
+
+    fun reopenUpdateSheet() {
+        if (_updateState.value.availableRelease != null) {
+            _updateState.value = _updateState.value.copy(showReleaseSheet = true)
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (_updateState.value.isChecking) return
+        viewModelScope.launch {
+            _updateState.value = _updateState.value.copy(
+                isChecking = true,
+                statusText = "正在查询 GitHub Releases...",
+                isError = false
+            )
+            when (val outcome = UpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)) {
+                is UpdateCheckOutcome.UpdateAvailable -> {
+                    _updateState.value = UpdateUiState(
+                        isChecking = false,
+                        availableRelease = outcome.release,
+                        showReleaseSheet = true,
+                        statusText = "发现新版本 v${outcome.release.versionName}",
+                        isError = false
+                    )
+                }
+                is UpdateCheckOutcome.UpToDate -> {
+                    _updateState.value = UpdateUiState(
+                        isChecking = false,
+                        availableRelease = null,
+                        showReleaseSheet = false,
+                        statusText = "当前已是最新版本 (v${outcome.currentVersion})",
+                        isError = false
+                    )
+                    if (manual) {
+                        toast("当前已是最新版本 v${outcome.currentVersion}")
+                    }
+                }
+                is UpdateCheckOutcome.Error -> {
+                    _updateState.value = _updateState.value.copy(
+                        isChecking = false,
+                        statusText = if (manual) outcome.message else "点击检查 GitHub Releases 最新版本",
+                        isError = manual
+                    )
+                    if (manual) {
+                        toast(outcome.message)
+                    }
+                }
+            }
+        }
     }
 
     fun startSafeLaunchHotSwap(packId: String, launchGame: Boolean = true) {

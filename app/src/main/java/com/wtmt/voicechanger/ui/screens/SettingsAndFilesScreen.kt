@@ -18,12 +18,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,12 +49,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wtmt.voicechanger.BuildConfig
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.ProviderState
 import com.wtmt.voicechanger.storage.ProviderStatus
 import com.wtmt.voicechanger.storage.StorageOverview
+import com.wtmt.voicechanger.ui.UpdateUiState
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.SectionHeader
@@ -59,6 +64,7 @@ import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import com.wtmt.voicechanger.update.UpdateChecker
 
 @Composable
 fun SettingsScreen(
@@ -66,6 +72,7 @@ fun SettingsScreen(
     storageOverview: StorageOverview,
     backupManifest: BackupManifest,
     hasOverlayPermission: Boolean,
+    updateState: UpdateUiState,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     onRefreshAll: () -> Unit,
     onSelectAccessMode: (AccessMode) -> Unit,
@@ -78,6 +85,10 @@ fun SettingsScreen(
     onToggleAutoRestoreOnExit: (Boolean) -> Unit,
     onToggleLiquidGlass: (Boolean) -> Unit,
     onToggleFloatingBottomBar: (Boolean) -> Unit,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onOpenUpdateSheet: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onSaveGamePath: (String, String, String) -> Unit,
     onResetGamePath: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
@@ -345,6 +356,119 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("清空原版备份库", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. About & In-App Update Check
+        item {
+            Spacer(Modifier.size(2.dp))
+            SectionHeader(
+                title = "关于与更新",
+                subtitle = "查询 GitHub Releases 新版本与开源项目主页"
+            )
+        }
+
+        item {
+            GlassCard(
+                containerColor = WtmColors.SurfaceElevated,
+                borderColor = if (updateState.availableRelease != null) {
+                    WtmColors.TechYellow.copy(alpha = 0.5f)
+                } else {
+                    WtmColors.BorderGlass
+                }
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "WTMVoiceTool v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = updateState.statusText,
+                                fontSize = 12.sp,
+                                color = when {
+                                    updateState.availableRelease != null -> WtmColors.TechYellow
+                                    updateState.isError -> WtmColors.AlertCrimson
+                                    else -> WtmColors.TextSecondary
+                                }
+                            )
+                        }
+                        if (updateState.availableRelease != null) {
+                            StatusPill(
+                                text = "新版 v${updateState.availableRelease.versionName}",
+                                color = WtmColors.TechYellow
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+
+                    SettingsSwitchRow(
+                        title = "启动时自动检查更新",
+                        subtitle = "静默检测 GitHub Releases 正式版，有新版时弹出提示",
+                        checked = config.autoCheckUpdates,
+                        onCheckedChange = onToggleAutoCheckUpdates
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (updateState.availableRelease != null) {
+                            ObsidianGradientButton(
+                                text = "查看新版 v${updateState.availableRelease.versionName}",
+                                icon = Icons.Rounded.SystemUpdate,
+                                onClick = onOpenUpdateSheet,
+                                height = 44.dp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Button(
+                                onClick = onCheckUpdates,
+                                enabled = !updateState.isChecking,
+                                shape = ObsidianShapes.ButtonCompact,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (updateState.isChecking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = WtmColors.BgDark
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("检查中...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("检查更新", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { onOpenUrl(UpdateChecker.REPO_URL) },
+                            shape = ObsidianShapes.ButtonCompact
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("GitHub", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

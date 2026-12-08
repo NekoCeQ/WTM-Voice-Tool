@@ -23,7 +23,8 @@ data class AppConfig(
     val autoRestoreBeforeLaunch: Boolean = true,
     val autoRestoreOnGameExit: Boolean = true,
     val enableLiquidGlass: Boolean = true,
-    val enableFloatingBottomBar: Boolean = true
+    val enableFloatingBottomBar: Boolean = true,
+    val autoCheckUpdates: Boolean = true
 ) {
     val resolvedSoundDir: String
         get() {

@@ -75,6 +75,7 @@
 - 采用 **曜石暗黑微光（Obsidian Pro Audio Glass）** 设计语言，全面屏沉浸（Edge-to-Edge）+ 单手友好的底部抽屉（`ModalBottomSheet`）。
 - 集成 `Haze 1.2.0` 实时背景模糊折射与**悬浮胶囊底栏**（带弹簧物理滑动高亮气泡）。
 - 在 **设置 → 外观与显示** 中提供实时开关，可随时单独开启或关闭「液态玻璃效果」与「悬浮胶囊底栏」（无需重启，兼顾视觉质感与低功耗需求）。
+- 内置 **GitHub Releases 自动更新检查**：支持启动静默检测与设置页手动检查，发现新版本时通过底部抽屉展示更新日志并提供新版 APK 直链下载（可在设置中关闭自动检查）。
 
 ---
 
@@ -165,6 +166,8 @@ app/src/main/
     │   ├── ShizukuStorageProvider.kt  # Shizuku UserService + PFD 引擎实现
     │   ├── SafStorageProvider.kt      # SAF DocumentFile 引擎实现
     │   └── DirectStorageProvider.kt   # 直连文件系统引擎实现
+    ├── update/
+    │   └── UpdateChecker.kt           # GitHub Releases 版本比对与更新检查引擎
     └── ui/
         ├── MainViewModel.kt           # 统一状态管理与异步任务编排
         ├── theme/Theme.kt             # 曜石暗黑微光色彩、圆角与排版规范
@@ -244,8 +247,9 @@ cd WTM-Voice-Tool
 
 ---
 
-## 免责声明
+## 免责声明与开发说明
 
-1. 本项目仅用于本地音频资源文件管理、FMOD 音频格式技术研究与个人学习交流，**不修改任何游戏可执行代码、内存数据或网络通信**。
-2. *War Thunder* 及 *War Thunder Mobile* 均为 Gaijin Entertainment 的注册商标，本项目与官方无任何关联。
-3. 修改游戏客户端本地资源可能受游戏官方协议或完整性校验机制限制，请自行评估使用风险并妥善备份原版文件，开发者不对使用本工具产生的任何后果承担责任。
+1. **AI 构建声明**：本项目的代码架构、界面设计与核心模块主要由 AI 辅助生成并迭代，经由自动化单元测试与 Android 真机实测验证；全部源代码均已公开可供自由审查，欢迎开发者审阅、反馈或提交 Pull Request 共同完善。
+2. 本项目仅用于本地音频资源文件管理、FMOD 音频格式技术研究与个人学习交流，**不修改任何游戏可执行代码、内存数据或网络通信**。
+3. *War Thunder* 及 *War Thunder Mobile* 均为 Gaijin Entertainment 的注册商标，本项目与官方无任何关联。
+4. 修改游戏客户端本地资源可能受游戏官方协议或完整性校验机制限制，请自行评估使用风险并妥善备份原版文件，开发者不对使用本工具产生的任何后果承担责任。

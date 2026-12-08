@@ -525,6 +525,24 @@ class VoicePackRepository(
         }
     }
 
+    /**
+     * Checks whether modified voice pack files are currently installed in /files/sound/.
+     * If so, restores original files before game launch so WTM passes startup integrity verification.
+     */
+    suspend fun ensureOriginalBeforeLaunch(
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<RestoreOriginalResult> = withContext(Dispatchers.IO) {
+        val manifest = readBackupManifest()
+        val hasActiveChanges = manifest.installedFileHashes.isNotEmpty() ||
+            manifest.addedFiles.isNotEmpty() ||
+            configStore.current.activePackId != null
+        if (!hasActiveChanges) {
+            Result.success(RestoreOriginalResult(restoredCount = 0, deletedAddedCount = 0))
+        } else {
+            restoreOriginal(onProgress)
+        }
+    }
+
     suspend fun clearBackupVault(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             if (backupRoot.exists()) backupRoot.deleteRecursively()

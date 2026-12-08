@@ -47,4 +47,5 @@ interface StorageProvider {
     suspend fun deleteGameFile(gamePath: String): Result<Unit>
     suspend fun ensureDirectory(dirPath: String): Result<Unit>
     suspend fun computeSha256(gamePath: String): Result<String>
+    suspend fun isProcessRunning(packageName: String): Boolean? = null
 }

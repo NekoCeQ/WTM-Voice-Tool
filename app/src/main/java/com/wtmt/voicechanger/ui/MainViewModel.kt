@@ -25,6 +25,8 @@ import com.wtmt.voicechanger.fmod.Fsb5ContainerInfo
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.FsbAudioCodec
+import com.wtmt.voicechanger.service.HotSwapService
+import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.StorageOverview
@@ -85,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val storageOverview: StateFlow<StorageOverview> = storageManager.overview
     val packs: StateFlow<List<VoicePack>> = repository.packs
     val backupManifest: StateFlow<BackupManifest> = repository.backupManifest
+    val hotSwapStatus: StateFlow<HotSwapStatus> = HotSwapService.status
 
     private val _selectedTab = MutableStateFlow(AppTab.PACKS)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -197,6 +200,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoBackup(enabled: Boolean) {
         configStore.update { it.copy(autoBackupBeforeApply = enabled) }
+    }
+
+    fun setEnableFloatingOverlay(enabled: Boolean) {
+        configStore.update { it.copy(enableFloatingOverlay = enabled) }
+    }
+
+    fun setAutoRestoreBeforeLaunch(enabled: Boolean) {
+        configStore.update { it.copy(autoRestoreBeforeLaunch = enabled) }
+    }
+
+    fun setAutoRestoreOnGameExit(enabled: Boolean) {
+        configStore.update { it.copy(autoRestoreOnGameExit = enabled) }
+    }
+
+    fun startSafeLaunchHotSwap(packId: String, launchGame: Boolean = true) {
+        val pack = packs.value.firstOrNull { it.id == packId } ?: return
+        HotSwapService.startHotSwap(
+            context = app,
+            packId = pack.id,
+            packName = pack.name,
+            launchGame = launchGame
+        )
+        toast(
+            if (launchGame) {
+                "正在启动游戏与热注入助手，请等进入游戏主界面后点注入"
+            } else {
+                "热注入悬浮球与通知栏控制已开启"
+            }
+        )
+    }
+
+    fun stopHotSwapSession() {
+        HotSwapService.stopHotSwap(app)
+        toast("已关闭热注入助手")
     }
 
     fun scanGameSoundDir(silent: Boolean = false) {

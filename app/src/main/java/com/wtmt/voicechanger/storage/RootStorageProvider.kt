@@ -182,4 +182,10 @@ class RootStorageProvider : StorageProvider {
                 res.out.first().trim().substringBefore(' ').lowercase()
             }
         }
+
+    override suspend fun isProcessRunning(packageName: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val res = Shell.cmd("pidof ${quote(packageName)}").exec()
+            res.isSuccess && res.out.any { it.trim().isNotEmpty() }
+        }
 }

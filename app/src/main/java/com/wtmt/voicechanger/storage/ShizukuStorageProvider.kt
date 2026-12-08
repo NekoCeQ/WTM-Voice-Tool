@@ -227,6 +227,11 @@ class ShizukuStorageProvider(
             }
         }
 
+    override suspend fun isProcessRunning(packageName: String): Boolean? =
+        withContext(Dispatchers.IO) {
+            runCatching { getService().isProcessRunning(packageName) }.getOrNull()
+        }
+
     companion object {
         const val SHIZUKU_PERMISSION_REQUEST_CODE = 10086
     }

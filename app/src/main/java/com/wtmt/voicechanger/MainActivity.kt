@@ -1,11 +1,13 @@
 package com.wtmt.voicechanger
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,9 +31,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wtmt.voicechanger.storage.ShizukuStorageProvider
@@ -52,6 +57,10 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
     private var pendingStudioSlotIndex: Int = -1
+    private var hasOverlayPermission by mutableStateOf(false)
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuStorageProvider.SHIZUKU_PERMISSION_REQUEST_CODE) {
@@ -121,6 +130,7 @@ class MainActivity : ComponentActivity() {
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
         Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
+        hasOverlayPermission = Settings.canDrawOverlays(this)
 
         setContent {
             WtmTheme {
@@ -128,6 +138,7 @@ class MainActivity : ComponentActivity() {
                 val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
                 val packs by viewModel.packs.collectAsStateWithLifecycle()
                 val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
+                val hotSwapStatus by viewModel.hotSwapStatus.collectAsStateWithLifecycle()
                 val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
                 val gameFiles by viewModel.gameFiles.collectAsStateWithLifecycle()
                 val isScanning by viewModel.isScanningGameDir.collectAsStateWithLifecycle()
@@ -202,13 +213,21 @@ class MainActivity : ComponentActivity() {
                                 storageOverview = storageOverview,
                                 packs = packs,
                                 backupManifest = backupManifest,
+                                hotSwapStatus = hotSwapStatus,
+                                hasOverlayPermission = hasOverlayPermission,
                                 gameFileCount = gameFiles.size,
                                 onRefreshStatus = { viewModel.refreshStorageAndGameDir() },
                                 onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                 onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
                                 onImportBanks = { importBanksLauncher.launch(arrayOf("*/*")) },
                                 onImportFolder = { importFolderLauncher.launch(null) },
                                 onApplyPack = { viewModel.applyVoicePack(it) },
+                                onStartHotSwap = { packId, launchGame ->
+                                    ensureNotificationPermission()
+                                    viewModel.startSafeLaunchHotSwap(packId, launchGame)
+                                },
+                                onStopHotSwap = { viewModel.stopHotSwapSession() },
                                 onRestoreOriginal = { viewModel.restoreOriginalVoice() },
                                 onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
                                 onDeletePack = { viewModel.deletePack(it) },
@@ -252,6 +271,7 @@ class MainActivity : ComponentActivity() {
                                 config = config,
                                 storageOverview = storageOverview,
                                 backupManifest = backupManifest,
+                                hasOverlayPermission = hasOverlayPermission,
                                 gameFiles = gameFiles,
                                 isScanning = isScanning,
                                 onRefreshAll = { viewModel.refreshStorageAndGameDir() },
@@ -259,6 +279,10 @@ class MainActivity : ComponentActivity() {
                                 onRequestRoot = { viewModel.requestRootAccess() },
                                 onRequestShizuku = { viewModel.requestShizukuPermission() },
                                 onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
+                                onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                                onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
+                                onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },
+                                onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
                                 onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
                                 onResetGamePath = { viewModel.resetGamePathToDefault() },
                                 onToggleAutoBackup = { viewModel.setAutoBackup(it) },
@@ -306,6 +330,33 @@ class MainActivity : ComponentActivity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             startActivity(Intent.createChooser(intent, "分享 / 保存 ${file.name}"))
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hasOverlayPermission = Settings.canDrawOverlays(this)
+    }
+
+    private fun openOverlayPermissionSettings() {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        }
+    }
+
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 

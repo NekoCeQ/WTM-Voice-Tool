@@ -18,7 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
@@ -60,6 +63,7 @@ import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
+import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
@@ -73,13 +77,18 @@ fun PacksScreen(
     storageOverview: StorageOverview,
     packs: List<VoicePack>,
     backupManifest: BackupManifest,
+    hotSwapStatus: HotSwapStatus,
+    hasOverlayPermission: Boolean,
     gameFileCount: Int,
     onRefreshStatus: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
     onImportZip: () -> Unit,
     onImportBanks: () -> Unit,
     onImportFolder: () -> Unit,
     onApplyPack: (String) -> Unit,
+    onStartHotSwap: (String, Boolean) -> Unit,
+    onStopHotSwap: () -> Unit,
     onRestoreOriginal: () -> Unit,
     onUpdatePackMeta: (String, String, String, String, String) -> Unit,
     onDeletePack: (String) -> Unit,
@@ -92,6 +101,7 @@ fun PacksScreen(
     var deletingPack by remember { mutableStateOf<VoicePack?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
     var confirmApplyPack by remember { mutableStateOf<VoicePack?>(null) }
+    var pendingHotSwapPack by remember { mutableStateOf<VoicePack?>(null) }
 
     val activePack = remember(packs, config.activePackId) {
         packs.firstOrNull { it.id == config.activePackId }
@@ -116,11 +126,72 @@ fun PacksScreen(
                 )
             }
 
+            // 1.5 Active Hot-Swap Banner or Anti-Integrity Tip
+            if (hotSwapStatus.isRunning) {
+                item {
+                    TacticalCard(
+                        borderColor = WtmColors.AmberGold,
+                        containerColor = WtmColors.SurfaceElevated
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "热注入助手运行中 · ${hotSwapStatus.packName}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WtmColors.AmberGold
+                                )
+                                Text(
+                                    text = hotSwapStatus.detail.ifBlank { hotSwapStatus.stage.label },
+                                    fontSize = 11.sp,
+                                    color = WtmColors.TextSecondary
+                                )
+                            }
+                            IconButton(onClick = onStopHotSwap) {
+                                Icon(Icons.Rounded.Close, contentDescription = "停止热注入助手", tint = WtmColors.AlertRed)
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    TacticalCard(
+                        borderColor = WtmColors.InfoBlue.copy(alpha = 0.35f),
+                        containerColor = WtmColors.SurfaceDark
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = WtmColors.AmberGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "防校验机制：战雷手游启动时会校验文件完整性。推荐点击语音包上的「启动并热注入」：先确保原版通过开屏校验 → 进入游戏主界面后点悬浮球/通知栏一键注入 → 退出游戏自动还原原版！",
+                                fontSize = 11.sp,
+                                color = WtmColors.TextSecondary,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                }
+            }
+
             // 2. Pack List Header
             item {
                 SectionHeader(
                     title = "语音包库 (${packs.size})",
-                    subtitle = "支持一键切换、自动备份原版与防混包清理"
+                    subtitle = "支持进大厅悬浮热注入、自动备份原版与一键还原"
                 )
             }
 
@@ -139,7 +210,8 @@ fun PacksScreen(
                         pack = pack,
                         isActive = isActive,
                         canApply = storageOverview.isReady,
-                        onApply = { confirmApplyPack = pack },
+                        onSafeLaunchHotSwap = { pendingHotSwapPack = pack },
+                        onDirectApply = { confirmApplyPack = pack },
                         onInspect = { inspectingPack = pack },
                         onEdit = { editingPack = pack },
                         onExport = { onExportPack(pack.id) },
@@ -196,15 +268,89 @@ fun PacksScreen(
         }
     }
 
-    // Apply confirmation dialog
+    // Safe Launch & Hot-Swap dialog
+    pendingHotSwapPack?.let { pack ->
+        AlertDialog(
+            onDismissRequest = { pendingHotSwapPack = null },
+            title = { Text("安全启动并热注入「${pack.name}」") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = buildString {
+                            append("标准防校验流程：\n")
+                            append("1. 启动前自动还原/保持原版语音，跳过游戏开屏完整性校验\n")
+                            append("2. 自动打开战争雷霆手游并显示悬浮注入球与通知栏快捷按钮\n")
+                            append("3. 等你进入「游戏主界面」后，点击悬浮球「⚡ 注入语音」即刻生效\n")
+                            if (config.autoRestoreOnGameExit) {
+                                append("4. 退出游戏后后台自动还原原版，下次启动免重新下载！")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 18.sp
+                    )
+                    if (config.enableFloatingOverlay && !hasOverlayPermission) {
+                        TacticalCard(
+                            borderColor = WtmColors.AmberGold.copy(alpha = 0.6f),
+                            containerColor = WtmColors.BgDark
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "当前尚未授予「悬浮窗权限」：未授权时仍可下拉通知栏点击注入；授权后可在游戏内直接点迷你悬浮球。",
+                                    fontSize = 11.sp,
+                                    color = WtmColors.AmberGold
+                                )
+                                TextButton(
+                                    onClick = { onRequestOverlayPermission() },
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text("去开启悬浮窗权限 →", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingHotSwapPack = null
+                        onStartHotSwap(pack.id, true)
+                    }
+                ) {
+                    Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("启动游戏并挂悬浮球")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            pendingHotSwapPack = null
+                            onStartHotSwap(pack.id, false)
+                        }
+                    ) {
+                        Text("仅开悬浮球")
+                    }
+                    TextButton(onClick = { pendingHotSwapPack = null }) { Text("取消") }
+                }
+            }
+        )
+    }
+
+    // Direct apply confirmation dialog
     confirmApplyPack?.let { pack ->
         AlertDialog(
             onDismissRequest = { confirmApplyPack = null },
-            title = { Text("应用语音包「${pack.name}」？") },
+            title = { Text("立即写入「${pack.name}」？") },
             text = {
                 Text(
                     buildString {
-                        append("将把 ${pack.files.size} 个文件（${formatFileSize(pack.totalSize)}）写入：\n")
+                        append("⚠️ 注意：仅建议在你「已经进入游戏主界面」后手动直接替换！如果在启动游戏前直接替换，开屏校验会重新下载原版语音。\n\n")
+                        append("将写入 ${pack.files.size} 个文件（${formatFileSize(pack.totalSize)}）到：\n")
                         append(storageOverview.targetDir)
                         append("\n\n")
                         if (config.autoBackupBeforeApply) {
@@ -222,7 +368,7 @@ fun PacksScreen(
                         onApplyPack(pack.id)
                     }
                 ) {
-                    Text("确认应用")
+                    Text("我已在主界面，立即写入")
                 }
             },
             dismissButton = {
@@ -437,7 +583,8 @@ private fun VoicePackCard(
     pack: VoicePack,
     isActive: Boolean,
     canApply: Boolean,
-    onApply: () -> Unit,
+    onSafeLaunchHotSwap: () -> Unit,
+    onDirectApply: () -> Unit,
     onInspect: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
@@ -504,33 +651,49 @@ private fun VoicePackCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
-                    onClick = onApply,
+                    onClick = onSafeLaunchHotSwap,
                     enabled = canApply,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("启动并热注入", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                OutlinedButton(
+                    onClick = onDirectApply,
+                    enabled = canApply,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isActive) "重新写入" else "一键应用", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(2.dp))
+                    Text("直接替换", fontSize = 12.sp)
                 }
+            }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconButton(onClick = onInspect) {
-                        Icon(Icons.Rounded.Tune, contentDescription = "查看文件", tint = WtmColors.InfoBlue)
-                    }
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "编辑信息", tint = WtmColors.TextSecondary)
-                    }
-                    IconButton(onClick = onExport) {
-                        Icon(Icons.Rounded.Share, contentDescription = "导出分享", tint = WtmColors.TextSecondary)
-                    }
-                    IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = WtmColors.AlertRed)
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onInspect) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "查看文件", tint = WtmColors.InfoBlue)
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "编辑信息", tint = WtmColors.TextSecondary)
+                }
+                IconButton(onClick = onExport) {
+                    Icon(Icons.Rounded.Share, contentDescription = "导出分享", tint = WtmColors.TextSecondary)
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = WtmColors.AlertRed)
                 }
             }
         }

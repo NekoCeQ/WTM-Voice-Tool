@@ -14,4 +14,5 @@ interface IFileService {
     boolean deletePath(String path) = 7;
     String sha256(String path) = 8;
     long fileSize(String path) = 9;
+    boolean isProcessRunning(String packageName) = 10;
 }

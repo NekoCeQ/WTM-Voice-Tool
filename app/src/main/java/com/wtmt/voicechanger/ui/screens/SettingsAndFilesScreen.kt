@@ -68,6 +68,7 @@ fun SettingsAndFilesScreen(
     config: AppConfig,
     storageOverview: StorageOverview,
     backupManifest: BackupManifest,
+    hasOverlayPermission: Boolean,
     gameFiles: List<GameSoundItem>,
     isScanning: Boolean,
     onRefreshAll: () -> Unit,
@@ -75,6 +76,10 @@ fun SettingsAndFilesScreen(
     onRequestRoot: () -> Unit,
     onRequestShizuku: () -> Unit,
     onRequestSaf: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onToggleFloatingOverlay: (Boolean) -> Unit,
+    onToggleAutoRestoreBeforeLaunch: (Boolean) -> Unit,
+    onToggleAutoRestoreOnExit: (Boolean) -> Unit,
     onSaveGamePath: (String, String, String) -> Unit,
     onResetGamePath: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
@@ -154,6 +159,125 @@ fun SettingsAndFilesScreen(
                     actionLabel = "选择 sound 目录",
                     onAction = onRequestSaf
                 )
+            }
+        }
+
+        // 1.5 Anti-Integrity & Lobby Hot-Swap Config
+        item {
+            Spacer(Modifier.size(4.dp))
+            SectionHeader(
+                title = "防校验与大厅热注入设置",
+                subtitle = "解决开屏校验覆盖自定义语音包的问题"
+            )
+        }
+
+        item {
+            TacticalCard(containerColor = WtmColors.SurfaceElevated) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "悬浮窗权限",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = if (hasOverlayPermission) "已授予（游戏内显示迷你悬浮球）" else "未授予（仅使用通知栏快捷按钮）",
+                                fontSize = 11.sp,
+                                color = if (hasOverlayPermission) WtmColors.RadarGreen else WtmColors.AmberGold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRequestOverlayPermission,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(if (hasOverlayPermission) "去管理" else "去开启", fontSize = 12.sp)
+                        }
+                    }
+
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "启用游戏内悬浮热注入球",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = "进入游戏主界面后无需切出应用，直接点悬浮球注入",
+                                fontSize = 11.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = config.enableFloatingOverlay,
+                            onCheckedChange = onToggleFloatingOverlay
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "启动游戏前自动确保原版语音",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = "若目录里是改包状态，拉起游戏前自动先还原原版过校验",
+                                fontSize = 11.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = config.autoRestoreBeforeLaunch,
+                            onCheckedChange = onToggleAutoRestoreBeforeLaunch
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "退出游戏后自动还原原版语音",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = "Root / Shizuku 监测到游戏关闭后自动还原，下次开游免重下",
+                                fontSize = 11.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = config.autoRestoreOnGameExit,
+                            onCheckedChange = onToggleAutoRestoreOnExit
+                        )
+                    }
+                }
             }
         }
 

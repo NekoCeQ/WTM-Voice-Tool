@@ -179,4 +179,23 @@ class ShizukuFileService : IFileService.Stub() {
             -1L
         }
     }
+
+    override fun isProcessRunning(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        return try {
+            val proc = ProcessBuilder("pidof", packageName).redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().readText().trim()
+            val code = proc.waitFor()
+            if (code == 0 && out.isNotBlank()) return true
+
+            val psProc = ProcessBuilder("ps", "-A").redirectErrorStream(true).start()
+            val psOut = psProc.inputStream.bufferedReader().readText()
+            psProc.waitFor()
+            psOut.lineSequence().any { line ->
+                line.trim().endsWith(" $packageName") || line.contains("\t$packageName")
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
 }

@@ -130,13 +130,18 @@ class ShizukuStorageProvider(
                 }
                 val svc = getService()
                 val dirExists = svc.exists(targetDir)
+                val uidLabel = when (val uid = runCatching { Shizuku.getUid() }.getOrDefault(-1)) {
+                    0 -> "Root/UID 0"
+                    2000 -> "ADB/UID 2000"
+                    else -> "UID $uid"
+                }
                 ProviderStatus(
                     mode = mode,
                     state = ProviderState.READY,
                     message = if (dirExists) {
-                        "Shizuku 已连接，已检测到游戏音频目录"
+                        "Shizuku 已连接 ($uidLabel)，已检测到游戏音频目录"
                     } else {
-                        "Shizuku 已连接（目标目录尚未存在，可在设置中检查路径）"
+                        "Shizuku 已连接 ($uidLabel)（目标目录尚未存在，可在设置中检查路径）"
                     }
                 )
             } catch (e: Throwable) {

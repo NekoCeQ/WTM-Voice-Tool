@@ -12,41 +12,62 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wtmt.voicechanger.storage.ShizukuStorageProvider
+import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.AppTab
 import com.wtmt.voicechanger.ui.MainViewModel
 import com.wtmt.voicechanger.ui.components.BusyOverlayDialog
+import com.wtmt.voicechanger.ui.components.PulsingStatusDot
+import com.wtmt.voicechanger.ui.components.TechBackgroundGrid
 import com.wtmt.voicechanger.ui.screens.PacksScreen
 import com.wtmt.voicechanger.ui.screens.PcAdapterScreen
 import com.wtmt.voicechanger.ui.screens.SettingsAndFilesScreen
 import com.wtmt.voicechanger.ui.screens.VoiceStudioScreen
+import com.wtmt.voicechanger.ui.theme.TechShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTheme
 import rikka.shizuku.Shizuku
@@ -123,7 +144,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -160,136 +180,114 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Scaffold(
-                    containerColor = WtmColors.BgDark,
-                    topBar = {
-                        TopAppBar(
-                            title = {
-                                Text(
-                                    text = "战雷手游语音盒 · WTM",
-                                    fontWeight = FontWeight.Bold,
-                                    color = WtmColors.TextPrimary
-                                )
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = WtmColors.SurfaceDark
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(WtmColors.BgDark)
+                ) {
+                    TechBackgroundGrid()
+
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        topBar = {
+                            TechTopBar(
+                                storageOverview = storageOverview,
+                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) }
                             )
-                        )
-                    },
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        NavigationBar(containerColor = WtmColors.SurfaceDark) {
-                            NavigationBarItem(
-                                selected = selectedTab == AppTab.PACKS,
-                                onClick = { viewModel.selectTab(AppTab.PACKS) },
-                                icon = { Icon(Icons.Rounded.Headphones, contentDescription = null) },
-                                label = { Text(AppTab.PACKS.label) }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == AppTab.PC_ADAPTER,
-                                onClick = { viewModel.selectTab(AppTab.PC_ADAPTER) },
-                                icon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null) },
-                                label = { Text(AppTab.PC_ADAPTER.label) }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == AppTab.STUDIO,
-                                onClick = { viewModel.selectTab(AppTab.STUDIO) },
-                                icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
-                                label = { Text(AppTab.STUDIO.label) }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == AppTab.SETTINGS,
-                                onClick = { viewModel.selectTab(AppTab.SETTINGS) },
-                                icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                                label = { Text(AppTab.SETTINGS.label) }
+                        },
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            TechBottomBar(
+                                selectedTab = selectedTab,
+                                onSelectTab = { viewModel.selectTab(it) }
                             )
                         }
-                    }
-                ) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
-                        when (selectedTab) {
-                            AppTab.PACKS -> PacksScreen(
-                                config = config,
-                                storageOverview = storageOverview,
-                                packs = packs,
-                                backupManifest = backupManifest,
-                                hotSwapStatus = hotSwapStatus,
-                                hasOverlayPermission = hasOverlayPermission,
-                                gameFileCount = gameFiles.size,
-                                onRefreshStatus = { viewModel.refreshStorageAndGameDir() },
-                                onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                                onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
-                                onImportBanks = { importBanksLauncher.launch(arrayOf("*/*")) },
-                                onImportFolder = { importFolderLauncher.launch(null) },
-                                onApplyPack = { viewModel.applyVoicePack(it) },
-                                onStartHotSwap = { packId, launchGame ->
-                                    ensureNotificationPermission()
-                                    viewModel.startSafeLaunchHotSwap(packId, launchGame)
-                                },
-                                onStopHotSwap = { viewModel.stopHotSwapSession() },
-                                onRestoreOriginal = { viewModel.restoreOriginalVoice() },
-                                onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
-                                onDeletePack = { viewModel.deletePack(it) },
-                                onExportPack = { viewModel.exportPackZip(it) },
-                                onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) }
-                            )
+                    ) { innerPadding ->
+                        Box(modifier = Modifier.padding(innerPadding)) {
+                            when (selectedTab) {
+                                AppTab.PACKS -> PacksScreen(
+                                    config = config,
+                                    storageOverview = storageOverview,
+                                    packs = packs,
+                                    backupManifest = backupManifest,
+                                    hotSwapStatus = hotSwapStatus,
+                                    hasOverlayPermission = hasOverlayPermission,
+                                    gameFileCount = gameFiles.size,
+                                    onRefreshStatus = { viewModel.refreshStorageAndGameDir() },
+                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                    onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                                    onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                                    onImportBanks = { importBanksLauncher.launch(arrayOf("*/*")) },
+                                    onImportFolder = { importFolderLauncher.launch(null) },
+                                    onApplyPack = { viewModel.applyVoicePack(it) },
+                                    onStartHotSwap = { packId, launchGame ->
+                                        ensureNotificationPermission()
+                                        viewModel.startSafeLaunchHotSwap(packId, launchGame)
+                                    },
+                                    onStopHotSwap = { viewModel.stopHotSwapSession() },
+                                    onRestoreOriginal = { viewModel.restoreOriginalVoice() },
+                                    onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
+                                    onDeletePack = { viewModel.deletePack(it) },
+                                    onExportPack = { viewModel.exportPackZip(it) },
+                                    onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) }
+                                )
 
-                            AppTab.PC_ADAPTER -> PcAdapterScreen(
-                                session = pcSession,
-                                onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
-                                onPickPcFolder = { pcFolderLauncher.launch(null) },
-                                onChangeLanguageTarget = { viewModel.changePcLanguageTarget(it) },
-                                onToggleEnabled = { id, en -> viewModel.togglePcMappingEnabled(id, en) },
-                                onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
-                                onClearSession = { viewModel.clearPcSession() },
-                                onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) }
-                            )
+                                AppTab.PC_ADAPTER -> PcAdapterScreen(
+                                    session = pcSession,
+                                    onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                                    onPickPcFolder = { pcFolderLauncher.launch(null) },
+                                    onChangeLanguageTarget = { viewModel.changePcLanguageTarget(it) },
+                                    onToggleEnabled = { id, en -> viewModel.togglePcMappingEnabled(id, en) },
+                                    onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
+                                    onClearSession = { viewModel.clearPcSession() },
+                                    onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) }
+                                )
 
-                            AppTab.STUDIO -> VoiceStudioScreen(
-                                studioState = studioState,
-                                gameFiles = gameFiles,
-                                onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
-                                onOpenGameBank = { viewModel.openGameFileInStudio(it) },
-                                onSelectBlock = { viewModel.selectStudioBlock(it) },
-                                onSetOutputMode = { viewModel.setStudioOutputMode(it) },
-                                onSearchChange = { viewModel.setStudioSearchQuery(it) },
-                                onPlayOrStopSlot = { viewModel.togglePlayStudioSlot(it) },
-                                onReplaceSlotRequest = { slotIdx ->
-                                    pendingStudioSlotIndex = slotIdx
-                                    studioSlotAudioLauncher.launch(arrayOf("audio/*", "*/*"))
-                                },
-                                onRemoveSlotReplacement = { viewModel.removeStudioSlotReplacement(it) },
-                                onExportSlotWav = { viewModel.exportStudioSlotWav(it) },
-                                onBatchReplaceFolder = { studioBatchFolderLauncher.launch(null) },
-                                onClearReplacements = { viewModel.clearStudioReplacements() },
-                                onCloseBank = { viewModel.closeStudioBank() },
-                                onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) }
-                            )
+                                AppTab.STUDIO -> VoiceStudioScreen(
+                                    studioState = studioState,
+                                    gameFiles = gameFiles,
+                                    onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
+                                    onOpenGameBank = { viewModel.openGameFileInStudio(it) },
+                                    onSelectBlock = { viewModel.selectStudioBlock(it) },
+                                    onSetOutputMode = { viewModel.setStudioOutputMode(it) },
+                                    onSearchChange = { viewModel.setStudioSearchQuery(it) },
+                                    onPlayOrStopSlot = { viewModel.togglePlayStudioSlot(it) },
+                                    onReplaceSlotRequest = { slotIdx ->
+                                        pendingStudioSlotIndex = slotIdx
+                                        studioSlotAudioLauncher.launch(arrayOf("audio/*", "*/*"))
+                                    },
+                                    onRemoveSlotReplacement = { viewModel.removeStudioSlotReplacement(it) },
+                                    onExportSlotWav = { viewModel.exportStudioSlotWav(it) },
+                                    onBatchReplaceFolder = { studioBatchFolderLauncher.launch(null) },
+                                    onClearReplacements = { viewModel.clearStudioReplacements() },
+                                    onCloseBank = { viewModel.closeStudioBank() },
+                                    onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) }
+                                )
 
-                            AppTab.SETTINGS -> SettingsAndFilesScreen(
-                                config = config,
-                                storageOverview = storageOverview,
-                                backupManifest = backupManifest,
-                                hasOverlayPermission = hasOverlayPermission,
-                                gameFiles = gameFiles,
-                                isScanning = isScanning,
-                                onRefreshAll = { viewModel.refreshStorageAndGameDir() },
-                                onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
-                                onRequestRoot = { viewModel.requestRootAccess() },
-                                onRequestShizuku = { viewModel.requestShizukuPermission() },
-                                onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
-                                onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                                onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
-                                onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },
-                                onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
-                                onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
-                                onResetGamePath = { viewModel.resetGamePathToDefault() },
-                                onToggleAutoBackup = { viewModel.setAutoBackup(it) },
-                                onClearBackupVault = { viewModel.clearBackupVault() },
-                                onOpenGameFileInStudio = { viewModel.openGameFileInStudio(it) },
-                                onExportGameFile = { viewModel.exportGameFile(it) }
-                            )
+                                AppTab.SETTINGS -> SettingsAndFilesScreen(
+                                    config = config,
+                                    storageOverview = storageOverview,
+                                    backupManifest = backupManifest,
+                                    hasOverlayPermission = hasOverlayPermission,
+                                    gameFiles = gameFiles,
+                                    isScanning = isScanning,
+                                    onRefreshAll = { viewModel.refreshStorageAndGameDir() },
+                                    onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
+                                    onRequestRoot = { viewModel.requestRootAccess() },
+                                    onRequestShizuku = { viewModel.requestShizukuPermission() },
+                                    onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
+                                    onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                                    onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
+                                    onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },
+                                    onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
+                                    onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
+                                    onResetGamePath = { viewModel.resetGamePathToDefault() },
+                                    onToggleAutoBackup = { viewModel.setAutoBackup(it) },
+                                    onClearBackupVault = { viewModel.clearBackupVault() },
+                                    onOpenGameFileInStudio = { viewModel.openGameFileInStudio(it) },
+                                    onExportGameFile = { viewModel.exportGameFile(it) }
+                                )
+                            }
                         }
                     }
                 }
@@ -365,5 +363,166 @@ class MainActivity : ComponentActivity() {
         Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
         Shizuku.removeBinderReceivedListener(shizukuBinderReceivedListener)
         Shizuku.removeBinderDeadListener(shizukuBinderDeadListener)
+    }
+}
+
+@Composable
+private fun TechTopBar(
+    storageOverview: StorageOverview,
+    onStatusClick: () -> Unit
+) {
+    val statusColor = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
+    val statusText = storageOverview.activeProviderMode?.shortLabel?.uppercase() ?: "NO AUTH"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(WtmColors.SurfaceDark)
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(30.dp)
+                        .background(WtmColors.TechYellow)
+                )
+                Column {
+                    Text(
+                        text = "WTMVoiceTool",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.5.sp,
+                        color = WtmColors.TextPrimary
+                    )
+                    Text(
+                        text = "AUDIO OPS TERMINAL // v${BuildConfig.VERSION_NAME}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WtmColors.TextMuted
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(TechShapes.TagChamfer)
+                    .background(statusColor.copy(alpha = 0.14f))
+                    .clickable(onClick = onStatusClick)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PulsingStatusDot(color = statusColor, isPulsing = storageOverview.isReady)
+                Text(
+                    text = statusText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = statusColor
+                )
+            }
+        }
+        HorizontalDivider(color = WtmColors.BorderSubtle)
+    }
+}
+
+private data class TechTabSpec(
+    val tab: AppTab,
+    val code: String,
+    val icon: ImageVector
+)
+
+@Composable
+private fun TechBottomBar(
+    selectedTab: AppTab,
+    onSelectTab: (AppTab) -> Unit
+) {
+    val tabs = remember {
+        listOf(
+            TechTabSpec(AppTab.PACKS, "01", Icons.Rounded.Headphones),
+            TechTabSpec(AppTab.PC_ADAPTER, "02", Icons.Rounded.AutoFixHigh),
+            TechTabSpec(AppTab.STUDIO, "03", Icons.Rounded.GraphicEq),
+            TechTabSpec(AppTab.SETTINGS, "04", Icons.Rounded.Settings)
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(WtmColors.SurfaceDark)
+            .navigationBarsPadding()
+    ) {
+        HorizontalDivider(color = WtmColors.BorderSubtle)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { spec ->
+                val selected = selectedTab == spec.tab
+                val tint = if (selected) WtmColors.TechYellow else WtmColors.TextMuted
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .background(if (selected) WtmColors.TechYellow.copy(alpha = 0.06f) else Color.Transparent)
+                        .clickable { onSelectTab(spec.tab) }
+                ) {
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth(0.7f)
+                                .height(2.5.dp)
+                                .background(WtmColors.TechYellow)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = spec.icon,
+                            contentDescription = spec.tab.label,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = spec.code,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (selected) WtmColors.ElectricCyan else WtmColors.TextMuted.copy(alpha = 0.65f)
+                            )
+                            Text(
+                                text = spec.tab.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (selected) WtmColors.TextPrimary else WtmColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

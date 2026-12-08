@@ -356,9 +356,9 @@ class HotSwapService : Service() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeRoundedBg(
-                fillColor = Color.parseColor("#EB121820"),
-                strokeColor = Color.parseColor("#F59E0B"),
-                radiusDp = 14,
+                fillColor = Color.parseColor("#F20A0C0F"),
+                strokeColor = Color.parseColor("#FACC15"),
+                radiusDp = 4,
                 strokeWidthDp = 1
             )
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -366,10 +366,10 @@ class HotSwapService : Service() {
 
         // Collapsed mini orb (shown when minimized)
         val orb = TextView(this).apply {
-            text = "⚡ 语音"
-            setTextColor(Color.parseColor("#F59E0B"))
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
+            text = "▌WTM ⚡"
+            setTextColor(Color.parseColor("#FACC15"))
+            textSize = 11.5f
+            typeface = Typeface.MONOSPACE
             setPadding(dp(6), dp(2), dp(6), dp(2))
             visibility = View.GONE
             setOnClickListener { setOverlayCollapsed(false) }
@@ -383,6 +383,18 @@ class HotSwapService : Service() {
         }
         expandedContent = expanded
 
+        // Top industrial caution accent bar
+        val topBar = View(this).apply {
+            setBackgroundColor(Color.parseColor("#FACC15"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(3)
+            ).apply {
+                bottomMargin = dp(6)
+            }
+        }
+        expanded.addView(topBar)
+
         // Top bar: Title + Collapse + Close
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -390,10 +402,10 @@ class HotSwapService : Service() {
         }
 
         val titleTv = TextView(this).apply {
-            text = "战雷热注入"
+            text = "WTM // HOTSWAP"
             setTextColor(Color.parseColor("#F8FAFC"))
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
+            textSize = 11.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             maxLines = 1
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -402,7 +414,7 @@ class HotSwapService : Service() {
 
         val minBtn = TextView(this).apply {
             text = "收起"
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#22D3EE"))
             textSize = 11f
             setPadding(dp(8), dp(2), dp(6), dp(2))
             setOnClickListener { setOverlayCollapsed(true) }
@@ -412,7 +424,7 @@ class HotSwapService : Service() {
 
         val closeBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(Color.parseColor("#EF4444"))
+            setTextColor(Color.parseColor("#FF3B5C"))
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(6), dp(2), dp(2), dp(2))
@@ -422,11 +434,11 @@ class HotSwapService : Service() {
         expanded.addView(topRow)
 
         val statusTv = TextView(this).apply {
-            text = "等待进入游戏主界面..."
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 11f
+            text = "WAITING // 进入游戏主界面后注入"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10.5f
             setPadding(0, dp(4), 0, dp(8))
-            maxWidth = dp(210)
+            maxWidth = dp(215)
         }
         statusView = statusTv
         expanded.addView(statusTv)
@@ -438,14 +450,14 @@ class HotSwapService : Service() {
 
         val pBtn = TextView(this).apply {
             text = "⚡ 注入语音"
-            setTextColor(Color.parseColor("#111827"))
+            setTextColor(Color.parseColor("#0A0C0F"))
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = makeRoundedBg(
-                fillColor = Color.parseColor("#F59E0B"),
-                strokeColor = Color.parseColor("#F59E0B"),
-                radiusDp = 8
+                fillColor = Color.parseColor("#FACC15"),
+                strokeColor = Color.parseColor("#FACC15"),
+                radiusDp = 3
             )
             setPadding(dp(12), dp(6), dp(12), dp(6))
             setOnClickListener {
@@ -461,13 +473,13 @@ class HotSwapService : Service() {
 
         val sBtn = TextView(this).apply {
             text = "还原并关"
-            setTextColor(Color.parseColor("#FCA5A5"))
+            setTextColor(Color.parseColor("#FECDD3"))
             textSize = 11f
             gravity = Gravity.CENTER
             background = makeRoundedBg(
-                fillColor = Color.parseColor("#3B1219"),
-                strokeColor = Color.parseColor("#EF4444"),
-                radiusDp = 8
+                fillColor = Color.parseColor("#4C0D1A"),
+                strokeColor = Color.parseColor("#FF3B5C"),
+                radiusDp = 3
             )
             setPadding(dp(8), dp(6), dp(8), dp(6))
             val lp = LinearLayout.LayoutParams(
@@ -553,26 +565,26 @@ class HotSwapService : Service() {
     private fun refreshOverlayContent() {
         val root = overlayRoot ?: return
         val accentColor = when (stage) {
-            HotSwapStage.INJECTED -> Color.parseColor("#10B981")
-            HotSwapStage.ERROR -> Color.parseColor("#EF4444")
-            else -> Color.parseColor("#F59E0B")
+            HotSwapStage.INJECTED -> Color.parseColor("#34D399")
+            HotSwapStage.ERROR -> Color.parseColor("#FF3B5C")
+            else -> Color.parseColor("#FACC15")
         }
         root.background = makeRoundedBg(
-            fillColor = Color.parseColor("#EB121820"),
+            fillColor = Color.parseColor("#F20A0C0F"),
             strokeColor = accentColor,
-            radiusDp = if (isCollapsed) 20 else 14,
+            radiusDp = 4,
             strokeWidthDp = 1
         )
 
-        titleView?.text = "战雷热注入 · $currentPackName"
+        titleView?.text = "WTM // $currentPackName"
         statusView?.text = detailText.ifBlank { stage.label }
 
         collapsedOrb?.apply {
             text = when (stage) {
-                HotSwapStage.INJECTED -> "✓ 语音"
-                HotSwapStage.INJECTING -> "⏳ 注入"
-                HotSwapStage.RESTORING -> "⏳ 还原"
-                else -> "⚡ 注入"
+                HotSwapStage.INJECTED -> "▌WTM ✓"
+                HotSwapStage.INJECTING -> "▌SYNC..."
+                HotSwapStage.RESTORING -> "▌RESET..."
+                else -> "▌WTM ⚡"
             }
             setTextColor(accentColor)
         }
@@ -585,36 +597,36 @@ class HotSwapService : Service() {
                     text = "↺ 还原原版"
                     setTextColor(Color.parseColor("#F8FAFC"))
                     background = makeRoundedBg(
-                        fillColor = Color.parseColor("#065F46"),
-                        strokeColor = Color.parseColor("#10B981"),
-                        radiusDp = 8
+                        fillColor = Color.parseColor("#064E3B"),
+                        strokeColor = Color.parseColor("#34D399"),
+                        radiusDp = 3
                     )
                 }
                 HotSwapStage.INJECTING -> {
                     text = "注入中..."
-                    setTextColor(Color.parseColor("#111827"))
+                    setTextColor(Color.parseColor("#0A0C0F"))
                     background = makeRoundedBg(
-                        fillColor = Color.parseColor("#F59E0B"),
-                        strokeColor = Color.parseColor("#F59E0B"),
-                        radiusDp = 8
+                        fillColor = Color.parseColor("#FACC15"),
+                        strokeColor = Color.parseColor("#FACC15"),
+                        radiusDp = 3
                     )
                 }
                 HotSwapStage.RESTORING -> {
                     text = "还原中..."
                     setTextColor(Color.parseColor("#F8FAFC"))
                     background = makeRoundedBg(
-                        fillColor = Color.parseColor("#334155"),
+                        fillColor = Color.parseColor("#1E293B"),
                         strokeColor = Color.parseColor("#64748B"),
-                        radiusDp = 8
+                        radiusDp = 3
                     )
                 }
                 else -> {
                     text = "⚡ 进大厅后点此注入"
-                    setTextColor(Color.parseColor("#111827"))
+                    setTextColor(Color.parseColor("#0A0C0F"))
                     background = makeRoundedBg(
-                        fillColor = Color.parseColor("#F59E0B"),
-                        strokeColor = Color.parseColor("#F59E0B"),
-                        radiusDp = 8
+                        fillColor = Color.parseColor("#FACC15"),
+                        strokeColor = Color.parseColor("#FACC15"),
+                        radiusDp = 3
                     )
                 }
             }
@@ -664,7 +676,7 @@ class HotSwapService : Service() {
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentTitle("战雷语音热注入 · $currentPackName")
+            .setContentTitle("WTMVoiceTool // $currentPackName")
             .setContentText(detailText.ifBlank { stage.label })
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -683,7 +695,7 @@ class HotSwapService : Service() {
     private fun postCompletionNotification(message: String) {
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentTitle("战雷手游语音盒")
+            .setContentTitle("WTMVoiceTool")
             .setContentText(message)
             .setAutoCancel(true)
             .build()

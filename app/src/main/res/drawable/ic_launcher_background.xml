@@ -4,11 +4,27 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Deep obsidian matte industrial base -->
     <path
-        android:fillColor="#0F172A"
+        android:fillColor="#0B0D11"
         android:pathData="M0,0h108v108h-108z" />
+    <!-- Subtle diagonal armor panel bevel -->
     <path
-        android:fillColor="#1E293B"
-        android:pathData="M0,54L54,0L108,54L54,108Z"
-        android:fillAlpha="0.5" />
+        android:fillColor="#141922"
+        android:pathData="M0,0 L78,0 L108,30 L108,108 L30,108 L0,78 Z" />
+    <!-- Faint architectural tactical grid lines -->
+    <path
+        android:pathData="M0,36 L108,36 M0,72 L108,72 M36,0 L36,108 M72,0 L72,108"
+        android:strokeWidth="0.6"
+        android:strokeColor="#14FFFFFF" />
+    <!-- Industrial caution yellow hazard stripes (bottom-right corner) -->
+    <path
+        android:fillColor="#FACC15"
+        android:fillAlpha="0.22"
+        android:pathData="M62,108 L108,62 L108,72 L72,108 Z M82,108 L108,82 L108,92 L92,108 Z" />
+    <!-- Subtle electric cyan top-left technical slash -->
+    <path
+        android:fillColor="#22D3EE"
+        android:fillAlpha="0.24"
+        android:pathData="M0,18 L18,0 L26,0 L0,26 Z" />
 </vector>

@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,10 +51,12 @@ import com.wtmt.voicechanger.adapter.BankMappingItem
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcAdaptSession
+import com.wtmt.voicechanger.ui.components.HazardStripeBar
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.TacticalCard
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.theme.TechShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 
 @Composable
@@ -78,57 +81,87 @@ fun PcAdapterScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             SectionHeader(
-                title = "PC 端游语音包适配转换",
-                subtitle = "自动剥离端游结构并对齐你手机上的 /files/sound/ 文件名"
+                codeTag = "02",
+                title = "PC 端游语音包适配引擎",
+                subtitle = "PC -> WTM CONVERTER · 自动对齐手机 /files/sound/ 文件名"
             )
 
-            TacticalCard(containerColor = WtmColors.SurfaceElevated) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.AutoFixHigh,
-                        contentDescription = null,
-                        tint = WtmColors.PurpleTag,
-                        modifier = Modifier.size(36.dp)
-                    )
-                    Text(
-                        text = "端游语音包一键转手游",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
-                    Text(
-                        text = "• 自动剔除 config.blk、readme 等端游非音频文件，展开 sound/mod/ 嵌套目录\n" +
-                            "• 自动扫描你手机上真实的 files/sound/ 目录，智能规范化前导下划线与国家后缀（如 _en_us → _en、_ur → _ru）\n" +
-                            "• 支持强制语言槽位重映射（例如把德系/日系端游包映射到手游中文 _zh 槽位）\n" +
-                            "• 解析 FMOD Bank 头部并自动避开不兼容的端游 masterbank",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = WtmColors.TextSecondary,
-                        lineHeight = 20.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            TacticalCard(
+                borderColor = WtmColors.ElectricCyan.copy(alpha = 0.55f),
+                containerColor = WtmColors.SurfaceElevated,
+                watermarkText = "ADAPT"
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HazardStripeBar(stripeColor = WtmColors.ElectricCyan, height = 5.dp)
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Button(
-                            onClick = onPickPcZip,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("选 PC 语音包 ZIP")
+                            Icon(
+                                Icons.Rounded.AutoFixHigh,
+                                contentDescription = null,
+                                tint = WtmColors.ElectricCyan,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "CROSS-PLATFORM BANK ADAPTER",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = WtmColors.ElectricCyan
+                                )
+                                Text(
+                                    text = "端游语音包一键转手游",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = WtmColors.TextPrimary
+                                )
+                            }
                         }
-                        OutlinedButton(
-                            onClick = onPickPcFolder,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusPill(text = "01 剥离端游杂质", color = WtmColors.TechYellow)
+                            StatusPill(text = "02 智能语言映射", color = WtmColors.ElectricCyan)
+                            StatusPill(text = "03 生成手游包", color = WtmColors.SignalGreen)
+                        }
+
+                        Text(
+                            text = "• 自动剔除 config.blk、readme 等非音频文件，展开 sound/mod/ 嵌套\n" +
+                                "• 扫描手机真实的 files/sound/ 目录，规范化前导下划线与国家后缀（_en_us → _en、_ur → _ru）\n" +
+                                "• 支持强制语言槽位重映射（如把德/日/英系端游包一键映射到手游中文 _zh 槽位）\n" +
+                                "• 校验 FMOD Bank 头部并自动避开不兼容的端游 masterbank",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary,
+                            lineHeight = 20.sp
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("选文件夹")
+                            Button(
+                                onClick = onPickPcZip,
+                                modifier = Modifier.weight(1f),
+                                shape = TechShapes.ButtonChamfer
+                            ) {
+                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("选 PC 语音 ZIP", fontWeight = FontWeight.Black)
+                            }
+                            OutlinedButton(
+                                onClick = onPickPcFolder,
+                                modifier = Modifier.weight(1f),
+                                shape = TechShapes.ButtonChamfer
+                            ) {
+                                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("选文件夹", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -146,59 +179,71 @@ fun PcAdapterScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                TacticalCard(containerColor = WtmColors.SurfaceElevated) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                TacticalCard(
+                    borderColor = WtmColors.ElectricCyan.copy(alpha = 0.55f),
+                    containerColor = WtmColors.SurfaceElevated,
+                    watermarkText = "MAP"
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HazardStripeBar(stripeColor = WtmColors.ElectricCyan, height = 4.dp)
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "来源：${session.sourceName}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = WtmColors.TextPrimary
-                                )
-                                Text(
-                                    text = "识别 ${session.items.size} 个 Bank · 已勾选 $enabledCount 个 · 游戏目录参考 ${session.detectedGameBanks.size} 个",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = WtmColors.TextSecondary
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "SRC // ${session.sourceName}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = WtmColors.ElectricCyan
+                                    )
+                                    Text(
+                                        text = "识别 ${session.items.size} 个 Bank · 已勾选 $enabledCount 个 · 游戏目录参考 ${session.detectedGameBanks.size} 个",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                                IconButton(onClick = onClearSession) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "关闭会话", tint = WtmColors.TextSecondary)
+                                }
                             }
-                            IconButton(onClick = onClearSession) {
-                                Icon(Icons.Rounded.Close, contentDescription = "关闭会话", tint = WtmColors.TextSecondary)
-                            }
-                        }
 
-                        Text(
-                            text = "语言槽位映射策略",
-                            fontSize = 11.sp,
-                            color = WtmColors.TextMuted
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            LanguageTarget.entries.forEach { target ->
-                                FilterChip(
-                                    selected = session.languageTarget == target,
-                                    onClick = { onChangeLanguageTarget(target) },
-                                    label = { Text(target.label, fontSize = 12.sp) }
-                                )
+                            Text(
+                                text = "TARGET LANGUAGE STRATEGY",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WtmColors.TextMuted
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LanguageTarget.entries.forEach { target ->
+                                    FilterChip(
+                                        selected = session.languageTarget == target,
+                                        onClick = { onChangeLanguageTarget(target) },
+                                        shape = TechShapes.TagChamfer,
+                                        label = { Text(target.label, fontSize = 11.sp) }
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            items(session.items, key = { it.id }) { item ->
+            itemsIndexed(session.items, key = { _, item -> item.id }) { idx, item ->
                 BankMappingCard(
+                    index = idx + 1,
                     item = item,
                     onToggle = { onToggleEnabled(item.id, it) },
                     onEditTarget = { editingMappingItem = item }
@@ -206,7 +251,6 @@ fun PcAdapterScreen(
             }
         }
 
-        // Bottom CTA
         HorizontalDivider(color = WtmColors.BorderSubtle)
         Row(
             modifier = Modifier
@@ -216,16 +260,18 @@ fun PcAdapterScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "已勾选 $enabledCount / ${session.items.size} 个 Bank",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "SELECTED // $enabledCount / ${session.items.size}",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
                 color = WtmColors.TextSecondary
             )
             Button(
                 onClick = { showBuildDialog = true },
                 enabled = enabledCount > 0,
-                shape = RoundedCornerShape(10.dp)
+                shape = TechShapes.ButtonChamfer
             ) {
-                Text("生成手游语音包", fontWeight = FontWeight.Bold)
+                Text("生成手游语音包", fontWeight = FontWeight.Black)
             }
         }
     }
@@ -247,7 +293,8 @@ fun PcAdapterScreen(
         var author by remember { mutableStateOf("PC 端游转换") }
         AlertDialog(
             onDismissRequest = { showBuildDialog = false },
-            title = { Text("保存为手游语音包") },
+            shape = TechShapes.CardChamfer,
+            title = { Text("保存为手游语音包", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -265,11 +312,14 @@ fun PcAdapterScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    showBuildDialog = false
-                    onBuildPack(packName, author)
-                }) {
-                    Text("开始生成")
+                Button(
+                    shape = TechShapes.ButtonChamfer,
+                    onClick = {
+                        showBuildDialog = false
+                        onBuildPack(packName, author)
+                    }
+                ) {
+                    Text("开始生成", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -281,19 +331,23 @@ fun PcAdapterScreen(
 
 @Composable
 private fun BankMappingCard(
+    index: Int,
     item: BankMappingItem,
     onToggle: (Boolean) -> Unit,
     onEditTarget: () -> Unit
 ) {
     val confColor = when (item.confidence) {
-        MatchConfidence.EXACT -> WtmColors.RadarGreen
-        MatchConfidence.NORMALIZED -> WtmColors.InfoBlue
+        MatchConfidence.EXACT -> WtmColors.SignalGreen
+        MatchConfidence.NORMALIZED -> WtmColors.ElectricCyan
         MatchConfidence.LANGUAGE_REMAPPED -> WtmColors.PurpleTag
-        MatchConfidence.UNMATCHED -> WtmColors.AmberGold
+        MatchConfidence.UNMATCHED -> WtmColors.TechYellow
     }
 
     TacticalCard(
-        borderColor = if (item.enabled) WtmColors.BorderSubtle else WtmColors.BgDark
+        borderColor = if (item.enabled) WtmColors.BorderSubtle else WtmColors.BgDark,
+        accentStripeColor = if (item.enabled) confColor else WtmColors.TextMuted,
+        watermarkText = "%02d".format(index),
+        shape = TechShapes.CardSmall
     ) {
         Row(
             modifier = Modifier
@@ -313,7 +367,8 @@ private fun BankMappingCard(
             ) {
                 Text(
                     text = item.sourceRelativePath,
-                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
                     color = WtmColors.TextSecondary
                 )
                 Row(
@@ -322,14 +377,15 @@ private fun BankMappingCard(
                     modifier = Modifier.clickable(onClick = onEditTarget)
                 ) {
                     Icon(
-                        Icons.Rounded.ArrowForward,
+                        Icons.AutoMirrored.Rounded.ArrowForward,
                         contentDescription = null,
-                        tint = WtmColors.AmberGold,
+                        tint = WtmColors.TechYellow,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = item.targetRelativePath,
-                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = WtmColors.TextPrimary,
                         modifier = Modifier.weight(1f)
@@ -337,7 +393,7 @@ private fun BankMappingCard(
                     Icon(
                         Icons.Rounded.Edit,
                         contentDescription = "修改目标名",
-                        tint = WtmColors.InfoBlue,
+                        tint = WtmColors.ElectricCyan,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -354,7 +410,7 @@ private fun BankMappingCard(
                     Text(
                         text = item.note,
                         fontSize = 11.sp,
-                        color = WtmColors.AmberGold
+                        color = WtmColors.TechYellow
                     )
                 }
             }
@@ -373,13 +429,15 @@ private fun EditMappingTargetDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("指定目标手游文件名") },
+        shape = TechShapes.CardChamfer,
+        title = { Text("指定目标手游文件名", fontWeight = FontWeight.ExtraBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "端游源文件：${item.sourceFile.name}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = WtmColors.TextSecondary
+                    text = "SRC // ${item.sourceFile.name}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = WtmColors.ElectricCyan
                 )
                 OutlinedTextField(
                     value = targetText,
@@ -401,12 +459,15 @@ private fun EditMappingTargetDialog(
                         items(gameBanks) { gb ->
                             TacticalCard(
                                 containerColor = if (gb == targetText) WtmColors.SurfaceHighlight else WtmColors.SurfaceElevated,
+                                accentStripeColor = if (gb == targetText) WtmColors.TechYellow else null,
+                                shape = TechShapes.CardSmall,
                                 modifier = Modifier.clickable { targetText = gb }
                             ) {
                                 Text(
                                     text = gb,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
                                     color = WtmColors.TextPrimary
                                 )
                             }
@@ -416,7 +477,9 @@ private fun EditMappingTargetDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(targetText) }) { Text("确定") }
+            Button(shape = TechShapes.ButtonChamfer, onClick = { onConfirm(targetText) }) {
+                Text("确定", fontWeight = FontWeight.Bold)
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }

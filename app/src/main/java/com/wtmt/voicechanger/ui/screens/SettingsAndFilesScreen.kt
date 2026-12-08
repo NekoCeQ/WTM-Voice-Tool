@@ -1,7 +1,9 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -44,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,6 +63,7 @@ import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.TacticalCard
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.theme.TechShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 
 @Composable
@@ -106,14 +109,15 @@ fun SettingsAndFilesScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Permission Engine Section
+        // 01. Permission Engine Section
         item {
             SectionHeader(
-                title = "权限引擎设置",
-                subtitle = "同时支持 Root、Shizuku 免 Root 与 SAF 目录授权",
+                codeTag = "01",
+                title = "权限引擎控制中心",
+                subtitle = "ACCESS ENGINE · 支持 Root / Shizuku / SAF",
                 trailing = {
                     IconButton(onClick = onRefreshAll) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.AmberGold)
+                        Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TechYellow)
                     }
                 }
             )
@@ -130,6 +134,7 @@ fun SettingsAndFilesScreen(
                     FilterChip(
                         selected = config.preferredAccessMode == mode,
                         onClick = { onSelectAccessMode(mode) },
+                        shape = TechShapes.TagChamfer,
                         label = { Text(mode.shortLabel, fontSize = 12.sp) }
                     )
                 }
@@ -162,17 +167,22 @@ fun SettingsAndFilesScreen(
             }
         }
 
-        // 1.5 Anti-Integrity & Lobby Hot-Swap Config
+        // 02. Anti-Integrity & Lobby Hot-Swap Config
         item {
             Spacer(Modifier.size(4.dp))
             SectionHeader(
-                title = "防校验与大厅热注入设置",
-                subtitle = "解决开屏校验覆盖自定义语音包的问题"
+                codeTag = "02",
+                title = "防校验与大厅热注入",
+                subtitle = "LOBBY HOT-SWAP · 绕开开屏完整性校验"
             )
         }
 
         item {
-            TacticalCard(containerColor = WtmColors.SurfaceElevated) {
+            TacticalCard(
+                containerColor = WtmColors.SurfaceElevated,
+                accentStripeColor = WtmColors.TechYellow,
+                watermarkText = "SWAP"
+            ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -186,21 +196,22 @@ fun SettingsAndFilesScreen(
                             Text(
                                 text = "悬浮窗权限",
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 color = WtmColors.TextPrimary
                             )
                             Text(
-                                text = if (hasOverlayPermission) "已授予（游戏内显示迷你悬浮球）" else "未授予（仅使用通知栏快捷按钮）",
-                                fontSize = 11.sp,
-                                color = if (hasOverlayPermission) WtmColors.RadarGreen else WtmColors.AmberGold
+                                text = if (hasOverlayPermission) "OVERLAY // 已授予（游戏内显示机能悬浮球）" else "OVERLAY // 未授予（仅使用通知栏快捷按钮）",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                color = if (hasOverlayPermission) WtmColors.SignalGreen else WtmColors.TechYellow
                             )
                         }
                         OutlinedButton(
                             onClick = onRequestOverlayPermission,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(8.dp)
+                            shape = TechShapes.ButtonChamfer
                         ) {
-                            Text(if (hasOverlayPermission) "去管理" else "去开启", fontSize = 12.sp)
+                            Text(if (hasOverlayPermission) "去管理" else "去开启", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -243,7 +254,7 @@ fun SettingsAndFilesScreen(
                                 color = WtmColors.TextPrimary
                             )
                             Text(
-                                text = "若目录里是改包状态，拉起游戏前自动先还原原版过校验",
+                                text = "拉起游戏前自动还原原版，防止开屏校验触发重新下载",
                                 fontSize = 11.sp,
                                 color = WtmColors.TextSecondary
                             )
@@ -267,7 +278,7 @@ fun SettingsAndFilesScreen(
                                 color = WtmColors.TextPrimary
                             )
                             Text(
-                                text = "Root / Shizuku 监测到游戏关闭后自动还原，下次开游免重下",
+                                text = "Root / Shizuku 监测到游戏关闭后自动还原，下次免重下",
                                 fontSize = 11.sp,
                                 color = WtmColors.TextSecondary
                             )
@@ -281,17 +292,22 @@ fun SettingsAndFilesScreen(
             }
         }
 
-        // 2. Game Path & Backup Config
+        // 03. Game Path & Backup Config
         item {
             Spacer(Modifier.size(4.dp))
             SectionHeader(
+                codeTag = "03",
                 title = "游戏路径与安全备份",
-                subtitle = "默认指向国际服 /storage/emulated/0/Android/data/com.gaijingames.wtm/files/sound"
+                subtitle = "TARGET PATH & VAULT"
             )
         }
 
         item {
-            TacticalCard(containerColor = WtmColors.SurfaceElevated) {
+            TacticalCard(
+                containerColor = WtmColors.SurfaceElevated,
+                accentStripeColor = WtmColors.ElectricCyan,
+                watermarkText = "PATH"
+            ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -319,23 +335,31 @@ fun SettingsAndFilesScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text(
-                        text = "当前生效路径：${config.resolvedSoundDir}",
-                        fontSize = 11.sp,
-                        color = WtmColors.InfoBlue
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(WtmColors.BgDark)
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "ACTIVE // ${config.resolvedSoundDir}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp,
+                            color = WtmColors.ElectricCyan
+                        )
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { onSaveGamePath(pkgText, subPathText, customOverrideText) },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = TechShapes.ButtonChamfer
                         ) {
-                            Text("保存路径")
+                            Text("保存路径", fontWeight = FontWeight.Black)
                         }
                         OutlinedButton(
                             onClick = onResetGamePath,
-                            shape = RoundedCornerShape(10.dp)
+                            shape = TechShapes.ButtonChamfer
                         ) {
                             Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -358,8 +382,9 @@ fun SettingsAndFilesScreen(
                                 color = WtmColors.TextPrimary
                             )
                             Text(
-                                text = "已备份 ${backupManifest.entries.size} 个文件 (${formatFileSize(backupManifest.totalBackupSize)})",
-                                fontSize = 11.sp,
+                                text = "VAULT // ${backupManifest.entries.size} FILES (${formatFileSize(backupManifest.totalBackupSize)})",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
                                 color = WtmColors.TextSecondary
                             )
                         }
@@ -372,32 +397,34 @@ fun SettingsAndFilesScreen(
                     if (backupManifest.entries.isNotEmpty()) {
                         OutlinedButton(
                             onClick = { confirmClearBackup = true },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertRed),
-                            shape = RoundedCornerShape(10.dp)
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson),
+                            shape = TechShapes.ButtonChamfer
                         ) {
                             Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("清空原版备份库", fontSize = 12.sp)
+                            Text("清空原版备份库", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
 
-        // 3. Game Directory Browser
+        // 04. Game Directory Browser
         item {
             Spacer(Modifier.size(4.dp))
             SectionHeader(
-                title = "游戏音频目录浏览器 (${gameFiles.size})",
-                subtitle = if (isScanning) "正在扫描目录..." else "点击任意 .bank 可直接送入自制工坊或导出备份",
+                codeTag = "04",
+                title = "游戏音频目录 (${gameFiles.size})",
+                subtitle = if (isScanning) "SCANNING..." else "点击 .bank 可直接送入自制工坊或导出",
                 trailing = {
                     OutlinedButton(
                         onClick = onRefreshAll,
+                        shape = TechShapes.ButtonChamfer,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("扫描", fontSize = 12.sp)
+                        Text("扫描", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -412,7 +439,7 @@ fun SettingsAndFilesScreen(
                     placeholder = { Text("过滤目录内文件名...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = TechShapes.CardSmall
                 )
             }
 
@@ -444,16 +471,18 @@ fun SettingsAndFilesScreen(
     if (confirmClearBackup) {
         AlertDialog(
             onDismissRequest = { confirmClearBackup = false },
-            title = { Text("确认清空原版备份库？") },
+            shape = TechShapes.CardChamfer,
+            title = { Text("确认清空原版备份库？", fontWeight = FontWeight.ExtraBold) },
             text = { Text("清空后将无法使用「一键还原原版」恢复之前的游戏语音文件，请确保当前游戏为原版或已自行备份。") },
             confirmButton = {
                 Button(
+                    shape = TechShapes.ButtonChamfer,
                     onClick = {
                         confirmClearBackup = false
                         onClearBackupVault()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertRed)
-                ) { Text("确认清空") }
+                    colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertCrimson)
+                ) { Text("确认清空", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearBackup = false }) { Text("取消") }
@@ -471,13 +500,15 @@ private fun ProviderStatusCard(
     onAction: () -> Unit
 ) {
     val stateColor = when (status?.state) {
-        ProviderState.READY -> WtmColors.RadarGreen
-        ProviderState.PERMISSION_REQUIRED, ProviderState.NOT_RUNNING -> WtmColors.AmberGold
+        ProviderState.READY -> WtmColors.SignalGreen
+        ProviderState.PERMISSION_REQUIRED, ProviderState.NOT_RUNNING -> WtmColors.TechYellow
         else -> WtmColors.TextMuted
     }
 
     TacticalCard(
-        borderColor = if (isActive) WtmColors.RadarGreen else WtmColors.BorderSubtle
+        borderColor = if (isActive) WtmColors.SignalGreen else WtmColors.BorderSubtle,
+        accentStripeColor = stateColor,
+        shape = TechShapes.CardSmall
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -507,13 +538,13 @@ private fun ProviderStatusCard(
                     )
                 }
                 if (isActive) {
-                    StatusPill(text = "使用中", color = WtmColors.RadarGreen)
+                    StatusPill(text = "ACTIVE", color = WtmColors.SignalGreen)
                 }
             }
 
             Text(
                 text = status?.message ?: "等待检测...",
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 color = WtmColors.TextSecondary
             )
 
@@ -521,9 +552,9 @@ private fun ProviderStatusCard(
                 OutlinedButton(
                     onClick = onAction,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = TechShapes.ButtonChamfer
                 ) {
-                    Text(actionLabel, fontSize = 12.sp)
+                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -537,15 +568,18 @@ private fun GameFileItemRow(
     onExport: () -> Unit
 ) {
     val statusColor = when (item.status) {
-        GameFileStatus.MODDED -> WtmColors.AmberGold
+        GameFileStatus.MODDED -> WtmColors.TechYellow
         GameFileStatus.ADDED -> WtmColors.PurpleTag
-        GameFileStatus.ORIGINAL -> WtmColors.RadarGreen
-        GameFileStatus.GAME_UPDATED -> WtmColors.AlertRed
+        GameFileStatus.ORIGINAL -> WtmColors.SignalGreen
+        GameFileStatus.GAME_UPDATED -> WtmColors.AlertCrimson
         GameFileStatus.UNKNOWN -> WtmColors.TextMuted
     }
     val isBank = item.entry.name.lowercase().endsWith(".bank")
 
-    TacticalCard {
+    TacticalCard(
+        accentStripeColor = statusColor,
+        shape = TechShapes.CardSmall
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -558,8 +592,9 @@ private fun GameFileItemRow(
             ) {
                 Text(
                     text = item.entry.relativePath,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
                     color = WtmColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -568,7 +603,7 @@ private fun GameFileItemRow(
                     StatusPill(text = item.status.label, color = statusColor)
                     StatusPill(text = formatFileSize(item.entry.size), color = WtmColors.TextSecondary)
                     if (item.hasBackup) {
-                        StatusPill(text = "已备份", color = WtmColors.InfoBlue)
+                        StatusPill(text = "BACKUP", color = WtmColors.ElectricCyan)
                     }
                 }
             }
@@ -579,7 +614,7 @@ private fun GameFileItemRow(
                         Icon(
                             Icons.Rounded.GraphicEq,
                             contentDescription = "在自制工坊打开",
-                            tint = WtmColors.AmberGold,
+                            tint = WtmColors.TechYellow,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -588,7 +623,7 @@ private fun GameFileItemRow(
                     Icon(
                         Icons.Rounded.Share,
                         contentDescription = "导出提取",
-                        tint = WtmColors.InfoBlue,
+                        tint = WtmColors.ElectricCyan,
                         modifier = Modifier.size(18.dp)
                     )
                 }

@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,13 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -29,17 +28,15 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,10 +63,14 @@ import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.StorageOverview
+import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
+import com.wtmt.voicechanger.ui.components.HazardStripeBar
+import com.wtmt.voicechanger.ui.components.PulsingStatusDot
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.TacticalCard
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.theme.TechShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 
 @Composable
@@ -110,10 +112,10 @@ fun PacksScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Tactical Dashboard Card
+            // 1. Tactical Briefing Dashboard Card
             item {
                 TacticalStatusDashboard(
                     storageOverview = storageOverview,
@@ -126,35 +128,51 @@ fun PacksScreen(
                 )
             }
 
-            // 1.5 Active Hot-Swap Banner or Anti-Integrity Tip
+            // 1.5 Active Hot-Swap Banner or Anti-Integrity Briefing
             if (hotSwapStatus.isRunning) {
                 item {
                     TacticalCard(
-                        borderColor = WtmColors.AmberGold,
-                        containerColor = WtmColors.SurfaceElevated
+                        borderColor = WtmColors.TechYellow,
+                        containerColor = WtmColors.SurfaceElevated,
+                        watermarkText = "LIVE"
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "热注入助手运行中 · ${hotSwapStatus.packName}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = WtmColors.AmberGold
-                                )
-                                Text(
-                                    text = hotSwapStatus.detail.ifBlank { hotSwapStatus.stage.label },
-                                    fontSize = 11.sp,
-                                    color = WtmColors.TextSecondary
-                                )
-                            }
-                            IconButton(onClick = onStopHotSwap) {
-                                Icon(Icons.Rounded.Close, contentDescription = "停止热注入助手", tint = WtmColors.AlertRed)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HazardStripeBar(stripeColor = WtmColors.TechYellow, height = 4.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        PulsingStatusDot(color = WtmColors.TechYellow)
+                                        Text(
+                                            text = "HOTSWAP LIVE // ${hotSwapStatus.packName}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = WtmColors.TechYellow,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = hotSwapStatus.detail.ifBlank { hotSwapStatus.stage.label },
+                                        fontSize = 11.sp,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                                IconButton(onClick = onStopHotSwap) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "停止热注入助手", tint = WtmColors.AlertCrimson)
+                                }
                             }
                         }
                     }
@@ -162,8 +180,9 @@ fun PacksScreen(
             } else {
                 item {
                     TacticalCard(
-                        borderColor = WtmColors.InfoBlue.copy(alpha = 0.35f),
-                        containerColor = WtmColors.SurfaceDark
+                        borderColor = WtmColors.ElectricCyan.copy(alpha = 0.4f),
+                        containerColor = WtmColors.SurfaceDark,
+                        accentStripeColor = WtmColors.ElectricCyan
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -173,11 +192,11 @@ fun PacksScreen(
                             Icon(
                                 Icons.Rounded.Bolt,
                                 contentDescription = null,
-                                tint = WtmColors.AmberGold,
+                                tint = WtmColors.TechYellow,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "防校验机制：战雷手游启动时会校验文件完整性。推荐点击语音包上的「启动并热注入」：先确保原版通过开屏校验 → 进入游戏主界面后点悬浮球/通知栏一键注入 → 退出游戏自动还原原版！",
+                                text = "防校验机制：战雷手游启动时会检测原版完整性。推荐点击语音包的「启动并热注入」→ 自动保原版过开屏 → 进入主界面点悬浮球/通知栏注入 → 退出自动还原。",
                                 fontSize = 11.sp,
                                 color = WtmColors.TextSecondary,
                                 lineHeight = 16.sp
@@ -190,8 +209,9 @@ fun PacksScreen(
             // 2. Pack List Header
             item {
                 SectionHeader(
-                    title = "语音包库 (${packs.size})",
-                    subtitle = "支持进大厅悬浮热注入、自动备份原版与一键还原"
+                    codeTag = "01",
+                    title = "语音包模块库 (${packs.size})",
+                    subtitle = "VOICE CARTRIDGE BAY · 支持热注入与防混包切换"
                 )
             }
 
@@ -204,9 +224,10 @@ fun PacksScreen(
                     )
                 }
             } else {
-                items(packs, key = { it.id }) { pack ->
+                itemsIndexed(packs, key = { _, pack -> pack.id }) { idx, pack ->
                     val isActive = pack.id == config.activePackId
                     VoicePackCard(
+                        serialIndex = idx + 1,
                         pack = pack,
                         isActive = isActive,
                         canApply = storageOverview.isReady,
@@ -221,20 +242,20 @@ fun PacksScreen(
             }
         }
 
-        // Import FAB with Menu
+        // Chamfered Industrial Import FAB
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
         ) {
-            FloatingActionButton(
+            ExtendedFloatingActionButton(
                 onClick = { showImportMenu = true },
-                containerColor = WtmColors.AmberGold,
+                containerColor = WtmColors.TechYellow,
                 contentColor = WtmColors.BgDark,
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "导入语音包")
-            }
+                shape = TechShapes.ButtonChamfer,
+                icon = { Icon(Icons.Rounded.Add, contentDescription = "导入语音包") },
+                text = { Text("导入语音包", fontWeight = FontWeight.Black) }
+            )
 
             DropdownMenu(
                 expanded = showImportMenu,
@@ -272,41 +293,43 @@ fun PacksScreen(
     pendingHotSwapPack?.let { pack ->
         AlertDialog(
             onDismissRequest = { pendingHotSwapPack = null },
-            title = { Text("安全启动并热注入「${pack.name}」") },
+            shape = TechShapes.CardChamfer,
+            title = { Text("安全启动并热注入 · ${pack.name}", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = buildString {
                             append("标准防校验流程：\n")
-                            append("1. 启动前自动还原/保持原版语音，跳过游戏开屏完整性校验\n")
-                            append("2. 自动打开战争雷霆手游并显示悬浮注入球与通知栏快捷按钮\n")
-                            append("3. 等你进入「游戏主界面」后，点击悬浮球「⚡ 注入语音」即刻生效\n")
+                            append("01. 启动前自动保持原版语音，跳过开屏完整性检测\n")
+                            append("02. 拉起战争雷霆手游并挂载悬浮注入球与通知栏按钮\n")
+                            append("03. 进入「游戏主界面」后点击悬浮球「⚡ 注入语音」\n")
                             if (config.autoRestoreOnGameExit) {
-                                append("4. 退出游戏后后台自动还原原版，下次启动免重新下载！")
+                                append("04. 退出游戏后后台自动还原原版，下次启动免重下")
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        lineHeight = 18.sp
+                        lineHeight = 19.sp
                     )
                     if (config.enableFloatingOverlay && !hasOverlayPermission) {
                         TacticalCard(
-                            borderColor = WtmColors.AmberGold.copy(alpha = 0.6f),
-                            containerColor = WtmColors.BgDark
+                            borderColor = WtmColors.TechYellow.copy(alpha = 0.6f),
+                            containerColor = WtmColors.BgDark,
+                            accentStripeColor = WtmColors.TechYellow
                         ) {
                             Column(
                                 modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "当前尚未授予「悬浮窗权限」：未授权时仍可下拉通知栏点击注入；授权后可在游戏内直接点迷你悬浮球。",
+                                    text = "尚未授予「悬浮窗权限」：未授权时也可下拉通知栏点击注入；授权后可在游戏内直接点迷你悬浮球。",
                                     fontSize = 11.sp,
-                                    color = WtmColors.AmberGold
+                                    color = WtmColors.TechYellow
                                 )
                                 TextButton(
                                     onClick = { onRequestOverlayPermission() },
                                     contentPadding = PaddingValues(0.dp)
                                 ) {
-                                    Text("去开启悬浮窗权限 →", fontSize = 12.sp)
+                                    Text("去开启悬浮窗权限 →", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -315,6 +338,7 @@ fun PacksScreen(
             },
             confirmButton = {
                 Button(
+                    shape = TechShapes.ButtonChamfer,
                     onClick = {
                         pendingHotSwapPack = null
                         onStartHotSwap(pack.id, true)
@@ -322,7 +346,7 @@ fun PacksScreen(
                 ) {
                     Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("启动游戏并挂悬浮球")
+                    Text("启动游戏并挂悬浮球", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -345,30 +369,33 @@ fun PacksScreen(
     confirmApplyPack?.let { pack ->
         AlertDialog(
             onDismissRequest = { confirmApplyPack = null },
-            title = { Text("立即写入「${pack.name}」？") },
+            shape = TechShapes.CardChamfer,
+            title = { Text("立即写入 · ${pack.name}", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Text(
                     buildString {
-                        append("⚠️ 注意：仅建议在你「已经进入游戏主界面」后手动直接替换！如果在启动游戏前直接替换，开屏校验会重新下载原版语音。\n\n")
-                        append("将写入 ${pack.files.size} 个文件（${formatFileSize(pack.totalSize)}）到：\n")
-                        append(storageOverview.targetDir)
-                        append("\n\n")
+                        append("⚠️ 仅建议在你「已经进入游戏主界面」后使用直接替换；如果在启动游戏前替换，开屏校验会重新下载原版语音。\n\n")
+                        append("写入规模：${pack.files.size} 个文件 (${formatFileSize(pack.totalSize)})\n")
+                        append("目标目录：${storageOverview.targetDir}\n\n")
                         if (config.autoBackupBeforeApply) {
-                            append("已开启自动备份：首次覆盖前会自动保存游戏原版文件，随时可一键还原。")
+                            append("自动备份已开启：首次覆盖前自动保存原版文件。")
                         } else {
-                            append("注意：当前未开启自动备份，原版文件将被直接覆盖。")
+                            append("警告：当前未开启自动备份，原版文件将被直接覆盖。")
                         }
-                    }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    lineHeight = 18.sp
                 )
             },
             confirmButton = {
                 Button(
+                    shape = TechShapes.ButtonChamfer,
                     onClick = {
                         confirmApplyPack = null
                         onApplyPack(pack.id)
                     }
                 ) {
-                    Text("我已在主界面，立即写入")
+                    Text("我已在主界面，立即写入", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -381,7 +408,8 @@ fun PacksScreen(
     if (confirmRestore) {
         AlertDialog(
             onDismissRequest = { confirmRestore = false },
-            title = { Text("一键还原原版语音？") },
+            shape = TechShapes.CardChamfer,
+            title = { Text("一键还原原版语音？", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Text(
                     "将从本地备份库恢复 ${backupManifest.entries.size} 个原版文件，" +
@@ -390,13 +418,14 @@ fun PacksScreen(
             },
             confirmButton = {
                 Button(
+                    shape = TechShapes.ButtonChamfer,
                     onClick = {
                         confirmRestore = false
                         onRestoreOriginal()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertRed)
+                    colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertCrimson)
                 ) {
-                    Text("立即还原")
+                    Text("立即还原", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -405,7 +434,6 @@ fun PacksScreen(
         )
     }
 
-    // Inspect pack files dialog
     inspectingPack?.let { pack ->
         PackFilesDetailDialog(
             pack = pack,
@@ -417,7 +445,6 @@ fun PacksScreen(
         )
     }
 
-    // Edit metadata dialog
     editingPack?.let { pack ->
         EditPackDialog(
             pack = pack,
@@ -429,21 +456,22 @@ fun PacksScreen(
         )
     }
 
-    // Delete confirm dialog
     deletingPack?.let { pack ->
         AlertDialog(
             onDismissRequest = { deletingPack = null },
-            title = { Text("删除语音包？") },
+            shape = TechShapes.CardChamfer,
+            title = { Text("删除语音包模块？", fontWeight = FontWeight.ExtraBold) },
             text = { Text("将从本地语音包库删除「${pack.name}」，不会影响本地原版备份库。") },
             confirmButton = {
                 Button(
+                    shape = TechShapes.ButtonChamfer,
                     onClick = {
                         deletingPack = null
                         onDeletePack(pack.id)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertRed)
+                    colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertCrimson)
                 ) {
-                    Text("删除")
+                    Text("确认删除")
                 }
             },
             dismissButton = {
@@ -464,113 +492,146 @@ private fun TacticalStatusDashboard(
     onRequestRestore: () -> Unit
 ) {
     val isReady = storageOverview.isReady
-    val borderColor = if (isReady) WtmColors.RadarGreen.copy(alpha = 0.45f) else WtmColors.AlertRed.copy(alpha = 0.55f)
+    val accent = if (isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
 
     TacticalCard(
-        borderColor = borderColor,
-        containerColor = WtmColors.SurfaceElevated
+        borderColor = accent.copy(alpha = 0.6f),
+        containerColor = WtmColors.SurfaceElevated,
+        watermarkText = "OPS"
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HazardStripeBar(
+                stripeColor = if (isReady) WtmColors.TechYellow else WtmColors.AlertCrimson,
+                height = 5.dp
+            )
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (isReady) Icons.Rounded.Security else Icons.Rounded.Warning,
-                        contentDescription = null,
-                        tint = if (isReady) WtmColors.RadarGreen else WtmColors.AlertRed,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = if (isReady) {
-                            "存储引擎就绪 · ${storageOverview.activeProviderMode?.shortLabel}"
-                        } else {
-                            "未获取目录访问权限"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PulsingStatusDot(color = accent, isPulsing = isReady)
+                        Column {
+                            Text(
+                                text = if (isReady) {
+                                    "LINK // ${storageOverview.activeProviderMode?.shortLabel?.uppercase()}"
+                                } else {
+                                    "LINK // OFFLINE"
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = accent
+                            )
+                            Text(
+                                text = if (isReady) "存储通道已就绪" else "尚未获取目录访问权限",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = WtmColors.TextPrimary
+                            )
+                        }
+                    }
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = "刷新状态",
+                            tint = WtmColors.TechYellow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
-                IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = "刷新状态",
-                        tint = WtmColors.TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
 
-            Text(
-                text = storageOverview.targetDir,
-                style = MaterialTheme.typography.bodySmall,
-                color = WtmColors.TextSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatusPill(
-                    text = if (storageOverview.targetDirExists) "游戏目录正常 ($gameFileCount 文件)" else "目录未检测到",
-                    color = if (storageOverview.targetDirExists) WtmColors.InfoBlue else WtmColors.AmberGold
-                )
-                StatusPill(
-                    text = "原版备份: ${backupManifest.entries.size} 文件 (${formatFileSize(backupManifest.totalBackupSize)})",
-                    color = WtmColors.TextSecondary
-                )
-            }
-
-            HorizontalDivider(color = WtmColors.BorderSubtle)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+                // Recessed monospace path box
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(WtmColors.BgDark)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
                     Text(
-                        text = "当前生效语音",
-                        fontSize = 11.sp,
-                        color = WtmColors.TextMuted
-                    )
-                    Text(
-                        text = activePack?.name ?: "游戏原版语音",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (activePack != null) WtmColors.AmberGold else WtmColors.RadarGreen,
-                        maxLines = 1,
+                        text = storageOverview.targetDir,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = WtmColors.ElectricCyan,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                if (!isReady) {
-                    Button(
-                        onClick = onOpenSettings,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Text("去授权 Root / Shizuku", fontSize = 12.sp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        text = if (storageOverview.targetDirExists) "DIR OK · $gameFileCount FILES" else "DIR NOT FOUND",
+                        color = if (storageOverview.targetDirExists) WtmColors.ElectricCyan else WtmColors.TechYellow
+                    )
+                    StatusPill(
+                        text = "BACKUP: ${backupManifest.entries.size} (${formatFileSize(backupManifest.totalBackupSize)})",
+                        color = WtmColors.TextSecondary
+                    )
+                }
+
+                HorizontalDivider(color = WtmColors.BorderSubtle)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "ACTIVE VOICE MODULE",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WtmColors.TextMuted
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AnimatedAudioWave(
+                                color = if (activePack != null) WtmColors.TechYellow else WtmColors.SignalGreen,
+                                isActive = activePack != null
+                            )
+                            Text(
+                                text = activePack?.name ?: "游戏原版语音 (DEFAULT)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (activePack != null) WtmColors.TechYellow else WtmColors.SignalGreen,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                } else if (backupManifest.hasBackupOrChanges) {
-                    OutlinedButton(
-                        onClick = onRequestRestore,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertRed)
-                    ) {
-                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("还原原版", fontSize = 12.sp)
+
+                    if (!isReady) {
+                        Button(
+                            onClick = onOpenSettings,
+                            shape = TechShapes.ButtonChamfer,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("去授权", fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        }
+                    } else if (backupManifest.hasBackupOrChanges) {
+                        OutlinedButton(
+                            onClick = onRequestRestore,
+                            shape = TechShapes.ButtonChamfer,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson)
+                        ) {
+                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("还原原版", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -580,6 +641,7 @@ private fun TacticalStatusDashboard(
 
 @Composable
 private fun VoicePackCard(
+    serialIndex: Int,
     pack: VoicePack,
     isActive: Boolean,
     canApply: Boolean,
@@ -591,13 +653,16 @@ private fun VoicePackCard(
     onDelete: () -> Unit
 ) {
     val sourceColor = when (pack.sourceType) {
-        PackSourceType.MOBILE_IMPORT -> WtmColors.InfoBlue
+        PackSourceType.MOBILE_IMPORT -> WtmColors.ElectricCyan
         PackSourceType.PC_ADAPTED -> WtmColors.PurpleTag
-        PackSourceType.CUSTOM_STUDIO -> WtmColors.AmberGold
+        PackSourceType.CUSTOM_STUDIO -> WtmColors.TechYellow
     }
+    val serialTag = "%02d".format(serialIndex)
 
     TacticalCard(
-        borderColor = if (isActive) WtmColors.AmberGold else WtmColors.BorderSubtle
+        borderColor = if (isActive) WtmColors.SignalGreen else WtmColors.BorderSubtle,
+        accentStripeColor = if (isActive) WtmColors.SignalGreen else sourceColor,
+        watermarkText = serialTag
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -613,29 +678,39 @@ private fun VoicePackCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isActive) Icons.Rounded.CheckCircle else Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = if (isActive) WtmColors.RadarGreen else WtmColors.AmberGold,
-                        modifier = Modifier.size(20.dp)
+                    Text(
+                        text = "CH-$serialTag",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isActive) WtmColors.SignalGreen else WtmColors.TextMuted
                     )
                     Text(
                         text = pack.name,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = WtmColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (isActive) {
-                    StatusPill(text = "生效中", color = WtmColors.RadarGreen)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AnimatedAudioWave(color = WtmColors.SignalGreen, isActive = true)
+                        StatusPill(text = "ACTIVE", color = WtmColors.SignalGreen)
+                    }
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusPill(text = pack.sourceType.label, color = sourceColor)
-                StatusPill(text = "${pack.files.size} 个文件 · ${formatFileSize(pack.totalSize)}", color = WtmColors.TextSecondary)
+                StatusPill(
+                    text = "${pack.files.size} FILES · ${formatFileSize(pack.totalSize)}",
+                    color = WtmColors.TextSecondary
+                )
                 StatusPill(text = "v${pack.version}", color = WtmColors.TextMuted)
             }
 
@@ -658,42 +733,53 @@ private fun VoicePackCard(
                     onClick = onSafeLaunchHotSwap,
                     enabled = canApply,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    shape = TechShapes.ButtonChamfer
                 ) {
                     Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("启动并热注入", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(5.dp))
+                    Text("启动并热注入", fontSize = 13.sp, fontWeight = FontWeight.Black)
                 }
 
                 OutlinedButton(
                     onClick = onDirectApply,
                     enabled = canApply,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    shape = TechShapes.ButtonChamfer
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(2.dp))
-                    Text("直接替换", fontSize = 12.sp)
+                    Text("直接替换", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onInspect) {
-                    Icon(Icons.Rounded.Tune, contentDescription = "查看文件", tint = WtmColors.InfoBlue)
-                }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "编辑信息", tint = WtmColors.TextSecondary)
-                }
-                IconButton(onClick = onExport) {
-                    Icon(Icons.Rounded.Share, contentDescription = "导出分享", tint = WtmColors.TextSecondary)
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = WtmColors.AlertRed)
+                Text(
+                    text = "BY ${pack.author}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = WtmColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row {
+                    IconButton(onClick = onInspect, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "查看文件", tint = WtmColors.ElectricCyan, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "编辑信息", tint = WtmColors.TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onExport, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Share, contentDescription = "导出分享", tint = WtmColors.TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = WtmColors.AlertCrimson, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -706,28 +792,39 @@ private fun EmptyPacksPlaceholder(
     onImportBanks: () -> Unit,
     onImportFolder: () -> Unit
 ) {
-    TacticalCard {
+    TacticalCard(
+        borderColor = WtmColors.BorderBright,
+        accentStripeColor = WtmColors.TechYellow,
+        watermarkText = "00"
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
                 Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = WtmColors.AmberGold,
+                tint = WtmColors.TechYellow,
                 modifier = Modifier.size(44.dp)
             )
             Text(
-                text = "语音包库为空",
+                text = "NO CARTRIDGE LOADED",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                color = WtmColors.TechYellow
+            )
+            Text(
+                text = "语音包模块库为空",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 color = WtmColors.TextPrimary
             )
             Text(
-                text = "导入现有手游 .zip / .bank 语音包，或切换到下方「PC 适配」与「自制工坊」生成专属语音包。",
+                text = "导入现有手游 .zip / .bank 语音包，或切换到下方「PC 适配」与「自制工坊」生成专属模块。",
                 style = MaterialTheme.typography.bodySmall,
                 color = WtmColors.TextSecondary
             )
@@ -738,20 +835,20 @@ private fun EmptyPacksPlaceholder(
                 Button(
                     onClick = onImportZip,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = TechShapes.ButtonChamfer
                 ) {
-                    Text("导入 ZIP")
+                    Text("导入 ZIP", fontWeight = FontWeight.Black)
                 }
                 OutlinedButton(
                     onClick = onImportBanks,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = TechShapes.ButtonChamfer
                 ) {
-                    Text("选 .bank")
+                    Text("选 .bank", fontWeight = FontWeight.Bold)
                 }
             }
             TextButton(onClick = onImportFolder) {
-                Text("或导入整个语音包文件夹")
+                Text("或导入整个语音包文件夹 →", fontSize = 12.sp)
             }
         }
     }
@@ -765,22 +862,28 @@ private fun PackFilesDetailDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${pack.name} · 文件列表") },
+        shape = TechShapes.CardChamfer,
+        title = { Text("${pack.name} // 文件清单", fontWeight = FontWeight.ExtraBold) },
         text = {
             LazyColumn(
                 modifier = Modifier.height(320.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(pack.files) { pf ->
-                    TacticalCard(containerColor = WtmColors.SurfaceElevated) {
+                itemsIndexed(pack.files) { idx, pf ->
+                    TacticalCard(
+                        containerColor = WtmColors.SurfaceElevated,
+                        accentStripeColor = if (pf.isFmodValid) WtmColors.ElectricCyan else WtmColors.TextMuted,
+                        shape = TechShapes.CardSmall
+                    ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = pf.relativePath,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "${"%02d".format(idx + 1)} · ${pf.relativePath}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
                                 color = WtmColors.TextPrimary
                             )
                             Text(
@@ -793,7 +896,7 @@ private fun PackFilesDetailDialog(
                                     onClick = { onOpenInStudio(pf.relativePath) },
                                     contentPadding = PaddingValues(0.dp)
                                 ) {
-                                    Text("在自制工坊中打开编辑 →", fontSize = 12.sp)
+                                    Text("送入自制工坊编辑 →", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -820,7 +923,8 @@ private fun EditPackDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑语音包信息") },
+        shape = TechShapes.CardChamfer,
+        title = { Text("编辑模块元数据", fontWeight = FontWeight.ExtraBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true)
@@ -830,7 +934,9 @@ private fun EditPackDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(name, author, version, desc) }) { Text("保存") }
+            Button(shape = TechShapes.ButtonChamfer, onClick = { onSave(name, author, version, desc) }) {
+                Text("保存", fontWeight = FontWeight.Bold)
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }

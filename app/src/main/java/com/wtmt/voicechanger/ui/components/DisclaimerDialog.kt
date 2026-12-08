@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -85,13 +87,14 @@ fun FirstLaunchDisclaimerDialog(
             usePlatformDefaultWidth = false
         )
     ) {
-        GlassCard(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
-            borderColor = WtmColors.TechYellow.copy(alpha = 0.5f),
-            containerColor = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.CardLarge
+            shape = ObsidianShapes.CardLarge,
+            color = WtmColors.SurfaceElevated,
+            border = BorderStroke(1.dp, WtmColors.TechYellow.copy(alpha = 0.55f)),
+            shadowElevation = 16.dp
         ) {
             Column(
                 modifier = Modifier
@@ -133,10 +136,11 @@ fun FirstLaunchDisclaimerDialog(
                     }
                 }
 
-                GlassCard(
-                    containerColor = WtmColors.BgDark,
-                    borderColor = WtmColors.BorderSubtle,
-                    shape = ObsidianShapes.CardMedium
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ObsidianShapes.CardMedium,
+                    color = WtmColors.BgDark,
+                    border = BorderStroke(1.dp, WtmColors.BorderSubtle)
                 ) {
                     Column(
                         modifier = Modifier

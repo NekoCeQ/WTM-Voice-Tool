@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HelpOutline
@@ -1166,18 +1169,22 @@ private fun QuickStartChecklistCard(
     onDismiss: () -> Unit
 ) {
     val doneCount = listOf(storageReady, overlayReady, hasPacks).count { it }
+    var expanded by remember { mutableStateOf(false) }
 
     GlassCard(
-        borderColor = WtmColors.ElectricCyan.copy(alpha = 0.4f),
+        borderColor = WtmColors.ElectricCyan.copy(alpha = 0.35f),
         containerColor = WtmColors.SurfaceElevated,
         shape = ObsidianShapes.CardMedium
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Compact header bar (tap to expand details)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1186,8 +1193,8 @@ private fun QuickStartChecklistCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "新手准备清单",
-                        fontSize = 14.sp,
+                        text = "快速配置",
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = WtmColors.TextPrimary
                     )
@@ -1197,52 +1204,139 @@ private fun QuickStartChecklistCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    TextButton(
-                        onClick = onOpenGuide,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.HelpOutline,
-                            contentDescription = null,
-                            tint = WtmColors.TechYellow,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("指南", fontSize = 12.sp, color = WtmColors.TechYellow)
-                    }
-                    TextButton(
-                        onClick = onDismiss,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Text("收起", fontSize = 12.sp, color = WtmColors.TextMuted)
-                    }
+                    Text(
+                        text = if (expanded) "收起" else "详情",
+                        fontSize = 11.5.sp,
+                        color = WtmColors.TextSecondary
+                    )
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = WtmColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
-            ChecklistStepRow(
-                title = "1. 授予目录读写权限",
-                subtitle = if (storageReady) "${storageLabel ?: "权限"} 已就绪" else "去设置开启 Root、Shizuku 或 SAF 权限",
-                done = storageReady,
-                actionText = "去授权",
-                onClick = onOpenSettings
-            )
-            HorizontalDivider(color = WtmColors.BorderSubtle)
-            ChecklistStepRow(
-                title = "2. 开启悬浮窗权限",
-                subtitle = if (overlayReady) "已就绪，进入游戏主大厅后一键替换" else "用于游戏大厅内显示边缘「替换语音」按钮",
-                done = overlayReady,
-                actionText = "去开启",
-                onClick = onRequestOverlay
-            )
-            HorizontalDivider(color = WtmColors.BorderSubtle)
-            ChecklistStepRow(
-                title = "3. 导入或转换语音包",
-                subtitle = if (hasPacks) "语音包已就绪，点击上方安全启动即可使用" else "支持手游包导入与 PC 端游语音包无损移植",
-                done = hasPacks,
-                actionText = "去导入",
-                onClick = onOpenImport
-            )
+            // Compact 1-row status chips (tap any unfinished chip to jump straight there)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickStatusChip(
+                    label = if (storageReady) (storageLabel ?: "权限") else "目录权限",
+                    done = storageReady,
+                    onClick = onOpenSettings,
+                    modifier = Modifier.weight(1f)
+                )
+                QuickStatusChip(
+                    label = "悬浮窗",
+                    done = overlayReady,
+                    onClick = onRequestOverlay,
+                    modifier = Modifier.weight(1f)
+                )
+                QuickStatusChip(
+                    label = "语音包",
+                    done = hasPacks,
+                    onClick = onOpenImport,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Expandable 3-step detail checklist
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+                    ChecklistStepRow(
+                        title = "1. 授予目录读写权限",
+                        subtitle = if (storageReady) "${storageLabel ?: "权限"} 已就绪" else "去设置开启 Root、Shizuku 或内置无线 ADB",
+                        done = storageReady,
+                        actionText = "去授权",
+                        onClick = onOpenSettings
+                    )
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+                    ChecklistStepRow(
+                        title = "2. 开启悬浮窗权限",
+                        subtitle = if (overlayReady) "已就绪，进入游戏主大厅后一键替换" else "用于游戏大厅内显示边缘「替换语音」按钮",
+                        done = overlayReady,
+                        actionText = "去开启",
+                        onClick = onRequestOverlay
+                    )
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+                    ChecklistStepRow(
+                        title = "3. 导入或转换语音包",
+                        subtitle = if (hasPacks) "语音包已就绪，点击上方安全启动即可使用" else "支持手游包导入与 PC 端游语音包无损移植",
+                        done = hasPacks,
+                        actionText = "去导入",
+                        onClick = onOpenImport
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = onOpenGuide,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.HelpOutline,
+                                contentDescription = null,
+                                tint = WtmColors.TechYellow,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("完整指南", fontSize = 11.5.sp, color = WtmColors.TechYellow)
+                        }
+                        TextButton(
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("不再显示", fontSize = 11.5.sp, color = WtmColors.TextMuted)
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun QuickStatusChip(
+    label: String,
+    done: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (done) WtmColors.SignalGreen else WtmColors.TechYellow
+    Row(
+        modifier = modifier
+            .clip(ObsidianShapes.Pill)
+            .background(accent.copy(alpha = if (done) 0.12f else 0.14f))
+            .border(0.75.dp, accent.copy(alpha = if (done) 0.32f else 0.42f), ObsidianShapes.Pill)
+            .clickable(enabled = !done, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(13.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (done) WtmColors.SignalGreen else WtmColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

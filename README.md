@@ -9,6 +9,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20Haze-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Build](https://img.shields.io/github/actions/workflow/status/NekoQura/WTM-Voice-Tool/build-apk.yml?branch=main&style=flat-square&label=CI%20Build)](https://github.com/NekoQura/WTM-Voice-Tool/actions)
 [![Release](https://img.shields.io/github/v/release/NekoQura/WTM-Voice-Tool?style=flat-square&color=E8A838)](https://github.com/NekoQura/WTM-Voice-Tool/releases)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue?style=flat-square)](LICENSE)
 ![Built with Antigravity](https://img.shields.io/badge/Built%20with-Antigravity%20(Google%20DeepMind)-1A73E8?style=flat-square&logo=googlegemini&logoColor=white)
 
 </div>
@@ -239,6 +240,12 @@ cd WTM-Voice-Tool
 - [libsu](https://github.com/topjohnwu/libsu) — 稳定高效的 Android Root Shell 解决方案
 - [Haze](https://github.com/chrisbanes/haze) — 优雅流畅的 Jetpack Compose 实时背景模糊引擎
 - **Antigravity (Google DeepMind)** — 架构设计、界面实现与全流程代码构建协作
+
+---
+
+## 开源协议
+
+本项目基于 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 协议开源。任何对本项目的修改、二次打包或再分发行为均须遵守 GPL-3.0 协议，保留原作者版权声明并以相同协议开源完整源码。
 
 ---
 

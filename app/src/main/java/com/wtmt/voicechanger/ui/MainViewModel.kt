@@ -304,6 +304,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configStore.update { it.copy(onboardingDismissed = dismissed) }
     }
 
+    fun acceptDisclaimer() {
+        configStore.update { it.copy(disclaimerAccepted = true) }
+    }
+
     fun dismissUpdateSheet() {
         _updateState.value = _updateState.value.copy(showReleaseSheet = false)
     }

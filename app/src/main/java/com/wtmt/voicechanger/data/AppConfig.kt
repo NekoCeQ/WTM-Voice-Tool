@@ -25,7 +25,8 @@ data class AppConfig(
     val enableLiquidGlass: Boolean = true,
     val enableFloatingBottomBar: Boolean = true,
     val autoCheckUpdates: Boolean = true,
-    val onboardingDismissed: Boolean = false
+    val onboardingDismissed: Boolean = false,
+    val disclaimerAccepted: Boolean = false
 ) {
     val resolvedSoundDir: String
         get() {

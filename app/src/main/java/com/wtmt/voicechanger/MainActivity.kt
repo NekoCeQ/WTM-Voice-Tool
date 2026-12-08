@@ -94,6 +94,7 @@ import com.wtmt.voicechanger.ui.AppTab
 import com.wtmt.voicechanger.ui.MainViewModel
 import com.wtmt.voicechanger.ui.WorkshopSubTab
 import com.wtmt.voicechanger.ui.components.BusyOverlayDialog
+import com.wtmt.voicechanger.ui.components.FirstLaunchDisclaimerDialog
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
 import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
@@ -443,7 +444,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val availableRelease = updateState.availableRelease
-                if (updateState.showReleaseSheet && availableRelease != null) {
+                if (config.disclaimerAccepted && updateState.showReleaseSheet && availableRelease != null) {
                     UpdateAvailableBottomSheet(
                         release = availableRelease,
                         onDismiss = { viewModel.dismissUpdateSheet() },
@@ -455,6 +456,13 @@ class MainActivity : ComponentActivity() {
                             viewModel.dismissUpdateSheet()
                             openExternalUrl(url)
                         }
+                    )
+                }
+
+                if (!config.disclaimerAccepted) {
+                    FirstLaunchDisclaimerDialog(
+                        onAccept = { viewModel.acceptDisclaimer() },
+                        onDeclineExit = { finish() }
                     )
                 }
             }

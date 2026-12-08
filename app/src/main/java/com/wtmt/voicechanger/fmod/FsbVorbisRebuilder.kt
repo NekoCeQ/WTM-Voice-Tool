@@ -1,10 +1,12 @@
 package com.wtmt.voicechanger.fmod
 
 import android.content.Context
+import com.wtmt.voicechanger.R
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.GZIPInputStream
@@ -21,12 +23,14 @@ import java.util.zip.GZIPInputStream
  */
 object FsbVorbisRebuilder {
 
-    private const val ASSET_NAME = "fsb_vorbis_codebooks.bin.gz"
     private const val TABLE_MAGIC = 0x42435646 // "FVCB" little-endian
     private const val CHUNK_TYPE_VORBIS_DATA = 11
 
     @Volatile
     private var codebooks: Map<Int, ByteArray>? = null
+
+    @Volatile
+    private var lastLoadError: String? = null
 
     private val loadLock = Any()
 
@@ -47,19 +51,34 @@ object FsbVorbisRebuilder {
         if (codebooks != null) return true
         return synchronized(loadLock) {
             if (codebooks != null) return@synchronized true
-            runCatching {
-                context.assets.open(ASSET_NAME).use { ins ->
-                    loadCodebooksFromGzipStream(ins)
+            try {
+                context.resources.openRawResource(R.raw.fsb_vorbis_codebooks).use { ins ->
+                    loadCodebooksFromStream(ins)
                 }
+                lastLoadError = null
                 true
-            }.getOrDefault(false)
+            } catch (t: Throwable) {
+                lastLoadError = "${t.javaClass.simpleName}: ${t.message}"
+                false
+            }
         }
     }
 
-    fun loadCodebooksFromGzipStream(gzipStream: InputStream): Int {
+    fun loadCodebooksFromGzipStream(gzipStream: InputStream): Int = loadCodebooksFromStream(gzipStream)
+
+    fun loadCodebooksFromStream(inputStream: InputStream): Int {
         val map = HashMap<Int, ByteArray>(200)
-        GZIPInputStream(BufferedInputStream(gzipStream, 32 * 1024)).use { gz ->
-            val dis = DataInputStream(BufferedInputStream(gz, 32 * 1024))
+        val pbis = PushbackInputStream(BufferedInputStream(inputStream, 32 * 1024), 2)
+        val probe = ByteArray(2)
+        val readCount = pbis.read(probe)
+        require(readCount == 2) { "Vorbis 码本资源为空" }
+        pbis.unread(probe, 0, readCount)
+
+        val isGzip = (probe[0].toInt() and 0xFF) == 0x1F && (probe[1].toInt() and 0xFF) == 0x8B
+        val decodedStream: InputStream = if (isGzip) GZIPInputStream(pbis) else pbis
+
+        decodedStream.use { raw ->
+            val dis = DataInputStream(BufferedInputStream(raw, 32 * 1024))
             val header = ByteArray(8)
             dis.readFully(header)
             val hb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
@@ -80,6 +99,7 @@ object FsbVorbisRebuilder {
             }
         }
         codebooks = map
+        lastLoadError = null
         return map.size
     }
 
@@ -101,7 +121,9 @@ object FsbVorbisRebuilder {
         sample: Fsb5SampleInfo,
         rawFsbSampleBytes: ByteArray
     ): Result<ByteArray> = runCatching {
-        val tbl = codebooks ?: error("Vorbis 码本表尚未加载")
+        val tbl = codebooks ?: error(
+            lastLoadError?.let { "Vorbis 码本表加载失败: $it" } ?: "Vorbis 码本表尚未加载"
+        )
         val setupCrc = extractSetupCrc32(sample)
             ?: error("该槽位缺少 VORBISDATA (chunk 11) 头部信息")
         val setupPacket = tbl[setupCrc]

@@ -16,8 +16,8 @@ class FsbVorbisRebuilderTest {
 
     private fun locateCodebookAsset(): File {
         val candidates = listOf(
-            File("src/main/assets/fsb_vorbis_codebooks.bin.gz"),
-            File("app/src/main/assets/fsb_vorbis_codebooks.bin.gz")
+            File("src/main/res/raw/fsb_vorbis_codebooks.fvcbz"),
+            File("app/src/main/res/raw/fsb_vorbis_codebooks.fvcbz")
         )
         return candidates.first { it.exists() }
     }

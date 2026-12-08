@@ -941,23 +941,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             decodeRes.onSuccess { (audio, file) ->
-                _studioState.value = _studioState.value.copy(playingSlotIndex = sample.index)
-                if (audio != null) {
-                    previewPlayer.playPcm(audio) {
-                        viewModelScope.launch {
-                            if (_studioState.value.playingSlotIndex == sample.index) {
-                                _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                val playRes = runCatching {
+                    _studioState.value = _studioState.value.copy(playingSlotIndex = sample.index)
+                    if (audio != null) {
+                        previewPlayer.playPcm(audio) {
+                            viewModelScope.launch {
+                                if (_studioState.value.playingSlotIndex == sample.index) {
+                                    _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                                }
+                            }
+                        }
+                    } else if (file != null) {
+                        previewPlayer.playFile(file) {
+                            viewModelScope.launch {
+                                if (_studioState.value.playingSlotIndex == sample.index) {
+                                    _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                                }
                             }
                         }
                     }
-                } else if (file != null) {
-                    previewPlayer.playFile(file) {
-                        viewModelScope.launch {
-                            if (_studioState.value.playingSlotIndex == sample.index) {
-                                _studioState.value = _studioState.value.copy(playingSlotIndex = null)
-                            }
-                        }
+                }
+                playRes.onFailure { e ->
+                    if (_studioState.value.playingSlotIndex == sample.index) {
+                        _studioState.value = _studioState.value.copy(playingSlotIndex = null)
                     }
+                    toast("试听失败: ${e.message ?: e.javaClass.simpleName}")
                 }
             }.onFailure { e ->
                 toast(e.message ?: "无法试听")

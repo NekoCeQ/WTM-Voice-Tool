@@ -248,8 +248,13 @@ fun VoiceStudioScreen(
                             }
 
                             if (block != null && !block.mode.canDecodeToPcm) {
+                                val isVorbis = block.mode.canRebuildToOgg
                                 GlassCard(
-                                    borderColor = WtmColors.TechYellow.copy(alpha = 0.45f),
+                                    borderColor = if (isVorbis) {
+                                        WtmColors.ElectricCyan.copy(alpha = 0.4f)
+                                    } else {
+                                        WtmColors.TechYellow.copy(alpha = 0.45f)
+                                    },
                                     containerColor = WtmColors.BgDark,
                                     shape = ObsidianShapes.ButtonCompact
                                 ) {
@@ -259,13 +264,17 @@ fun VoiceStudioScreen(
                                         verticalAlignment = Alignment.Top
                                     ) {
                                         Icon(
-                                            Icons.Rounded.Warning,
+                                            imageVector = if (isVorbis) Icons.Rounded.GraphicEq else Icons.Rounded.Warning,
                                             contentDescription = null,
-                                            tint = WtmColors.TechYellow,
+                                            tint = if (isVorbis) WtmColors.ElectricCyan else WtmColors.TechYellow,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = "该原版 Bank 为 ${block.mode.label} 编码：可解析槽位名并重打包为 FADPCM/PCM16（未替换槽位将填充静音）。若原版为 FADPCM/PCM，支持单条无损增量替换。",
+                                            text = if (isVorbis) {
+                                                "该 Bank 为 FMOD Vorbis 编码：已内置码本重建引擎，支持全部槽位直接试听与导出 WAV；重打包为 FADPCM/PCM16 时未替换槽位也会自动解码保留原声。"
+                                            } else {
+                                                "该原版 Bank 为 ${block.mode.label} 编码：可解析槽位名并重打包为 FADPCM/PCM16（未替换槽位将填充静音）。若原版为 FADPCM/PCM/Vorbis，支持保留原声增量替换。"
+                                            },
                                             fontSize = 11.sp,
                                             color = WtmColors.TextSecondary,
                                             lineHeight = 16.sp
@@ -330,8 +339,8 @@ fun VoiceStudioScreen(
                     items(filteredSamples, key = { it.index }) { sample ->
                         StudioSampleRow(
                             sample = sample,
-                            canDecodeOriginal = block.mode.canDecodeToPcm || block.mode.canDirectPlayRaw,
-                            canExportWav = block.mode.canDecodeToPcm,
+                            canDecodeOriginal = block.mode.canPreviewAudio,
+                            canExportWav = block.mode.canExportWav,
                             replacement = studioState.replacements[sample.index],
                             isPlaying = studioState.playingSlotIndex == sample.index,
                             onPlayToggle = { onPlayOrStopSlot(sample) },

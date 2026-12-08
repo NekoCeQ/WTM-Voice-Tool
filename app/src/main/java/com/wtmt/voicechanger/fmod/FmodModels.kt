@@ -28,6 +28,15 @@ enum class Fsb5Mode(val id: Int, val label: String) {
     val canDirectPlayRaw: Boolean
         get() = this == MPEG
 
+    val canRebuildToOgg: Boolean
+        get() = this == VORBIS
+
+    val canPreviewAudio: Boolean
+        get() = canDecodeToPcm || canDirectPlayRaw || canRebuildToOgg
+
+    val canExportWav: Boolean
+        get() = canDecodeToPcm || canRebuildToOgg
+
     companion object {
         fun fromId(id: Int): Fsb5Mode = entries.firstOrNull { it.id == id } ?: UNKNOWN
     }

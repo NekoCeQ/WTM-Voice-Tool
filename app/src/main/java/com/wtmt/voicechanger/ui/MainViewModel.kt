@@ -30,6 +30,7 @@ import com.wtmt.voicechanger.fmod.Fsb5ContainerInfo
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.FsbAudioCodec
+import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
 import com.wtmt.voicechanger.service.HotSwapService
 import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.AccessMode
@@ -752,7 +753,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         previewPlayer.stop()
         viewModelScope.launch {
             _busyTask.value = BusyTask("解析 FMOD Bank", "正在解析 ${file.name}...")
-            val parsed = withContext(Dispatchers.IO) { FmodBankParser.parse(file) }
+            val parsed = withContext(Dispatchers.IO) {
+                FsbVorbisRebuilder.ensureLoaded(app)
+                FmodBankParser.parse(file)
+            }
             _busyTask.value = null
             parsed.onSuccess { info ->
                 if (!info.isValidFmodFile || info.fsb5Blocks.isEmpty()) {
@@ -925,6 +929,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             tmp.writeBytes(raw)
                             null to tmp
                         }
+                        block.mode.canRebuildToOgg -> {
+                            FsbVorbisRebuilder.ensureLoaded(app)
+                            val oggBytes = FsbVorbisRebuilder.rebuildOggVorbis(sample, raw).getOrThrow()
+                            val tmp = File(app.cacheDir, "preview_${sample.index}.ogg")
+                            tmp.writeBytes(oggBytes)
+                            null to tmp
+                        }
                         else -> error("原槽位为 ${block.mode.label} 编码，暂不支持直接试听；替换自定义音频后可随时试听")
                     }
                 }
@@ -966,13 +977,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val replaced = state.replacements[sample.index]
                     val audio = if (replaced != null) {
                         replaced.audio
-                    } else {
-                        require(block.mode.canDecodeToPcm) { "该槽位为 ${block.mode.label} 格式，无法直接导出 WAV" }
+                    } else if (block.mode.canDecodeToPcm) {
                         val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
                         val pcm = FsbAudioCodec.decodeToPcm16(
                             raw, block.mode, sample.channels, sample.numSamples.toInt()
                         ).getOrThrow()
                         DecodedAudio(pcm, sample.sampleRate, sample.channels)
+                    } else if (block.mode.canRebuildToOgg) {
+                        FsbVorbisRebuilder.ensureLoaded(app)
+                        val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
+                        val oggBytes = FsbVorbisRebuilder.rebuildOggVorbis(sample, raw).getOrThrow()
+                        val tmpOgg = File(app.cacheDir, "export_vorbis_${System.nanoTime()}.ogg")
+                        try {
+                            tmpOgg.writeBytes(oggBytes)
+                            AudioDecoder.decodeFile(tmpOgg).getOrThrow()
+                        } finally {
+                            tmpOgg.delete()
+                        }
+                    } else {
+                        error("该槽位为 ${block.mode.label} 格式，无法直接导出 WAV")
                     }
                     val safeName = sample.name.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
                     val outFile = File(File(app.filesDir, "exports"), "${safeName}.wav")
@@ -1006,6 +1029,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val repackRes = withContext(Dispatchers.IO) {
                 val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
                 val replacementAudioMap = state.replacements.mapValues { it.value.audio }
+                val activeBlockMode = state.activeBlock?.mode
+                val vorbisDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? =
+                    if (activeBlockMode == Fsb5Mode.VORBIS) {
+                        FsbVorbisRebuilder.ensureLoaded(app)
+                        val tmpOgg = File(app.cacheDir, "repack_vorbis_${System.nanoTime()}.ogg")
+                        { sampleInfo, rawBytes ->
+                            runCatching {
+                                val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sampleInfo, rawBytes).getOrThrow()
+                                tmpOgg.writeBytes(ogg)
+                                AudioDecoder.decodeFile(tmpOgg).getOrThrow()
+                            }.also {
+                                tmpOgg.delete()
+                            }.getOrNull()
+                        }
+                    } else null
+
                 FmodBankRepacker.repackBank(
                     sourceBankFile = srcFile,
                     bankInfo = bankInfo,
@@ -1013,6 +1052,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     replacements = replacementAudioMap,
                     outputMode = state.outputMode,
                     outputFile = outTmp,
+                    externalSampleDecoder = vorbisDecoder,
                     onProgress = { p, msg ->
                         _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f)
                     }

@@ -36,6 +36,7 @@ object FmodBankRepacker {
         replacements: Map<Int, DecodedAudio>,
         outputMode: Fsb5Mode,
         outputFile: File,
+        externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankRepackResult> = runCatching {
         require(outputMode == Fsb5Mode.PCM16 || outputMode == Fsb5Mode.FADPCM) {
@@ -118,23 +119,52 @@ object FmodBankRepacker {
                     )
                     preservedCount++
                 } else {
-                    // Fallback for Vorbis/Opus unreplaced slots when rebuilding whole container
-                    val ch = sampleInfo.channels.coerceAtLeast(1)
-                    val silenceFrames = 256
-                    val silentPcm = ShortArray(silenceFrames * ch)
-                    val encoded = FsbAudioCodec.encodeFromPcm16(silentPcm, ch, outputMode)
-                    builtSamples.add(
-                        BuiltSample(
-                            name = sampleInfo.name,
-                            sampleRate = sampleInfo.sampleRate,
-                            channels = ch,
-                            numFrames = silenceFrames.toLong(),
-                            loopStart = null,
-                            loopEnd = null,
-                            encodedBytes = encoded
+                    val decodedViaExternal = if (externalSampleDecoder != null && sampleInfo.dataSize > 0) {
+                        runCatching {
+                            val raw = FmodBankParser.extractSampleRawBytes(sourceBankFile, targetBlock, sampleInfo)
+                                .getOrThrow()
+                            externalSampleDecoder(sampleInfo, raw)
+                        }.getOrNull()
+                    } else null
+
+                    if (decodedViaExternal != null && decodedViaExternal.pcm.isNotEmpty()) {
+                        val converted = AudioDecoder.convertFormat(
+                            audio = decodedViaExternal,
+                            targetSampleRate = sampleInfo.sampleRate,
+                            targetChannels = sampleInfo.channels
                         )
-                    )
-                    silenceFallbackCount++
+                        val encoded = FsbAudioCodec.encodeFromPcm16(converted.pcm, converted.channels, outputMode)
+                        builtSamples.add(
+                            BuiltSample(
+                                name = sampleInfo.name,
+                                sampleRate = converted.sampleRate,
+                                channels = converted.channels,
+                                numFrames = converted.numFrames.toLong(),
+                                loopStart = sampleInfo.loopStart,
+                                loopEnd = sampleInfo.loopEnd,
+                                encodedBytes = encoded
+                            )
+                        )
+                        preservedCount++
+                    } else {
+                        // Fallback for unsupported codec unreplaced slots when rebuilding whole container
+                        val ch = sampleInfo.channels.coerceAtLeast(1)
+                        val silenceFrames = 256
+                        val silentPcm = ShortArray(silenceFrames * ch)
+                        val encoded = FsbAudioCodec.encodeFromPcm16(silentPcm, ch, outputMode)
+                        builtSamples.add(
+                            BuiltSample(
+                                name = sampleInfo.name,
+                                sampleRate = sampleInfo.sampleRate,
+                                channels = ch,
+                                numFrames = silenceFrames.toLong(),
+                                loopStart = null,
+                                loopEnd = null,
+                                encodedBytes = encoded
+                            )
+                        )
+                        silenceFallbackCount++
+                    }
                 }
             }
         }

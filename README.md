@@ -70,7 +70,7 @@
 - 直接从手机游戏目录或本地存储加载任意 `.bank` / `.assets.bank` / `.fsb` 作为模板。
 - 纯 Kotlin 解析 `RIFF/FEV` 容器、`SNDH` 偏移表、`SND ` 数据块及所有 `FSB5` 子音频槽位（名称、采样率、声道、编码与时长）。
 - 内置 `MediaCodec` 通用音频解码器（支持导入 `.mp3` / `.wav` / `.ogg` / `.m4a` / `.flac` / `.aac`）与纯 Kotlin **FADPCM / PCM16 / IMA-ADPCM** 编解码器。
-- 支持单条试听、导出 WAV、单条替换或**按文件名批量匹配文件夹替换**，重打包可选 **FADPCM（4:1 压缩，手游推荐）** 或 **PCM16（无损高兼容）**，自动修正 `FSB5` / `SND ` / `SNDH` / `RIFF` 长度与偏移并保留原版兼容哈希。
+- 支持单条试听（内置 **FSB5 Vorbis → Ogg 实时码本重建**，原版 Vorbis 语音可直接播放）、导出 WAV、单条替换或**按文件名批量匹配文件夹替换**，重打包可选 **FADPCM（4:1 压缩，手游推荐）** 或 **PCM16（无损高兼容）**，未替换的 Vorbis/FADPCM/PCM 槽位均可自动解码保留原声。
 
 ---
 
@@ -154,8 +154,9 @@ app/src/main/
     │   ├── FmodModels.kt              # RIFF/FEV 与 FSB5 数据结构定义
     │   ├── FmodBankParser.kt          # .bank / .fsb 二进制解析器
     │   ├── FsbAudioCodec.kt           # 纯 Kotlin FADPCM / PCM16 / IMA-ADPCM 编解码与 WAV 封装
+    │   ├── FsbVorbisRebuilder.kt      # FSB5 Vorbis 码本查表与标准 Ogg Vorbis 实时重建器
     │   ├── AudioDecoder.kt            # Android MediaCodec 通用音频解码与重采样
-    │   └── FmodBankRepacker.kt        # FSB5 重建与 .bank 无损重打包器
+    │   └── FmodBankRepacker.kt        # FSB5 重建、无损音轨移植与 .bank 重打包器
     ├── service/
     │   └── HotSwapService.kt          # 前台守护服务、边缘自动吸边悬浮胶囊与退出自动还原
     ├── shizuku/
@@ -247,6 +248,8 @@ cd WTM-Voice-Tool
 - [Shizuku](https://github.com/RikkaApps/Shizuku) — 提供强大的免 Root 系统级 API 能力
 - [libsu](https://github.com/topjohnwu/libsu) — 稳定高效的 Android Root Shell 解决方案
 - [Haze](https://github.com/chrisbanes/haze) — 优雅流畅的 Jetpack Compose 实时背景模糊引擎
+- [libadb-android](https://github.com/MuntashirAkon/libadb-android) — Android 原生无线 ADB 配对与 TLS 通信库
+- [vgmstream](https://github.com/vgmstream/vgmstream) & [python-fsb5](https://github.com/HearthSim/python-fsb5) — 开源 FSB5 Vorbis 码本查表数据与格式规范参考
 - **Antigravity (Google DeepMind)** — 架构设计、界面实现与全流程代码构建协作
 
 ---

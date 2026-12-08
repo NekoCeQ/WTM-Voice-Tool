@@ -1,0 +1,179 @@
+package com.wtmt.voicechanger
+
+import com.wtmt.voicechanger.fmod.FmodBankParser
+import com.wtmt.voicechanger.fmod.FmodBankRepacker
+import com.wtmt.voicechanger.fmod.Fsb5ExtraChunk
+import com.wtmt.voicechanger.fmod.Fsb5Mode
+import com.wtmt.voicechanger.fmod.SndhOffsetMode
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class FmodTransplantTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun `transplants matching Vorbis samples into nested LIST-PROJ-SNDH mobile bank`() {
+        val mobileBnki = ByteArray(32) { (0xA0 + it).toByte() }
+        val pcBnki = ByteArray(32) { (0x10 + it).toByte() }
+
+        val mobAudio0 = ByteArray(64) { 0x11 }
+        val mobAudio1 = ByteArray(96) { 0x22 }
+        val mobAudio2 = ByteArray(64) { 0x33 }
+        val mobChunk11 = byteArrayOf(0x09, 0xAD.toByte(), 0xE8.toByte(), 0x56, 0, 0, 0, 0)
+
+        val pcAudio1 = ByteArray(160) { 0x77 }
+        val pcChunk11 = byteArrayOf(0xCA.toByte(), 0x95.toByte(), 0x52, 0x35, 0x10, 0, 0, 0)
+        val pcChunk13 = byteArrayOf(0x00, 0xFE.toByte(), 0x7F, 0x3F)
+
+        val mobFsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("voice_message_artillery_1", 44100, 1, 21000, null, null, mobAudio0, listOf(Fsb5ExtraChunk(11, mobChunk11))),
+                FmodBankRepacker.BuiltSample("voice_message_artillery_open_fire_v1", 44100, 1, 65000, null, null, mobAudio1, listOf(Fsb5ExtraChunk(11, mobChunk11))),
+                FmodBankRepacker.BuiltSample("voice_message_artillery_2", 44100, 1, 16000, null, null, mobAudio2, listOf(Fsb5ExtraChunk(11, mobChunk11)))
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1,
+            headerTailBytes = ByteArray(32) { (0x50 + it).toByte() }
+        )
+
+        val pcFsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("voice_message_artillery_open_fire_v1", 48000, 1, 135609, null, null, pcAudio1, listOf(Fsb5ExtraChunk(11, pcChunk11), Fsb5ExtraChunk(13, pcChunk13))),
+                FmodBankRepacker.BuiltSample("pc_only_drone_line", 48000, 1, 40000, null, null, ByteArray(64) { 0x66 }, listOf(Fsb5ExtraChunk(11, pcChunk11)))
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1,
+            headerTailBytes = ByteArray(32) { (0x20 + it).toByte() }
+        )
+
+        val mobileBankFile = buildFmod202Bank(tempFolder.newFile("mobile.assets.bank"), mobileBnki, mobFsb)
+        val pcBankFile = buildFmod202Bank(tempFolder.newFile("pc.assets.bank"), pcBnki, pcFsb)
+        val outputFile = tempFolder.newFile("transplanted.assets.bank")
+
+        // Verify parser detects nested SNDH inside LIST/PROJ
+        val parsedMob = FmodBankParser.parse(mobileBankFile).getOrThrow()
+        assertNotNull(parsedMob.sndhChunk)
+        assertEquals(SndhOffsetMode.ABSOLUTE_FILE, parsedMob.sndhMode)
+        assertEquals(3, parsedMob.totalSubsounds)
+
+        // Execute lossless sample transplant
+        val result = FmodBankRepacker.transplantMatchingSamples(
+            mobileTemplateFile = mobileBankFile,
+            pcSourceFile = pcBankFile,
+            outputFile = outputFile
+        ).getOrThrow()
+
+        assertEquals(1, result.matchedCount)
+        assertEquals(2, result.preservedOriginalCount)
+        assertEquals(3, result.totalMobileSlots)
+        assertEquals(Fsb5Mode.VORBIS, result.codecMode)
+
+        // Re-parse transplanted bank and verify nested SNDH, alignment, GUID preservation, and audio slices
+        val outInfo = FmodBankParser.parse(outputFile).getOrThrow()
+        assertNotNull(outInfo.sndhChunk)
+        assertEquals(SndhOffsetMode.ABSOLUTE_FILE, outInfo.sndhMode)
+        assertEquals(1, outInfo.fsb5Blocks.size)
+
+        val outBlock = outInfo.fsb5Blocks[0]
+        assertEquals(0L, outBlock.fileOffset % 32L)
+        assertEquals(outBlock.fileOffset, outInfo.sndhEntries[0].offset)
+        assertEquals(outBlock.totalSize, outInfo.sndhEntries[0].size)
+        assertEquals(3, outBlock.samples.size)
+
+        // Slot 0 preserved from Mobile
+        assertEquals("voice_message_artillery_1", outBlock.samples[0].name)
+        assertEquals(21000L, outBlock.samples[0].numSamples)
+        assertArrayEquals(mobAudio0, FmodBankParser.extractSampleRawBytes(outputFile, outBlock, outBlock.samples[0]).getOrThrow())
+
+        // Slot 1 transplanted losslessly from PC (including sampleRate, numSamples, VORBISDATA + PEAKVOLUME chunks, and raw payload!)
+        assertEquals("voice_message_artillery_open_fire_v1", outBlock.samples[1].name)
+        assertEquals(48000, outBlock.samples[1].sampleRate)
+        assertEquals(135609L, outBlock.samples[1].numSamples)
+        assertEquals(listOf(11, 13), outBlock.samples[1].rawExtraChunks.map { it.type })
+        assertArrayEquals(pcChunk11, outBlock.samples[1].rawExtraChunks[0].data)
+        assertArrayEquals(pcAudio1, FmodBankParser.extractSampleRawBytes(outputFile, outBlock, outBlock.samples[1]).getOrThrow())
+
+        // Slot 2 preserved from Mobile
+        assertEquals("voice_message_artillery_2", outBlock.samples[2].name)
+        assertArrayEquals(mobAudio2, FmodBankParser.extractSampleRawBytes(outputFile, outBlock, outBlock.samples[2]).getOrThrow())
+
+        // Verify Mobile BNKI GUID is intact inside output file
+        val outBytes = outputFile.readBytes()
+        val bnkiIndex = indexOfBytes(outBytes, "BNKI".toByteArray(Charsets.US_ASCII))
+        assertTrue(bnkiIndex > 0)
+        assertArrayEquals(mobileBnki, outBytes.copyOfRange(bnkiIndex + 8, bnkiIndex + 40))
+    }
+
+    private fun buildFmod202Bank(target: File, bnkiPayload: ByteArray, fsb5Bytes: ByteArray): File {
+        fun u32(v: Int): ByteArray = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array()
+
+        // Build LIST/PROJ containing BNKI + SNDH (12 bytes)
+        val projBody = ByteArrayOutputStream()
+        projBody.write("PROJ".toByteArray(Charsets.US_ASCII))
+        projBody.write("BNKI".toByteArray(Charsets.US_ASCII))
+        projBody.write(u32(bnkiPayload.size))
+        projBody.write(bnkiPayload)
+        val sndhRelOffsetInProj = projBody.size()
+        projBody.write("SNDH".toByteArray(Charsets.US_ASCII))
+        projBody.write(u32(12))
+        projBody.write(u32(524291))
+        projBody.write(u32(0)) // placeholder fsb offset
+        projBody.write(u32(0)) // placeholder fsb size
+        val projBytes = projBody.toByteArray()
+
+        val out = ByteArrayOutputStream()
+        out.write("RIFF".toByteArray(Charsets.US_ASCII))
+        out.write(u32(0))
+        out.write("FEV ".toByteArray(Charsets.US_ASCII))
+        // FMT chunk
+        out.write("FMT ".toByteArray(Charsets.US_ASCII))
+        out.write(u32(8))
+        out.write(u32(142))
+        out.write(u32(140))
+        // LIST/PROJ chunk
+        val listDataOffset = out.size() + 8
+        out.write("LIST".toByteArray(Charsets.US_ASCII))
+        out.write(u32(projBytes.size))
+        out.write(projBytes)
+        if (projBytes.size % 2 != 0) out.write(0)
+
+        // SND chunk with 32-byte aligned FSB5
+        val sndPayloadStart = out.size() + 8
+        val pad = (32 - (sndPayloadStart % 32)) % 32
+        val fsbAbs = sndPayloadStart + pad
+        out.write("SND ".toByteArray(Charsets.US_ASCII))
+        out.write(u32(pad + fsb5Bytes.size))
+        out.write(ByteArray(pad))
+        out.write(fsb5Bytes)
+
+        val full = out.toByteArray()
+        val bb = ByteBuffer.wrap(full).order(ByteOrder.LITTLE_ENDIAN)
+        bb.putInt(4, full.size - 8)
+        val sndhDataAbs = listDataOffset + sndhRelOffsetInProj + 8
+        bb.putInt(sndhDataAbs + 4, fsbAbs)
+        bb.putInt(sndhDataAbs + 8, fsb5Bytes.size)
+        target.writeBytes(full)
+        return target
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray): Int {
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+}

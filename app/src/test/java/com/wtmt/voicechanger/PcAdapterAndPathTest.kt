@@ -57,6 +57,30 @@ class PcAdapterAndPathTest {
     }
 
     @Test
+    fun mapsPcGroundBankToMobileGroundNewBank() {
+        val wtm2026Installed = listOf(
+            "_crew_dialogs_common_zh.assets.bank",
+            "_crew_dialogs_ground_new_zh.assets.bank",
+            "_crew_dialogs_ground_new_en.assets.bank"
+        )
+        val m1 = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_ground_zh.assets.bank",
+            installedGameBanks = wtm2026Installed,
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        assertEquals("_crew_dialogs_ground_new_zh.assets.bank", m1.targetRelativePath)
+        assertEquals(MatchConfidence.NORMALIZED, m1.confidence)
+
+        val m2 = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_ground_en.assets.bank",
+            installedGameBanks = wtm2026Installed,
+            languageTarget = LanguageTarget.ZH
+        )
+        assertEquals("_crew_dialogs_ground_new_zh.assets.bank", m2.targetRelativePath)
+        assertEquals(MatchConfidence.LANGUAGE_REMAPPED, m2.confidence)
+    }
+
+    @Test
     fun normalizesNestedSoundModZipPaths() {
         val dummy1 = File("a.bank")
         val dummy2 = File("b.bank")

@@ -15,6 +15,14 @@ data class BankRepackResult(
     val outputMode: Fsb5Mode
 )
 
+data class BankTransplantResult(
+    val outputFile: File,
+    val matchedCount: Int,
+    val preservedOriginalCount: Int,
+    val totalMobileSlots: Int,
+    val codecMode: Fsb5Mode
+)
+
 /**
  * Rebuilds FSB5 container(s) inside an FMOD Studio .bank / .assets.bank file (or raw FSB5),
  * preserving RIFF/FEV metadata chunks, FSB5 name table, compatibility hash, and updating SND/SNDH/RIFF sizes.
@@ -137,6 +145,7 @@ object FmodBankRepacker {
             mode = outputMode,
             version = targetBlock.version,
             originalHash = targetBlock.hashBytes,
+            headerTailBytes = targetBlock.headerTailBytes.takeIf { it.isNotEmpty() },
             includeNames = targetBlock.nameTableSize > 0
         )
 
@@ -165,6 +174,163 @@ object FmodBankRepacker {
         )
     }
 
+    /**
+     * Losslessly transplants matching audio slots (by sample name) from a PC War Thunder .assets.bank
+     * into an original War Thunder Mobile .assets.bank template, preserving Mobile's exact RIFF/FEV,
+     * LIST/PROJ (BNKI GUID + STBL Sound Table), FSB5 slot count/order, and patching nested SNDH.
+     *
+     * Supports zero-reencode binary splicing for Vorbis (mode 15), FADPCM (mode 16), PCM, etc.
+     */
+    fun transplantMatchingSamples(
+        mobileTemplateFile: File,
+        pcSourceFile: File,
+        outputFile: File,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<BankTransplantResult> = runCatching {
+        onProgress(0.05f, "正在解析手游模板与 PC 语音包结构...")
+        val mobileInfo = FmodBankParser.parse(mobileTemplateFile).getOrThrow()
+        val pcInfo = FmodBankParser.parse(pcSourceFile).getOrThrow()
+
+        val mobileBlock = mobileInfo.fsb5Blocks.firstOrNull()
+            ?: error("手游模板 Bank 中未找到 FSB5 音频容器: ${mobileTemplateFile.name}")
+        require(pcInfo.fsb5Blocks.isNotEmpty()) {
+            "PC 源 Bank 中未找到 FSB5 音频容器: ${pcSourceFile.name}"
+        }
+
+        // Index all PC samples by lowercase sample name (keep first occurrence for duplicated PC entries)
+        val pcSampleMap = LinkedHashMap<String, Pair<Fsb5ContainerInfo, Fsb5SampleInfo>>()
+        for (block in pcInfo.fsb5Blocks) {
+            for (s in block.samples) {
+                val key = s.name.trim().lowercase()
+                if (key.isNotEmpty() && key !in pcSampleMap) {
+                    pcSampleMap[key] = block to s
+                }
+            }
+        }
+
+        val totalSlots = mobileBlock.samples.size
+        val builtSamples = ArrayList<BuiltSample>(totalSlots)
+        var matchedCount = 0
+        var preservedCount = 0
+
+        RandomAccessFile(mobileTemplateFile, "r").use { mobRaf ->
+            RandomAccessFile(pcSourceFile, "r").use { pcRaf ->
+                fun readSlice(raf: RandomAccessFile, container: Fsb5ContainerInfo, sample: Fsb5SampleInfo): ByteArray {
+                    if (sample.dataSize <= 0L) return ByteArray(0)
+                    val absOffset = container.dataFileOffset + sample.dataOffsetInFsbData
+                    require(absOffset >= 0L && absOffset + sample.dataSize <= raf.length()) {
+                        "音轨偏移越界: ${sample.name} (offset=$absOffset, size=${sample.dataSize})"
+                    }
+                    val bytes = ByteArray(sample.dataSize.toInt())
+                    raf.seek(absOffset)
+                    raf.readFully(bytes)
+                    return bytes
+                }
+
+                mobileBlock.samples.forEachIndexed { idx, mobSample ->
+                    if (idx % 24 == 0) {
+                        val p = 0.10f + 0.65f * (idx.toFloat() / maxOf(1, totalSlots))
+                        onProgress(p, "无损移植音轨 ${idx + 1}/$totalSlots...")
+                    }
+
+                    val pcMatch = pcSampleMap[mobSample.name.trim().lowercase()]
+                    if (pcMatch != null && pcMatch.first.mode == mobileBlock.mode && pcMatch.second.dataSize > 0L) {
+                        val (pcBlock, pcSample) = pcMatch
+                        val rawAudio = readSlice(pcRaf, pcBlock, pcSample)
+                        builtSamples.add(
+                            BuiltSample(
+                                name = mobSample.name,
+                                sampleRate = pcSample.sampleRate,
+                                channels = pcSample.channels,
+                                numFrames = pcSample.numSamples,
+                                loopStart = pcSample.loopStart,
+                                loopEnd = pcSample.loopEnd,
+                                encodedBytes = rawAudio,
+                                rawExtraChunks = pcSample.rawExtraChunks
+                            )
+                        )
+                        matchedCount++
+                    } else if (pcMatch != null &&
+                        pcMatch.first.mode.canDecodeToPcm &&
+                        (mobileBlock.mode == Fsb5Mode.PCM16 || mobileBlock.mode == Fsb5Mode.FADPCM) &&
+                        pcMatch.second.dataSize > 0L
+                    ) {
+                        val (pcBlock, pcSample) = pcMatch
+                        val rawAudio = readSlice(pcRaf, pcBlock, pcSample)
+                        val pcm = FsbAudioCodec.decodeToPcm16(
+                            rawBytes = rawAudio,
+                            mode = pcBlock.mode,
+                            channels = pcSample.channels,
+                            numFrames = pcSample.numSamples.toInt()
+                        ).getOrThrow()
+                        val reencoded = FsbAudioCodec.encodeFromPcm16(pcm, pcSample.channels, mobileBlock.mode)
+                        builtSamples.add(
+                            BuiltSample(
+                                name = mobSample.name,
+                                sampleRate = pcSample.sampleRate,
+                                channels = pcSample.channels,
+                                numFrames = (pcm.size / pcSample.channels.coerceAtLeast(1)).toLong(),
+                                loopStart = pcSample.loopStart,
+                                loopEnd = pcSample.loopEnd,
+                                encodedBytes = reencoded
+                            )
+                        )
+                        matchedCount++
+                    } else {
+                        val rawAudio = readSlice(mobRaf, mobileBlock, mobSample)
+                        builtSamples.add(
+                            BuiltSample(
+                                name = mobSample.name,
+                                sampleRate = mobSample.sampleRate,
+                                channels = mobSample.channels,
+                                numFrames = mobSample.numSamples,
+                                loopStart = mobSample.loopStart,
+                                loopEnd = mobSample.loopEnd,
+                                encodedBytes = rawAudio,
+                                rawExtraChunks = mobSample.rawExtraChunks
+                            )
+                        )
+                        preservedCount++
+                    }
+                }
+            }
+        }
+
+        onProgress(0.80f, "正在重建手游 FSB5 容器（已匹配 $matchedCount/$totalSlots 条）...")
+        val rebuiltFsb5 = buildFsb5Bytes(
+            samples = builtSamples,
+            mode = mobileBlock.mode,
+            version = mobileBlock.version,
+            originalHash = mobileBlock.hashBytes,
+            headerTailBytes = mobileBlock.headerTailBytes.takeIf { it.isNotEmpty() },
+            rawNameTableBytes = mobileBlock.rawNameTableBytes.takeIf { it.isNotEmpty() },
+            includeNames = mobileBlock.nameTableSize > 0
+        )
+
+        onProgress(0.90f, "正在封装手游 Bank 元数据与 SNDH 索引...")
+        outputFile.parentFile?.mkdirs()
+        if (!mobileInfo.isRiffFev) {
+            FileOutputStream(outputFile).use { it.write(rebuiltFsb5) }
+        } else {
+            rebuildRiffBank(
+                sourceFile = mobileTemplateFile,
+                bankInfo = mobileInfo,
+                replacedBlockIndex = 0,
+                rebuiltFsb5 = rebuiltFsb5,
+                outputFile = outputFile
+            )
+        }
+
+        onProgress(1.0f, "移植完成（$matchedCount/$totalSlots 条音轨已替换）")
+        BankTransplantResult(
+            outputFile = outputFile,
+            matchedCount = matchedCount,
+            preservedOriginalCount = preservedCount,
+            totalMobileSlots = totalSlots,
+            codecMode = mobileBlock.mode
+        )
+    }
+
     internal data class BuiltSample(
         val name: String,
         val sampleRate: Int,
@@ -172,7 +338,8 @@ object FmodBankRepacker {
         val numFrames: Long,
         val loopStart: Long?,
         val loopEnd: Long?,
-        val encodedBytes: ByteArray
+        val encodedBytes: ByteArray,
+        val rawExtraChunks: List<Fsb5ExtraChunk>? = null
     )
 
     internal fun buildFsb5Bytes(
@@ -180,6 +347,8 @@ object FmodBankRepacker {
         mode: Fsb5Mode,
         version: Int = 1,
         originalHash: ByteArray = ByteArray(16),
+        headerTailBytes: ByteArray? = null,
+        rawNameTableBytes: ByteArray? = null,
         includeNames: Boolean = true
     ): ByteArray {
         val safeVersion = if (version == 0) 0 else 1
@@ -189,14 +358,14 @@ object FmodBankRepacker {
         val dataOffsets = LongArray(samples.size)
 
         for (i in samples.indices) {
-            // Align each sample payload to 16-byte boundary
-            while (dataStream.size() % 16 != 0) {
+            // Align each sample payload to 32-byte boundary (native FMOD Studio alignment)
+            while (dataStream.size() % 32 != 0) {
                 dataStream.write(0)
             }
             dataOffsets[i] = dataStream.size().toLong()
             dataStream.write(samples[i].encodedBytes)
         }
-        while (dataStream.size() % 16 != 0) {
+        while (dataStream.size() % 32 != 0) {
             dataStream.write(0)
         }
         val sampleDataBytes = dataStream.toByteArray()
@@ -209,21 +378,25 @@ object FmodBankRepacker {
         for (i in samples.indices) {
             val s = samples[i]
             val freqIdx = FmodBankParser.frequencyToIndex(s.sampleRate)
-            val extraChunks = mutableListOf<Pair<Int, ByteArray>>()
-
-            if (s.channels > 2) {
-                extraChunks.add(1 to byteArrayOf(s.channels.toByte()))
-            }
-            if (freqIdx == 0) {
-                tmp4.clear()
-                tmp4.putInt(s.sampleRate)
-                extraChunks.add(2 to tmp4.array().copyOf())
-            }
-            if (s.loopStart != null && s.loopEnd != null && s.loopEnd <= s.numFrames) {
-                tmp8.clear()
-                tmp8.putInt(s.loopStart.toInt())
-                tmp8.putInt(s.loopEnd.toInt())
-                extraChunks.add(3 to tmp8.array().copyOf())
+            val extraChunks: List<Pair<Int, ByteArray>> = if (s.rawExtraChunks != null) {
+                s.rawExtraChunks.map { it.type to it.data }
+            } else {
+                buildList {
+                    if (s.channels > 2) {
+                        add(1 to byteArrayOf(s.channels.toByte()))
+                    }
+                    if (freqIdx == 0) {
+                        tmp4.clear()
+                        tmp4.putInt(s.sampleRate)
+                        add(2 to tmp4.array().copyOf())
+                    }
+                    if (s.loopStart != null && s.loopEnd != null && s.loopEnd <= s.numFrames) {
+                        tmp8.clear()
+                        tmp8.putInt(s.loopStart.toInt())
+                        tmp8.putInt(s.loopEnd.toInt())
+                        add(3 to tmp8.array().copyOf())
+                    }
+                }
             }
 
             val hasExtra = extraChunks.isNotEmpty()
@@ -254,8 +427,10 @@ object FmodBankRepacker {
         }
         val shdrBytes = shdrStream.toByteArray()
 
-        // Build name table
-        val nameTableBytes = if (includeNames && samples.isNotEmpty()) {
+        // Build or preserve name table
+        val nameTableBytes = if (rawNameTableBytes != null && rawNameTableBytes.isNotEmpty()) {
+            rawNameTableBytes
+        } else if (includeNames && samples.isNotEmpty()) {
             val headerTableSize = samples.size * 4
             val strBytesStream = ByteArrayOutputStream()
             val offsets = IntArray(samples.size)
@@ -289,14 +464,19 @@ object FmodBankRepacker {
         bb.putInt(nameTableBytes.size)
         bb.putInt(sampleDataBytes.size)
         bb.putInt(mode.id)
-        if (safeVersion == 0) {
-            bb.putInt(0) // subversion
+        val tailExpected = baseHeaderSize - 28
+        if (headerTailBytes != null && headerTailBytes.size == tailExpected) {
+            bb.put(headerTailBytes)
+        } else {
+            if (safeVersion == 0) {
+                bb.putInt(0) // subversion
+            }
+            bb.put(ByteArray(8)) // zero reserved
+            val hash16 = ByteArray(16)
+            System.arraycopy(originalHash, 0, hash16, 0, minOf(16, originalHash.size))
+            bb.put(hash16)
+            bb.put(ByteArray(8)) // dummy/hash2
         }
-        bb.put(ByteArray(8)) // zero reserved
-        val hash16 = ByteArray(16)
-        System.arraycopy(originalHash, 0, hash16, 0, minOf(16, originalHash.size))
-        bb.put(hash16)
-        bb.put(ByteArray(8)) // dummy
         bb.put(shdrBytes)
         bb.put(nameTableBytes)
         bb.put(sampleDataBytes)
@@ -312,7 +492,9 @@ object FmodBankRepacker {
     ) {
         val sndChunk = bankInfo.chunks.firstOrNull { it.fourCC == "SND " }
             ?: error("Bank 中不存在 SND 数据块")
-        val sndhChunk = bankInfo.chunks.firstOrNull { it.fourCC == "SNDH" }
+        val topSndhChunk = bankInfo.chunks.firstOrNull { it.fourCC == "SNDH" }
+        val effectiveSndhChunk = topSndhChunk ?: bankInfo.sndhChunk
+        val isNestedSndh = topSndhChunk == null && effectiveSndhChunk != null
 
         // Prepare every FSB5 block inside SND
         val allBlocksData = ArrayList<ByteArray>(bankInfo.fsb5Blocks.size)
@@ -329,17 +511,21 @@ object FmodBankRepacker {
             }
         }
 
-        // Assemble pre-SND chunks, SNDH (if present), SND chunk, and post-SND chunks
-        // Note: We compute exact file position of SND chunk data to align FSB5 blocks to 32-byte boundaries
+        // Top-level chunks before SND (note: if SND had a stale size in a previously modded bank,
+        // there are no real chunks after SND; only preserve chunks strictly before SND or genuinely valid after).
         val chunksBeforeSnd = bankInfo.chunks.filter { it.headerOffset < sndChunk.headerOffset }
-        val chunksAfterSnd = bankInfo.chunks.filter { it.headerOffset > sndChunk.headerOffset }
+        val chunksAfterSnd = if (bankInfo.fsb5Blocks.any { it.fileOffset + it.totalSize > sndChunk.dataOffset + sndChunk.size }) {
+            emptyList()
+        } else {
+            bankInfo.chunks.filter { it.headerOffset > sndChunk.headerOffset }
+        }
 
-        // Calculate exact file offset where SND payload starts (12 bytes RIFF+size+FEV + all chunks before SND + 8 bytes SND header)
-        val hasRebuiltSndh = sndhChunk != null && bankInfo.sndhMode != SndhOffsetMode.NONE
+        // Calculate exact file offset where SND payload starts
+        val hasTopRebuiltSndh = topSndhChunk != null && bankInfo.sndhMode != SndhOffsetMode.NONE
         val rebuiltSndhSize = (4 + allBlocksData.size * 8).toLong()
         var sndPayloadFileOffset = 12L
         for (c in chunksBeforeSnd) {
-            val effectiveSize = if (c.fourCC == "SNDH" && hasRebuiltSndh) rebuiltSndhSize else c.size
+            val effectiveSize = if (c.fourCC == "SNDH" && hasTopRebuiltSndh) rebuiltSndhSize else c.size
             val padded = if ((effectiveSize and 1L) != 0L) effectiveSize + 1 else effectiveSize
             sndPayloadFileOffset += 8L + padded
         }
@@ -365,7 +551,7 @@ object FmodBankRepacker {
         val newSndPayload = sndPayloadStream.toByteArray()
 
         // Rebuild SNDH payload if present and matched
-        val newSndhPayload: ByteArray? = if (sndhChunk != null && bankInfo.sndhMode != SndhOffsetMode.NONE) {
+        val newSndhPayload: ByteArray? = if (effectiveSndhChunk != null && bankInfo.sndhMode != SndhOffsetMode.NONE) {
             val buf = ByteBuffer.allocate(4 + allBlocksData.size * 8).order(ByteOrder.LITTLE_ENDIAN)
             buf.putInt(bankInfo.sndhHeaderValue ?: 0)
             for (i in allBlocksData.indices) {
@@ -385,7 +571,6 @@ object FmodBankRepacker {
         // Write complete RIFF file
         RandomAccessFile(sourceFile, "r").use { srcRaf ->
             FileOutputStream(outputFile).use { fos ->
-                // Placeholder 12-byte RIFF header (size patched at end)
                 val riffHdr = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
                 riffHdr.put("RIFF".toByteArray(Charsets.US_ASCII))
                 riffHdr.putInt(0)
@@ -419,7 +604,7 @@ object FmodBankRepacker {
                 }
 
                 for (c in chunksBeforeSnd) {
-                    if (c.fourCC == "SNDH" && newSndhPayload != null) {
+                    if (c.fourCC == "SNDH" && !isNestedSndh && newSndhPayload != null) {
                         writeChunk("SNDH", newSndhPayload)
                     } else {
                         copyOriginalChunk(c)
@@ -434,8 +619,16 @@ object FmodBankRepacker {
             }
         }
 
-        // Patch outer RIFF size (totalFileSize - 8)
+        // Patch nested SNDH in-place inside LIST/PROJ (same size!) and outer RIFF size
         RandomAccessFile(outputFile, "rw").use { outRaf ->
+            if (isNestedSndh && effectiveSndhChunk != null && newSndhPayload != null) {
+                if (newSndhPayload.size.toLong() == effectiveSndhChunk.size &&
+                    effectiveSndhChunk.dataOffset + newSndhPayload.size <= outRaf.length()
+                ) {
+                    outRaf.seek(effectiveSndhChunk.dataOffset)
+                    outRaf.write(newSndhPayload)
+                }
+            }
             val riffSize = (outRaf.length() - 8L).toInt()
             val szBuf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(riffSize).array()
             outRaf.seek(4)

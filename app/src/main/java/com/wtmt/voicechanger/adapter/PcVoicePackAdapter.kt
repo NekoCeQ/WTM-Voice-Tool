@@ -10,6 +10,7 @@ import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackRepository
 import com.wtmt.voicechanger.fmod.FmodBankInfo
 import com.wtmt.voicechanger.fmod.FmodBankParser
+import com.wtmt.voicechanger.fmod.FmodBankRepacker
 import com.wtmt.voicechanger.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -175,14 +176,27 @@ class PcVoicePackAdapter(
             val bankInfo = FmodBankParser.parse(file).getOrNull()
             val match = matchPcBankFilename(file.name, gameBanks, languageTarget)
             val isMasterBank = file.name.lowercase().startsWith("masterbank")
+            val isMetadataOnlyStub = bankInfo != null &&
+                bankInfo.isRiffFev &&
+                bankInfo.totalSubsounds == 0 &&
+                !file.name.lowercase().endsWith(".assets.bank")
+
             val warningNote = buildString {
                 if (bankInfo == null || !bankInfo.isValidFmodFile) {
                     append("警告: 不是标准 FMOD Bank 头; ")
                 }
                 if (isMasterBank) {
-                    append("提示: 端游 masterbank 通常与手游事件版本不同，建议默认关闭勾选; ")
+                    append("端游 masterbank 与手游事件图不兼容，已自动取消勾选; ")
+                } else if (isMetadataOnlyStub) {
+                    append("仅 PC 事件元数据（无音轨），手游须保留原版 .bank 索引，已自动取消勾选; ")
                 }
                 if (match.note.isNotBlank()) append(match.note)
+                if (!isMasterBank && !isMetadataOnlyStub && (bankInfo?.totalSubsounds ?: 0) > 0 &&
+                    match.confidence != MatchConfidence.UNMATCHED
+                ) {
+                    if (isNotEmpty()) append(" · ")
+                    append("将以手游原版为模板无损移植音轨")
+                }
             }.trim()
 
             BankMappingItem(
@@ -191,7 +205,7 @@ class PcVoicePackAdapter(
                 targetRelativePath = match.targetRelativePath,
                 confidence = match.confidence,
                 bankInfo = bankInfo,
-                enabled = !isMasterBank && (bankInfo?.isValidFmodFile != false),
+                enabled = !isMasterBank && !isMetadataOnlyStub && (bankInfo?.isValidFmodFile != false),
                 note = warningNote
             )
         }.sortedBy { it.sourceRelativePath.lowercase() }
@@ -227,20 +241,109 @@ class PcVoicePackAdapter(
             val enabledItems = session.items.filter { it.enabled && it.targetRelativePath.isNotBlank() }
             require(enabledItems.isNotEmpty()) { "请至少勾选一个要转换的 .bank 文件" }
 
+            val templateCacheDir = File(session.stagingDir, "mobile_templates").apply { mkdirs() }
+            val transplantedDir = File(session.stagingDir, "transplanted").apply { mkdirs() }
+            val provider = storageManager.requireActiveProvider().getOrNull()
+            val soundRoot = configStore.current.resolvedSoundDir.trimEnd('/')
+
             val stagedMap = linkedMapOf<String, File>()
-            for (item in enabledItems) {
+            var transplantedBanks = 0
+            var totalMatchedTracks = 0
+            var totalMobileSlots = 0
+            var rawCopiedBanks = 0
+
+            enabledItems.forEachIndexed { idx, item ->
                 val target = item.targetRelativePath.replace('\\', '/').trimStart('/')
-                stagedMap[target] = item.sourceFile
+                val baseP = 0.05f + 0.70f * (idx.toFloat() / enabledItems.size)
+                val stepSpan = 0.70f / enabledItems.size
+
+                val hasAudioTracks = (item.bankInfo?.totalSubsounds ?: 0) > 0
+                val templateFile: File? = if (hasAudioTracks) {
+                    resolveMobileTemplateBank(
+                        targetRelativePath = target,
+                        provider = provider,
+                        soundRoot = soundRoot,
+                        cacheDir = templateCacheDir
+                    )
+                } else {
+                    null
+                }
+
+                if (templateFile != null && hasAudioTracks) {
+                    onProgress(baseP, "正在无损移植 ${target.substringAfterLast('/')}...")
+                    val outBank = File(transplantedDir, target)
+                    val transplantRes = FmodBankRepacker.transplantMatchingSamples(
+                        mobileTemplateFile = templateFile,
+                        pcSourceFile = item.sourceFile,
+                        outputFile = outBank,
+                        onProgress = { subP, subMsg ->
+                            onProgress(baseP + stepSpan * subP, subMsg)
+                        }
+                    )
+
+                    if (transplantRes.isSuccess) {
+                        val tr = transplantRes.getOrThrow()
+                        if (tr.matchedCount > 0) {
+                            stagedMap[target] = outBank
+                            transplantedBanks++
+                            totalMatchedTracks += tr.matchedCount
+                            totalMobileSlots += tr.totalMobileSlots
+                        } else {
+                            // No matching track names found in target template; fallback to source file
+                            stagedMap[target] = item.sourceFile
+                            rawCopiedBanks++
+                        }
+                    } else {
+                        // Fallback if template cannot be parsed as FMOD FSB5
+                        stagedMap[target] = item.sourceFile
+                        rawCopiedBanks++
+                    }
+                } else {
+                    stagedMap[target] = item.sourceFile
+                    rawCopiedBanks++
+                }
+            }
+
+            val desc = when {
+                transplantedBanks > 0 && rawCopiedBanks == 0 ->
+                    "PC 端游无损音轨移植 · 匹配 $totalMatchedTracks/$totalMobileSlots 条语音（保留手游原版 Bank GUID 与索引）"
+                transplantedBanks > 0 ->
+                    "无损移植 $transplantedBanks 个 Bank（$totalMatchedTracks/$totalMobileSlots 条音轨），另直接映射 $rawCopiedBanks 个"
+                else ->
+                    "由 PC 端游语音包转换，共 ${stagedMap.size} 个 Bank（未读取到手游原版模板，仅做文件名映射）"
             }
 
             repository.createPackFromStagedFiles(
                 name = packName.trim().ifEmpty { "${session.sourceName} (手游适配)" },
                 author = author,
-                description = "由 PC 端游语音包转换，共 ${stagedMap.size} 个 Bank（${session.languageTarget.label}）",
+                description = desc,
                 sourceType = PackSourceType.PC_ADAPTED,
                 stagedMap = stagedMap,
-                onProgress = onProgress
+                onProgress = { p, msg -> onProgress(0.75f + p * 0.25f, msg) }
             ).getOrThrow()
+        }
+    }
+
+    private suspend fun resolveMobileTemplateBank(
+        targetRelativePath: String,
+        provider: com.wtmt.voicechanger.storage.StorageProvider?,
+        soundRoot: String,
+        cacheDir: File
+    ): File? {
+        // 1. Prefer untouched original mobile bank from our local Backup Vault
+        repository.getOriginalBackupFile(targetRelativePath)?.let { return it }
+
+        // 2. Otherwise copy from the installed game /files/sound/ directory
+        if (provider == null) return null
+        val gameAbsPath = "$soundRoot/$targetRelativePath"
+        if (!provider.exists(gameAbsPath)) return null
+
+        val localCopy = File(cacheDir, targetRelativePath)
+        localCopy.parentFile?.mkdirs()
+        return if (provider.copyFromGame(gameAbsPath, localCopy).isSuccess && localCopy.exists() && localCopy.length() > 0L) {
+            localCopy
+        } else {
+            null
         }
     }
 
@@ -334,30 +437,43 @@ class PcVoicePackAdapter(
             }
 
             // 2. Try candidate variations against installed game banks
+            // Include War Thunder PC -> Mobile stem aliases (e.g. crew_dialogs_ground -> crew_dialogs_ground_new)
+            val baseVariants = buildList {
+                add(coreBase)
+                if (coreBase.equals("crew_dialogs_ground", ignoreCase = true)) {
+                    add("crew_dialogs_ground_new")
+                } else if (!coreBase.lowercase().endsWith("_new")) {
+                    add("${coreBase}_new")
+                }
+                if (coreBase.contains("dialogs")) {
+                    val alt = coreBase.replace("dialogs", "dialog")
+                    add(alt)
+                    if (!alt.lowercase().endsWith("_new")) add("${alt}_new")
+                } else if (coreBase.contains("dialog")) {
+                    val alt = coreBase.replace("dialog", "dialogs")
+                    add(alt)
+                    if (!alt.lowercase().endsWith("_new")) add("${alt}_new")
+                }
+            }.distinct()
+
             val candidateStems = buildList {
                 if (desiredLang != null) {
-                    add("${coreBase}_$desiredLang")
-                    add("_${coreBase}_$desiredLang")
-                    // Also check aliases in reverse (e.g. zh -> cn, ja -> jp, ru -> ur, en -> en_us)
-                    for ((alias, canonical) in LANG_ALIASES) {
-                        if (canonical == desiredLang) {
-                            add("${coreBase}_$alias")
-                            add("_${coreBase}_$alias")
+                    for (base in baseVariants) {
+                        add("${base}_$desiredLang")
+                        add("_${base}_$desiredLang")
+                        // Also check aliases in reverse (e.g. zh -> cn, ja -> jp, ru -> ur, en -> en_us)
+                        for ((alias, canonical) in LANG_ALIASES) {
+                            if (canonical == desiredLang) {
+                                add("${base}_$alias")
+                                add("_${base}_$alias")
+                            }
                         }
                     }
-                    // Handle singular/plural dialog vs dialogs variation across WT updates
-                    if (coreBase.contains("dialogs")) {
-                        val alt = coreBase.replace("dialogs", "dialog")
-                        add("${alt}_$desiredLang")
-                        add("_${alt}_$desiredLang")
-                    } else if (coreBase.contains("dialog")) {
-                        val alt = coreBase.replace("dialog", "dialogs")
-                        add("${alt}_$desiredLang")
-                        add("_${alt}_$desiredLang")
-                    }
                 } else {
-                    add(cleanStem)
-                    add("_$cleanStem")
+                    for (base in baseVariants) {
+                        add(base)
+                        add("_$base")
+                    }
                 }
             }.distinct()
 
@@ -369,20 +485,31 @@ class PcVoicePackAdapter(
                     } else {
                         MatchConfidence.NORMALIZED
                     }
+                    val noteText = when {
+                        coreBase.equals("crew_dialogs_ground", ignoreCase = true) &&
+                            matchedPath.lowercase().contains("ground_new") ->
+                            "自动匹配手游 ground_new 槽位"
+                        matchedPath.substringAfterLast('/').lowercase() != sourceFileName.lowercase() ->
+                            "自动映射为游戏目录文件"
+                        else -> ""
+                    }
                     return MatchDecision(
                         targetRelativePath = matchedPath,
                         confidence = conf,
-                        note = if (matchedPath.substringAfterLast('/').lowercase() != sourceFileName.lowercase()) {
-                            "自动映射为游戏目录文件"
-                        } else ""
+                        note = noteText
                     )
                 }
             }
 
-            // 3. No exact match in installed dir (or game dir not scanned yet): construct clean target filename
+            // 3. No exact match in installed dir (or game dir not scanned yet): construct smart mobile target filename
             val prefix = if (stem.startsWith("_")) "_" else ""
+            val smartBase = if (isAssetsBank && coreBase.equals("crew_dialogs_ground", ignoreCase = true)) {
+                "crew_dialogs_ground_new"
+            } else {
+                coreBase
+            }
             val fallbackName = if (desiredLang != null) {
-                "$prefix${coreBase}_$desiredLang$ext"
+                "$prefix${smartBase}_$desiredLang$ext"
             } else {
                 sourceFileName
             }
@@ -395,7 +522,7 @@ class PcVoicePackAdapter(
             return MatchDecision(
                 targetRelativePath = fallbackName,
                 confidence = conf,
-                note = if (installedGameBanks.isEmpty()) "未读取游戏目录，可手动调整目标名" else "游戏目录未找到同名文件，可点击手动指定"
+                note = if (installedGameBanks.isEmpty()) "未读取游戏目录，请先授权以启用原版模板无损移植" else "游戏目录未找到同名文件，可点击手动指定"
             )
         }
     }

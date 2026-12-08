@@ -77,6 +77,16 @@ class VoicePackRepository(
         return File(File(packsRoot, "$packId/files"), relativePath)
     }
 
+    /**
+     * Returns the untouched original mobile game file from the local backup vault if backed up.
+     */
+    fun getOriginalBackupFile(relativePath: String): File? {
+        val cleanRel = relativePath.replace('\\', '/').trimStart('/')
+        if (cleanRel.isBlank()) return null
+        val f = File(backupRoot, cleanRel)
+        return if (f.exists() && f.isFile && f.length() > 0L) f else null
+    }
+
     suspend fun importFromZipUri(
         uri: Uri,
         customName: String? = null,
@@ -353,7 +363,10 @@ class VoicePackRepository(
             val displayName = queryDisplayName(uri) ?: "voice_pack.zip"
             var hasConfigBlk = false
             var hasSoundModDir = false
-            var hasLeadingUnderscoreBank = false
+            var hasMasterBank = false
+            var hasPcGroundNaming = false
+            var hasMobileGroundNewNaming = false
+            var hasMetadataBankStub = false
             var bankCount = 0
 
             val ins = context.contentResolver.openInputStream(uri)
@@ -368,7 +381,15 @@ class VoicePackRepository(
                         if (norm.contains("sound/mod/") || norm.startsWith("mod/")) hasSoundModDir = true
                         if (fileName.endsWith(".bank")) {
                             bankCount++
-                            if (fileName.startsWith("_")) hasLeadingUnderscoreBank = true
+                            if (fileName.startsWith("masterbank")) hasMasterBank = true
+                            if (fileName.contains("crew_dialogs_ground_new_")) {
+                                hasMobileGroundNewNaming = true
+                            } else if (fileName.contains("crew_dialogs_ground_")) {
+                                hasPcGroundNaming = true
+                            }
+                            if (!fileName.endsWith(".assets.bank") && entry.size in 1L..32_768L) {
+                                hasMetadataBankStub = true
+                            }
                         }
                         zis.closeEntry()
                     }
@@ -377,7 +398,9 @@ class VoicePackRepository(
             val reasons = buildList {
                 if (hasSoundModDir) add("包含 sound/mod 目录")
                 if (hasConfigBlk) add("包含端游 config.blk")
-                if (hasLeadingUnderscoreBank) add("包含端游下划线命名 Bank")
+                if (hasMasterBank) add("包含端游 masterbank")
+                if (hasPcGroundNaming && !hasMobileGroundNewNaming) add("包含端游 crew_dialogs_ground 命名（手游需移植至 ground_new）")
+                if (hasMetadataBankStub && !hasMobileGroundNewNaming) add("包含端游索引 .bank 文件")
             }
             PcPackHint(
                 displayName = displayName,

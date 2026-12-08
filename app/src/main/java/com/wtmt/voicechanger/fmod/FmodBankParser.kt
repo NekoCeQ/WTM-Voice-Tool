@@ -130,6 +130,7 @@ object FmodBankParser {
         }
 
         val sndhChunk = chunks.firstOrNull { it.fourCC == "SNDH" }
+            ?: findNestedChunk(raf, chunks, "SNDH", fileSize)
         val sndChunk = chunks.firstOrNull { it.fourCC == "SND " }
 
         var sndhMode = SndhOffsetMode.NONE
@@ -174,10 +175,10 @@ object FmodBankParser {
             }
         }
 
-        // Fallback: scan SND chunk for embedded FSB5 containers if SNDH absent or didn't match
-        if (fsbBlocks.isEmpty() && sndChunk != null && sndChunk.size >= 60) {
+        // Fallback: scan from SND chunk payload to EOF for embedded FSB5 containers if SNDH absent or didn't match
+        if (fsbBlocks.isEmpty() && sndChunk != null && fileSize - sndChunk.dataOffset >= 60) {
             val scanStart = sndChunk.dataOffset
-            val scanEnd = sndChunk.dataOffset + sndChunk.size
+            val scanEnd = maxOf(sndChunk.dataOffset + sndChunk.size, fileSize).coerceAtMost(fileSize)
             val found = scanForFsb5Blocks(raf, scanStart, scanEnd, fileSize)
             fsbBlocks.addAll(found)
         }
@@ -189,11 +190,54 @@ object FmodBankParser {
             fmodVersion = fmodVersion,
             compatVersion = compatVersion,
             chunks = chunks,
+            sndhChunk = sndhChunk,
             sndhMode = sndhMode,
             sndhHeaderValue = sndhHeaderVal,
             sndhEntries = sndhEntries,
             fsb5Blocks = fsbBlocks
         )
+    }
+
+    /**
+     * Recursively searches inside RIFF LIST chunks (e.g. LIST/PROJ in FMOD Studio 2.02+)
+     * for a nested sub-chunk such as SNDH.
+     */
+    private fun findNestedChunk(
+        raf: RandomAccessFile,
+        topChunks: List<RiffChunkInfo>,
+        targetFourCC: String,
+        fileSize: Long
+    ): RiffChunkInfo? {
+        fun searchInsideList(listChunk: RiffChunkInfo, depth: Int): RiffChunkInfo? {
+            if (depth > 6 || listChunk.size < 12) return null
+            var pos = listChunk.dataOffset + 4L // skip 4-byte list type (e.g. "PROJ")
+            val end = minOf(listChunk.dataOffset + listChunk.size, fileSize)
+            val hdr = ByteArray(8)
+            while (pos + 8 <= end) {
+                raf.seek(pos)
+                raf.readFully(hdr)
+                val cid = String(hdr, 0, 4, Charsets.US_ASCII)
+                val csz = readU32Le(hdr, 4)
+                val dataOff = pos + 8L
+                if (dataOff > end) break
+                val clamped = csz.coerceAtMost(end - dataOff)
+                val info = RiffChunkInfo(cid, pos, dataOff, clamped)
+                if (cid == targetFourCC) return info
+                if (cid == "LIST") {
+                    searchInsideList(info, depth + 1)?.let { return it }
+                }
+                val padded = if ((clamped and 1L) != 0L) clamped + 1L else clamped
+                pos = dataOff + padded
+            }
+            return null
+        }
+
+        for (c in topChunks) {
+            if (c.fourCC == "LIST") {
+                searchInsideList(c, 0)?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun isFsb5MagicAt(raf: RandomAccessFile, offset: Long, fileSize: Long): Boolean {
@@ -287,6 +331,7 @@ object FmodBankParser {
 
         val hashOffset = if (version == 0) 40 else 36
         val hashBytes = hdr.copyOfRange(hashOffset, hashOffset + 16)
+        val headerTailBytes = hdr.copyOfRange(28, baseHeaderSize)
 
         val shdrBytes = ByteArray(shdrSize.toInt())
         if (shdrSize > 0) {
@@ -315,6 +360,7 @@ object FmodBankParser {
             val sampleCount = (packed ushr 34) and 0x3FFFFFFFL
             var loopStart: Long? = null
             var loopEnd: Long? = null
+            val rawExtraChunks = mutableListOf<Fsb5ExtraChunk>()
 
             if (hasExtra) {
                 var nextChunk = true
@@ -328,16 +374,21 @@ object FmodBankParser {
                         break
                     }
                     val startPos = shdrBuf.position()
+                    val payloadBytes = ByteArray(chunkSize)
+                    shdrBuf.get(payloadBytes)
+                    rawExtraChunks.add(Fsb5ExtraChunk(chunkType, payloadBytes))
+
+                    val payloadBuf = ByteBuffer.wrap(payloadBytes).order(ByteOrder.LITTLE_ENDIAN)
                     when (chunkType) {
                         1 -> if (chunkSize >= 1) {
-                            channels = shdrBuf.get().toInt() and 0xFF
+                            channels = payloadBytes[0].toInt() and 0xFF
                         }
                         2 -> if (chunkSize >= 4) {
-                            sampleRate = shdrBuf.int
+                            sampleRate = payloadBuf.int
                         }
                         3 -> if (chunkSize >= 8) {
-                            loopStart = shdrBuf.int.toLong() and 0xFFFFFFFFL
-                            loopEnd = shdrBuf.int.toLong() and 0xFFFFFFFFL
+                            loopStart = payloadBuf.int.toLong() and 0xFFFFFFFFL
+                            loopEnd = payloadBuf.int.toLong() and 0xFFFFFFFFL
                         }
                     }
                     shdrBuf.position(startPos + chunkSize)
@@ -353,7 +404,8 @@ object FmodBankParser {
                     numSamples = sampleCount,
                     dataOffset = dataOffset,
                     loopStart = loopStart,
-                    loopEnd = loopEnd
+                    loopEnd = loopEnd,
+                    rawExtraChunks = rawExtraChunks
                 )
             )
         }
@@ -374,7 +426,8 @@ object FmodBankParser {
                 dataOffsetInFsbData = meta.dataOffset,
                 dataSize = size,
                 loopStart = meta.loopStart,
-                loopEnd = meta.loopEnd
+                loopEnd = meta.loopEnd,
+                rawExtraChunks = meta.rawExtraChunks
             )
         }
 
@@ -391,6 +444,8 @@ object FmodBankParser {
             dataSize = dataSize,
             dataFileOffset = offset + baseHeaderSize + shdrSize + nameTableSize,
             hashBytes = hashBytes,
+            headerTailBytes = headerTailBytes,
+            rawNameTableBytes = nameBytes,
             samples = samples
         )
     }
@@ -423,7 +478,8 @@ object FmodBankParser {
         val numSamples: Long,
         val dataOffset: Long,
         val loopStart: Long?,
-        val loopEnd: Long?
+        val loopEnd: Long?,
+        val rawExtraChunks: List<Fsb5ExtraChunk>
     )
 
     private fun readI32Le(b: ByteArray, offset: Int): Int {

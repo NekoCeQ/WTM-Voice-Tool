@@ -51,6 +51,11 @@ data class SndhEntry(
     val size: Long
 )
 
+data class Fsb5ExtraChunk(
+    val type: Int,
+    val data: ByteArray
+)
+
 data class Fsb5SampleInfo(
     val index: Int,
     val name: String,
@@ -60,7 +65,8 @@ data class Fsb5SampleInfo(
     val dataOffsetInFsbData: Long,
     val dataSize: Long,
     val loopStart: Long? = null,
-    val loopEnd: Long? = null
+    val loopEnd: Long? = null,
+    val rawExtraChunks: List<Fsb5ExtraChunk> = emptyList()
 ) {
     val durationSec: Double
         get() = if (sampleRate > 0) numSamples.toDouble() / sampleRate.toDouble() else 0.0
@@ -79,6 +85,8 @@ data class Fsb5ContainerInfo(
     val dataSize: Long,
     val dataFileOffset: Long,
     val hashBytes: ByteArray,
+    val headerTailBytes: ByteArray = ByteArray(32),
+    val rawNameTableBytes: ByteArray = ByteArray(0),
     val samples: List<Fsb5SampleInfo>
 ) {
     val hashHex: String
@@ -92,6 +100,7 @@ data class FmodBankInfo(
     val fmodVersion: Int?,
     val compatVersion: Int?,
     val chunks: List<RiffChunkInfo>,
+    val sndhChunk: RiffChunkInfo? = null,
     val sndhMode: SndhOffsetMode,
     val sndhHeaderValue: Int?,
     val sndhEntries: List<SndhEntry>,

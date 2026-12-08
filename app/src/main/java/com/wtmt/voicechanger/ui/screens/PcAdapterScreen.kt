@@ -111,15 +111,15 @@ fun PcAdapterScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusPill(text = "过滤端游杂质", color = WtmColors.TechYellow)
-                        StatusPill(text = "智能语言映射", color = WtmColors.ElectricCyan)
-                        StatusPill(text = "避开 masterbank", color = WtmColors.SignalGreen)
+                        StatusPill(text = "无损音轨移植", color = WtmColors.TechYellow)
+                        StatusPill(text = "ground_new 匹配", color = WtmColors.ElectricCyan)
+                        StatusPill(text = "保留手游 GUID", color = WtmColors.SignalGreen)
                     }
 
                     Text(
-                        text = "• 自动剥离 config.blk 等端游文件，展开 sound/mod/ 嵌套\n" +
-                            "• 读取手机 files/sound/ 真实目录，自动规范化前导下划线与国家后缀（_en_us -> _en、_ur -> _ru）\n" +
-                            "• 支持强制语言槽位重映射（如将德/日/英系端游包一键映射到手游中文 _zh 槽位）",
+                        text = "• 自动映射端游 ground -> 手游 ground_new，跳过 masterbank 与纯索引 .bank\n" +
+                            "• 自动读取手机原版 .assets.bank 作为模板，保留手游 Bank GUID 与 STBL 索引表，按音轨名无损移植全部匹配语音\n" +
+                            "• 支持强制语言槽位重映射（如将英/德/日系端游包一键移植到手游中文 _zh 槽位）",
                         style = MaterialTheme.typography.bodySmall,
                         color = WtmColors.TextSecondary,
                         lineHeight = 20.sp
@@ -180,6 +180,13 @@ fun PcAdapterScreen(
                                     fontSize = 12.sp,
                                     color = WtmColors.TextSecondary
                                 )
+                                if (session.detectedGameBanks.isEmpty()) {
+                                    Text(
+                                        text = "未读取到手机游戏目录，请先在「设置」授权 Root/Shizuku 以启用原版模板无损移植",
+                                        fontSize = 11.5.sp,
+                                        color = WtmColors.AlertCrimson
+                                    )
+                                }
                             }
                             IconButton(onClick = onClearSession) {
                                 Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = WtmColors.TextSecondary)

@@ -3,7 +3,7 @@ package com.wtmt.voicechanger.ui.screens
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,14 +13,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -43,6 +47,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,17 +58,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,14 +73,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.BuildConfig
+import com.wtmt.voicechanger.R
 import com.wtmt.voicechanger.ui.UpdateUiState
 import com.wtmt.voicechanger.ui.components.GlassCard
+import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.update.UpdateChecker
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 
 private data class OpenSourceCredit(
     val name: String,
@@ -99,8 +108,8 @@ private val OPEN_SOURCE_CREDITS = listOf(
 @Composable
 fun AboutSubScreen(
     autoCheckUpdates: Boolean,
+    liquidGlassEnabled: Boolean,
     updateState: UpdateUiState,
-    contentPadding: PaddingValues = PaddingValues(0.dp),
     onBack: () -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
@@ -112,454 +121,495 @@ fun AboutSubScreen(
 
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
+    val aboutHazeState = remember { HazeState() }
     var copiedVersionHint by remember { mutableStateOf(false) }
     var licensesExpanded by remember { mutableStateOf(false) }
 
-    val topPad = contentPadding.calculateTopPadding() + 8.dp
-    val bottomPad = contentPadding.calculateBottomPadding() + 24.dp
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LazyColumn(
+    Surface(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = topPad,
-            bottom = bottomPad
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        color = WtmColors.BgDark
     ) {
-        // Sub-screen navigation header
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Box(modifier = Modifier.fillMaxSize()) {
+        // Layer 1: Full-screen ambient backdrop + scrollable content
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = aboutHazeState)
+        ) {
+            ObsidianAmbientBackground()
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = statusBarTop + 66.dp,
+                    bottom = navBarBottom + 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(WtmColors.SurfaceElevated)
-                        .border(0.75.dp, WtmColors.BorderSubtle, CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowBack,
-                        contentDescription = "返回设置",
-                        tint = WtmColors.TextPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "关于与更新",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
-                    Text(
-                        text = "版本信息、更新渠道、开源仓库与制作人员",
-                        fontSize = 11.5.sp,
-                        color = WtmColors.TextSecondary
-                    )
-                }
-            }
-        }
-
-        // 1. Hero Brand & Version Card
-        item {
-            GlassCard(
-                borderColor = WtmColors.TechYellow.copy(alpha = 0.28f),
-                shape = ObsidianShapes.CardLarge
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    WtmBrandEmblem()
-
-                    Text(
-                        text = "WTMVoiceTool",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
-
-                    Text(
-                        text = "War Thunder Mobile 原生语音包管理、PC 适配与 FMOD 自制工坊",
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = WtmColors.TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(ObsidianShapes.Pill)
-                                .background(WtmColors.TechYellow.copy(alpha = 0.14f))
-                                .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.4f), ObsidianShapes.Pill)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val info = "WTMVoiceTool v${BuildConfig.VERSION_NAME} " +
-                                        "(Build ${BuildConfig.VERSION_CODE}) / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
-                                    clipboard.setText(AnnotatedString(info))
-                                    copiedVersionHint = true
-                                }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                                color = WtmColors.TechYellow
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "复制版本信息",
-                                tint = WtmColors.TechYellow.copy(alpha = 0.85f),
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-
-                        StatusPill(
-                            text = "GPL-3.0",
-                            color = WtmColors.ElectricCyan
-                        )
-                    }
-
-                    if (copiedVersionHint) {
-                        Text(
-                            text = "已复制版本与系统环境信息到剪贴板",
-                            fontSize = 11.sp,
-                            color = WtmColors.SignalGreen
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Updates Section
-        item { SectionHeader(title = "软件更新") }
-
-        item {
-            GlassCard(
-                borderColor = if (updateState.availableRelease != null) {
-                    WtmColors.TechYellow.copy(alpha = 0.55f)
-                } else {
-                    WtmColors.BorderSubtle
-                },
-                shape = ObsidianShapes.CardMedium
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                // 1. Hero Brand & Version Card
+                item {
+                    GlassCard(
+                        borderColor = WtmColors.TechYellow.copy(alpha = 0.28f),
+                        shape = ObsidianShapes.CardLarge
                     ) {
                         Column(
-                            modifier = Modifier.weight(1f).padding(end = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = if (updateState.availableRelease != null) {
-                                    "发现新版本 v${updateState.availableRelease.versionName}"
-                                } else {
-                                    "当前版本 v${BuildConfig.VERSION_NAME}"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = WtmColors.TextPrimary
-                            )
-                            Text(
-                                text = updateState.statusText,
-                                fontSize = 12.sp,
-                                color = when {
-                                    updateState.availableRelease != null -> WtmColors.TechYellow
-                                    updateState.isError -> WtmColors.AlertCrimson
-                                    else -> WtmColors.TextSecondary
-                                }
-                            )
-                        }
-                        if (updateState.availableRelease != null) {
-                            StatusPill(
-                                text = "可更新",
-                                color = WtmColors.TechYellow
-                            )
-                        }
-                    }
-
-                    if (updateState.availableRelease != null) {
-                        ObsidianGradientButton(
-                            text = "查看新版 v${updateState.availableRelease.versionName}",
-                            icon = Icons.Rounded.SystemUpdate,
-                            onClick = onOpenUpdateSheet,
-                            height = 44.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Button(
-                            onClick = onCheckUpdates,
-                            enabled = !updateState.isChecking,
-                            shape = ObsidianShapes.ButtonCompact,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (updateState.isChecking) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = WtmColors.BgDark
+                            WtmAppLauncherIcon()
+
+                            Text(
+                                text = "WTMVoiceTool",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = WtmColors.TextPrimary
+                            )
+
+                            Text(
+                                text = "War Thunder Mobile 原生语音包管理、PC 适配与 FMOD 自制工坊",
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = WtmColors.TextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(ObsidianShapes.Pill)
+                                        .background(WtmColors.TechYellow.copy(alpha = 0.14f))
+                                        .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.4f), ObsidianShapes.Pill)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val info = "WTMVoiceTool v${BuildConfig.VERSION_NAME} " +
+                                                "(Build ${BuildConfig.VERSION_CODE}) / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+                                            clipboard.setText(AnnotatedString(info))
+                                            copiedVersionHint = true
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WtmColors.TechYellow
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "复制版本信息",
+                                        tint = WtmColors.TechYellow.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+
+                                StatusPill(
+                                    text = "GPL-3.0",
+                                    color = WtmColors.ElectricCyan
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text("正在检查更新...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.SystemUpdate,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
+                            }
+
+                            if (copiedVersionHint) {
+                                Text(
+                                    text = "已复制版本与系统环境信息到剪贴板",
+                                    fontSize = 11.sp,
+                                    color = WtmColors.SignalGreen
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text("检查更新", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
+                }
 
-                    HorizontalDivider(color = WtmColors.BorderSubtle)
+                // 2. Updates Section
+                item { SectionHeader(title = "软件更新") }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                item {
+                    GlassCard(
+                        borderColor = if (updateState.availableRelease != null) {
+                            WtmColors.TechYellow.copy(alpha = 0.55f)
+                        } else {
+                            WtmColors.BorderSubtle
+                        },
+                        shape = ObsidianShapes.CardMedium
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "启动时自动检查更新",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = WtmColors.TextPrimary
-                            )
-                            Text(
-                                text = "静默检测 GitHub Releases 正式版，有新版时弹出提示",
-                                fontSize = 11.5.sp,
-                                color = WtmColors.TextSecondary
-                            )
-                        }
-                        Switch(
-                            checked = autoCheckUpdates,
-                            onCheckedChange = onToggleAutoCheckUpdates
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Project & Links Section
-        item { SectionHeader(title = "项目与链接") }
-
-        item {
-            GlassCard(shape = ObsidianShapes.CardMedium) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    AboutActionRow(
-                        icon = Icons.Rounded.Code,
-                        iconTint = WtmColors.TechYellow,
-                        title = "GitHub 开源仓库",
-                        subtitle = "github.com/${UpdateChecker.REPO_OWNER}/${UpdateChecker.REPO_NAME}",
-                        trailingIcon = Icons.Rounded.OpenInNew,
-                        onClick = { onOpenUrl(UpdateChecker.REPO_URL) }
-                    )
-                    HorizontalDivider(
-                        color = WtmColors.BorderSubtle,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                    AboutActionRow(
-                        icon = Icons.Rounded.History,
-                        iconTint = WtmColors.ElectricCyan,
-                        title = "版本发布与更新日志",
-                        subtitle = "前往 GitHub Releases 查看历史版本与安装包",
-                        trailingIcon = Icons.Rounded.OpenInNew,
-                        onClick = { onOpenUrl(UpdateChecker.RELEASES_PAGE_URL) }
-                    )
-                    HorizontalDivider(
-                        color = WtmColors.BorderSubtle,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                    AboutActionRow(
-                        icon = Icons.Rounded.BugReport,
-                        iconTint = WtmColors.SignalGreen,
-                        title = "问题反馈与建议",
-                        subtitle = "提交 Bug 反馈、机型适配或功能需求 (Issues)",
-                        trailingIcon = Icons.Rounded.OpenInNew,
-                        onClick = { onOpenUrl("${UpdateChecker.REPO_URL}/issues") }
-                    )
-                    HorizontalDivider(
-                        color = WtmColors.BorderSubtle,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                    AboutActionRow(
-                        icon = Icons.Rounded.HelpOutline,
-                        iconTint = WtmColors.TextSecondary,
-                        title = "使用指引与常见问题",
-                        subtitle = "查看四步快速上手流程与权限配置说明",
-                        trailingIcon = Icons.Rounded.ChevronRight,
-                        onClick = onOpenGuide
-                    )
-                }
-            }
-        }
-
-        // 4. Credits / Contributors Section
-        item { SectionHeader(title = "制作人员") }
-
-        item {
-            GlassCard(shape = ObsidianShapes.CardMedium) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    AboutActionRow(
-                        icon = Icons.Rounded.Person,
-                        iconTint = WtmColors.TechYellow,
-                        title = "NekoCeQ",
-                        subtitle = "项目作者、需求定义、实机测试与维护",
-                        trailingIcon = Icons.Rounded.OpenInNew,
-                        onClick = { onOpenUrl("https://github.com/${UpdateChecker.REPO_OWNER}") }
-                    )
-                    HorizontalDivider(
-                        color = WtmColors.BorderSubtle,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                    AboutActionRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        iconTint = WtmColors.ElectricCyan,
-                        title = "Antigravity (Google DeepMind)",
-                        subtitle = "AI 协作架构设计、核心功能实现与界面构建",
-                        trailingIcon = null,
-                        onClick = null
-                    )
-                }
-            }
-        }
-
-        // 5. Open Source Licenses & Legal Disclaimer
-        item { SectionHeader(title = "开源许可与声明") }
-
-        item {
-            GlassCard(shape = ObsidianShapes.CardMedium) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
-                ) {
-                    AboutActionRow(
-                        icon = Icons.Rounded.Gavel,
-                        iconTint = WtmColors.ElectricCyan,
-                        title = "开源协议 · GNU GPL-3.0",
-                        subtitle = "本软件以 GPL-3.0 协议自由开源，点击查看完整许可条款",
-                        trailingIcon = Icons.Rounded.OpenInNew,
-                        onClick = { onOpenUrl("${UpdateChecker.REPO_URL}/blob/main/LICENSE") }
-                    )
-
-                    HorizontalDivider(
-                        color = WtmColors.BorderSubtle,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-
-                    // Collapsible third-party open-source credits
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { licensesExpanded = !licensesExpanded }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "开源组件与技术致谢",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = WtmColors.TextPrimary
-                            )
-                            Text(
-                                text = "包含 ${OPEN_SOURCE_CREDITS.size} 项核心开源库与音频格式研究",
-                                fontSize = 11.5.sp,
-                                color = WtmColors.TextSecondary
-                            )
-                        }
-                        Icon(
-                            imageVector = if (licensesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            tint = WtmColors.TextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    AnimatedVisibility(visible = licensesExpanded) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            OPEN_SOURCE_CREDITS.forEach { credit ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(ObsidianShapes.ButtonCompact)
-                                        .background(WtmColors.BgDark)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                        Text(
-                                            text = credit.name,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = WtmColors.TextPrimary
-                                        )
-                                        Text(
-                                            text = credit.purpose,
-                                            fontSize = 11.sp,
-                                            color = WtmColors.TextSecondary
-                                        )
-                                    }
                                     Text(
-                                        text = credit.license,
-                                        fontSize = 10.5.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = WtmColors.TextMuted
+                                        text = if (updateState.availableRelease != null) {
+                                            "发现新版本 v${updateState.availableRelease.versionName}"
+                                        } else {
+                                            "当前版本 v${BuildConfig.VERSION_NAME}"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WtmColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = updateState.statusText,
+                                        fontSize = 12.sp,
+                                        color = when {
+                                            updateState.availableRelease != null -> WtmColors.TechYellow
+                                            updateState.isError -> WtmColors.AlertCrimson
+                                            else -> WtmColors.TextSecondary
+                                        }
+                                    )
+                                }
+                                if (updateState.availableRelease != null) {
+                                    StatusPill(
+                                        text = "可更新",
+                                        color = WtmColors.TechYellow
                                     )
                                 }
                             }
+
+                            if (updateState.availableRelease != null) {
+                                ObsidianGradientButton(
+                                    text = "查看新版 v${updateState.availableRelease.versionName}",
+                                    icon = Icons.Rounded.SystemUpdate,
+                                    onClick = onOpenUpdateSheet,
+                                    height = 44.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                Button(
+                                    onClick = onCheckUpdates,
+                                    enabled = !updateState.isChecking,
+                                    shape = ObsidianShapes.ButtonCompact,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                ) {
+                                    if (updateState.isChecking) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = WtmColors.BgDark
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("正在检查更新...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SystemUpdate,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("检查更新", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = WtmColors.BorderSubtle)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = "启动时自动检查更新",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = WtmColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "静默检测 GitHub Releases 正式版，有新版时弹出提示",
+                                        fontSize = 11.5.sp,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                                Switch(
+                                    checked = autoCheckUpdates,
+                                    onCheckedChange = onToggleAutoCheckUpdates
+                                )
+                            }
                         }
                     }
+                }
 
-                    HorizontalDivider(
-                        color = WtmColors.BorderSubtle,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
+                // 3. Project & Links Section
+                item { SectionHeader(title = "项目与链接") }
 
-                    Text(
-                        text = "本应用为社区独立开发的非官方开源工具，与 Gaijin Entertainment 或 War Thunder Mobile 官方无任何从属或合作关系。软件仅提供本地音频文件管理与格式处理能力，不内置任何第三方语音包；语音素材版权归原作者所有。",
-                        fontSize = 11.sp,
-                        lineHeight = 16.5.sp,
-                        color = WtmColors.TextMuted,
-                        modifier = Modifier.padding(14.dp)
-                    )
+                item {
+                    GlassCard(shape = ObsidianShapes.CardMedium) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AboutActionRow(
+                                icon = Icons.Rounded.Code,
+                                iconTint = WtmColors.TechYellow,
+                                title = "GitHub 开源仓库",
+                                subtitle = "github.com/${UpdateChecker.REPO_OWNER}/${UpdateChecker.REPO_NAME}",
+                                trailingIcon = Icons.Rounded.OpenInNew,
+                                onClick = { onOpenUrl(UpdateChecker.REPO_URL) }
+                            )
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                            AboutActionRow(
+                                icon = Icons.Rounded.History,
+                                iconTint = WtmColors.ElectricCyan,
+                                title = "版本发布与更新日志",
+                                subtitle = "前往 GitHub Releases 查看历史版本与安装包",
+                                trailingIcon = Icons.Rounded.OpenInNew,
+                                onClick = { onOpenUrl(UpdateChecker.RELEASES_PAGE_URL) }
+                            )
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                            AboutActionRow(
+                                icon = Icons.Rounded.BugReport,
+                                iconTint = WtmColors.SignalGreen,
+                                title = "问题反馈与建议",
+                                subtitle = "提交 Bug 反馈、机型适配或功能需求 (Issues)",
+                                trailingIcon = Icons.Rounded.OpenInNew,
+                                onClick = { onOpenUrl("${UpdateChecker.REPO_URL}/issues") }
+                            )
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                            AboutActionRow(
+                                icon = Icons.Rounded.HelpOutline,
+                                iconTint = WtmColors.TextSecondary,
+                                title = "使用指引与常见问题",
+                                subtitle = "查看四步快速上手流程与权限配置说明",
+                                trailingIcon = Icons.Rounded.ChevronRight,
+                                onClick = onOpenGuide
+                            )
+                        }
+                    }
+                }
+
+                // 4. Credits / Contributors Section
+                item { SectionHeader(title = "制作人员") }
+
+                item {
+                    GlassCard(shape = ObsidianShapes.CardMedium) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AboutActionRow(
+                                icon = Icons.Rounded.Person,
+                                iconTint = WtmColors.TechYellow,
+                                title = "NekoCeQ",
+                                subtitle = "项目作者、需求定义、实机测试与维护",
+                                trailingIcon = Icons.Rounded.OpenInNew,
+                                onClick = { onOpenUrl("https://github.com/${UpdateChecker.REPO_OWNER}") }
+                            )
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                            AboutActionRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconTint = WtmColors.ElectricCyan,
+                                title = "Antigravity (Google DeepMind)",
+                                subtitle = "AI 协作架构设计、核心功能实现与界面构建",
+                                trailingIcon = null,
+                                onClick = null
+                            )
+                        }
+                    }
+                }
+
+                // 5. Open Source Licenses & Legal Disclaimer
+                item { SectionHeader(title = "开源许可与声明") }
+
+                item {
+                    GlassCard(shape = ObsidianShapes.CardMedium) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AboutActionRow(
+                                icon = Icons.Rounded.Gavel,
+                                iconTint = WtmColors.ElectricCyan,
+                                title = "开源协议 · GNU GPL-3.0",
+                                subtitle = "本软件以 GPL-3.0 协议自由开源，点击查看完整许可条款",
+                                trailingIcon = Icons.Rounded.OpenInNew,
+                                onClick = { onOpenUrl("${UpdateChecker.REPO_URL}/blob/main/LICENSE") }
+                            )
+
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { licensesExpanded = !licensesExpanded }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "开源组件与技术致谢",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = WtmColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "包含 ${OPEN_SOURCE_CREDITS.size} 项核心开源库与音频格式研究",
+                                        fontSize = 11.5.sp,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (licensesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = WtmColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            AnimatedVisibility(visible = licensesExpanded) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OPEN_SOURCE_CREDITS.forEach { credit ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(ObsidianShapes.ButtonCompact)
+                                                .background(WtmColors.BgDark)
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = credit.name,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = WtmColors.TextPrimary
+                                                )
+                                                Text(
+                                                    text = credit.purpose,
+                                                    fontSize = 11.sp,
+                                                    color = WtmColors.TextSecondary
+                                                )
+                                            }
+                                            Text(
+                                                text = credit.license,
+                                                fontSize = 10.5.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = WtmColors.TextMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+
+                            Text(
+                                text = "本应用为社区独立开发的非官方开源工具，与 Gaijin Entertainment 或 War Thunder Mobile 官方无任何从属或合作关系。软件仅提供本地音频文件管理与格式处理能力，不内置任何第三方语音包；语音素材版权归原作者所有。",
+                                fontSize = 11.sp,
+                                lineHeight = 16.5.sp,
+                                color = WtmColors.TextMuted,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
+
+        // Layer 2: Dedicated full-screen secondary page top bar
+        AboutTopBar(
+            hazeState = aboutHazeState,
+            liquidEnabled = liquidGlassEnabled,
+            onBack = onBack,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+        }
+    }
+}
+
+@Composable
+private fun AboutTopBar(
+    hazeState: HazeState,
+    liquidEnabled: Boolean,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgModifier = if (liquidEnabled) {
+        Modifier
+            .hazeEffect(
+                state = hazeState,
+                style = HazeStyle(
+                    backgroundColor = WtmColors.BgDark,
+                    tint = HazeTint(Color(0xFF0C101B).copy(alpha = 0.28f)),
+                    blurRadius = 24.dp,
+                    noiseFactor = 0.04f
+                )
+            )
+            .background(Color(0xFF0A0D16).copy(alpha = 0.34f))
+    } else {
+        Modifier.background(WtmColors.SurfaceDark.copy(alpha = 0.96f))
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(bgModifier)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = WtmColors.TextPrimary
+                )
+            }
+            Text(
+                text = "关于与更新",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = WtmColors.TextPrimary
+            )
+        }
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = if (liquidEnabled) Color.White.copy(alpha = 0.08f) else WtmColors.BorderSubtle
+        )
     }
 }
 
@@ -628,51 +678,29 @@ private fun AboutActionRow(
 }
 
 @Composable
-private fun WtmBrandEmblem() {
-    val accentStart = WtmColors.GoldStart
-    val accentEnd = WtmColors.GoldEnd
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(
-            WtmColors.TechYellow.copy(alpha = 0.55f),
-            WtmColors.ElectricCyan.copy(alpha = 0.35f)
-        )
-    )
+private fun WtmAppLauncherIcon() {
     Box(
         modifier = Modifier
-            .size(68.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(WtmColors.SurfaceElevated, WtmColors.BgDark)
-                )
-            )
-            .border(1.2.dp, borderBrush, RoundedCornerShape(20.dp)),
+            .size(76.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .border(1.dp, WtmColors.BorderGlass, RoundedCornerShape(22.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(40.dp)) {
-            val w = size.width
-            val h = size.height
-            val stroke = Stroke(
-                width = w * 0.11f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
-            val path = Path().apply {
-                moveTo(w * 0.10f, h * 0.30f)
-                lineTo(w * 0.28f, h * 0.74f)
-                lineTo(w * 0.50f, h * 0.36f)
-                lineTo(w * 0.72f, h * 0.74f)
-                lineTo(w * 0.90f, h * 0.30f)
-            }
-            drawPath(
-                path = path,
-                brush = Brush.linearGradient(
-                    colors = listOf(accentStart, accentEnd),
-                    start = Offset(0f, 0f),
-                    end = Offset(w, h)
-                ),
-                style = stroke
-            )
-        }
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_background),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .scale(1.36f)
+        )
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+            contentDescription = "WTMVoiceTool 图标",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .scale(1.36f)
+        )
     }
 }

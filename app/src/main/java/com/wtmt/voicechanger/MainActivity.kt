@@ -15,11 +15,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -109,6 +114,7 @@ import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.liquidGlassRimBrush
 import com.wtmt.voicechanger.ui.components.liquidGlassSheenBrush
+import com.wtmt.voicechanger.ui.screens.AboutSubScreen
 import com.wtmt.voicechanger.ui.screens.GameFilesScreen
 import com.wtmt.voicechanger.ui.screens.PacksScreen
 import com.wtmt.voicechanger.ui.screens.PcAdapterScreen
@@ -232,8 +238,9 @@ class MainActivity : ComponentActivity() {
                 val hazeState = remember { HazeState() }
                 val haptic = LocalHapticFeedback.current
                 var showGuideSheet by remember { mutableStateOf(false) }
+                var showAboutScreen by remember { mutableStateOf(false) }
 
-                BackHandler(enabled = selectedTab != AppTab.HOME) {
+                BackHandler(enabled = !showAboutScreen && selectedTab != AppTab.HOME) {
                     viewModel.selectTab(AppTab.HOME)
                 }
 
@@ -410,11 +417,7 @@ class MainActivity : ComponentActivity() {
                                         onToggleLiquidGlass = { viewModel.setEnableLiquidGlass(it) },
                                         onToggleFloatingBottomBar = { viewModel.setEnableFloatingBottomBar(it) },
                                         onSelectThemeAccent = { viewModel.setThemeAccent(it) },
-                                        onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
-                                        onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
-                                        onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
-                                        onOpenGuide = { showGuideSheet = true },
-                                        onOpenUrl = { openExternalUrl(it) },
+                                        onOpenAbout = { showAboutScreen = true },
                                         onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
                                         onResetGamePath = { viewModel.resetGamePathToDefault() },
                                         onToggleAutoBackup = { viewModel.setAutoBackup(it) },
@@ -449,6 +452,32 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
 
+                        // Layer 3.5: Full-screen About & Updates secondary screen (hides main top/bottom bars)
+                        AnimatedVisibility(
+                            visible = showAboutScreen,
+                            enter = slideInHorizontally(
+                                animationSpec = tween(durationMillis = 220),
+                                initialOffsetX = { it / 3 }
+                            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+                            exit = slideOutHorizontally(
+                                animationSpec = tween(durationMillis = 190),
+                                targetOffsetX = { it / 3 }
+                            ) + fadeOut(animationSpec = tween(durationMillis = 160)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            AboutSubScreen(
+                                autoCheckUpdates = config.autoCheckUpdates,
+                                liquidGlassEnabled = config.enableLiquidGlass,
+                                updateState = updateState,
+                                onBack = { showAboutScreen = false },
+                                onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                                onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                                onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
+                                onOpenGuide = { showGuideSheet = true },
+                                onOpenUrl = { openExternalUrl(it) }
+                            )
+                        }
+
                         // Layer 4: Custom Obsidian Snackbar safely hovering above bottom bar
                         SnackbarHost(
                             hostState = snackbarHostState,
@@ -458,7 +487,11 @@ class MainActivity : ComponentActivity() {
                                 .padding(
                                     start = 16.dp,
                                     end = 16.dp,
-                                    bottom = if (config.enableFloatingBottomBar) 92.dp else 72.dp
+                                    bottom = when {
+                                        showAboutScreen -> 16.dp
+                                        config.enableFloatingBottomBar -> 92.dp
+                                        else -> 72.dp
+                                    }
                                 )
                         ) { data ->
                             ObsidianSnackbar(snackbarData = data)

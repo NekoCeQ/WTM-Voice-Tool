@@ -1,8 +1,6 @@
 package com.wtmt.voicechanger.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -120,11 +118,7 @@ fun SettingsScreen(
     onToggleLiquidGlass: (Boolean) -> Unit,
     onToggleFloatingBottomBar: (Boolean) -> Unit,
     onSelectThemeAccent: (ThemeAccent) -> Unit,
-    onToggleAutoCheckUpdates: (Boolean) -> Unit,
-    onCheckUpdates: () -> Unit,
-    onOpenUpdateSheet: () -> Unit,
-    onOpenGuide: () -> Unit,
-    onOpenUrl: (String) -> Unit,
+    onOpenAbout: () -> Unit,
     onSaveGamePath: (String, String, String) -> Unit,
     onResetGamePath: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
@@ -137,28 +131,9 @@ fun SettingsScreen(
     }
     var showPathEditor by remember { mutableStateOf(false) }
     var showManualAdbSheet by remember { mutableStateOf(false) }
-    var showAboutSubScreen by remember { mutableStateOf(false) }
     var confirmClearBackup by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
-    Crossfade(
-        targetState = showAboutSubScreen,
-        animationSpec = tween(durationMillis = 180),
-        label = "settings_about_subscreen"
-    ) { inAbout ->
-        if (inAbout) {
-            AboutSubScreen(
-                autoCheckUpdates = config.autoCheckUpdates,
-                updateState = updateState,
-                contentPadding = contentPadding,
-                onBack = { showAboutSubScreen = false },
-                onToggleAutoCheckUpdates = onToggleAutoCheckUpdates,
-                onCheckUpdates = onCheckUpdates,
-                onOpenUpdateSheet = onOpenUpdateSheet,
-                onOpenGuide = onOpenGuide,
-                onOpenUrl = onOpenUrl
-            )
-        } else {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -577,7 +552,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showAboutSubScreen = true
+                            onOpenAbout()
                         }
                         .padding(horizontal = 14.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -635,8 +610,6 @@ fun SettingsScreen(
                     )
                 }
             }
-        }
-    }
         }
     }
 

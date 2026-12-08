@@ -7,8 +7,8 @@
 [![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20Haze-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
-[![Build](https://img.shields.io/github/actions/workflow/status/NekoQura/WTM-Voice-Tool/build-apk.yml?branch=main&style=flat-square&label=CI%20Build)](https://github.com/NekoQura/WTM-Voice-Tool/actions)
-[![Release](https://img.shields.io/github/v/release/NekoQura/WTM-Voice-Tool?style=flat-square&color=E8A838)](https://github.com/NekoQura/WTM-Voice-Tool/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/NekoCeQ/WTM-Voice-Tool/build-apk.yml?branch=main&style=flat-square&label=CI%20Build)](https://github.com/NekoCeQ/WTM-Voice-Tool/actions)
+[![Release](https://img.shields.io/github/v/release/NekoCeQ/WTM-Voice-Tool?style=flat-square&color=E8A838)](https://github.com/NekoCeQ/WTM-Voice-Tool/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue?style=flat-square)](LICENSE)
 ![Built with Antigravity](https://img.shields.io/badge/Built%20with-Antigravity%20(Google%20DeepMind)-1A73E8?style=flat-square&logo=googlegemini&logoColor=white)
 
@@ -86,7 +86,7 @@
 
 ### 下载安装
 
-1. 前往本仓库的 [Releases](https://github.com/NekoQura/WTM-Voice-Tool/releases) 或 [Actions](https://github.com/NekoQura/WTM-Voice-Tool/actions) 页面下载最新的 **`WTMVoiceTool-release-*.apk`**。
+1. 前往本仓库的 [Releases](https://github.com/NekoCeQ/WTM-Voice-Tool/releases) 或 [Actions](https://github.com/NekoCeQ/WTM-Voice-Tool/actions) 页面下载最新的 **`WTMVoiceTool-release-*.apk`**。
 2. 安装后打开应用，按以下 4 步完成替换：
    1. 在 **设置** 中确认 **Root** 或 **Shizuku** 已显示「就绪」（Shizuku 首次使用点击授权并在 Shizuku 弹窗中允许）。
    2. 在 **首页** 点击右下角 **「导入」**，导入手游语音包（若是 PC 端游包，按底部提示一键进入 **工坊 → PC 适配** 完成映射保存）。
@@ -195,7 +195,7 @@ app/src/main/
 环境要求：**JDK 17**、**Android SDK 35**。
 
 ```bash
-git clone https://github.com/NekoQura/WTM-Voice-Tool.git
+git clone https://github.com/NekoCeQ/WTM-Voice-Tool.git
 cd WTM-Voice-Tool
 
 # 运行单元测试（FMOD 编解码 / 端游映射引擎）

@@ -24,7 +24,7 @@ class UpdateCheckerTest {
               "tag_name": "v2.3.0",
               "name": "WTMVoiceTool v2.3.0",
               "body": "- 新增更新检查\n- 优化液态玻璃性能",
-              "html_url": "https://github.com/NekoQura/WTM-Voice-Tool/releases/tag/v2.3.0",
+              "html_url": "https://github.com/NekoCeQ/WTM-Voice-Tool/releases/tag/v2.3.0",
               "published_at": "2026-12-10T10:00:00Z",
               "assets": [
                 {
@@ -57,7 +57,7 @@ class UpdateCheckerTest {
               "tag_name": "v2.2.0",
               "name": "WTMVoiceTool v2.2.0",
               "body": "Initial",
-              "html_url": "https://github.com/NekoQura/WTM-Voice-Tool/releases/tag/v2.2.0",
+              "html_url": "https://github.com/NekoCeQ/WTM-Voice-Tool/releases/tag/v2.2.0",
               "assets": []
             }
         """.trimIndent()

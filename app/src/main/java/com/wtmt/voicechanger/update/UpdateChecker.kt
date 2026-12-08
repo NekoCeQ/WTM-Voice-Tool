@@ -49,7 +49,7 @@ private data class GitHubAssetDto(
 
 object UpdateChecker {
 
-    const val REPO_OWNER = "NekoQura"
+    const val REPO_OWNER = "NekoCeQ"
     const val REPO_NAME = "WTM-Voice-Tool"
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
     const val RELEASES_PAGE_URL = "$REPO_URL/releases"

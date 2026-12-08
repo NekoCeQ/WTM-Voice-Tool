@@ -73,6 +73,7 @@ import com.wtmt.voicechanger.ui.theme.WtmColors
 fun VoiceStudioScreen(
     studioState: StudioState,
     gameFiles: List<GameSoundItem>,
+    onOpenSettings: () -> Unit,
     onPickLocalBank: () -> Unit,
     onOpenGameBank: (GameFileEntry) -> Unit,
     onSelectBlock: (Int) -> Unit,
@@ -151,11 +152,16 @@ fun VoiceStudioScreen(
                         text = if (gameBankItems.isNotEmpty()) {
                             "从游戏目录选原版 Bank (${gameBankItems.size} 个)"
                         } else {
-                            "游戏目录未扫描（请先在设置授权）"
+                            "游戏目录未就绪 · 前往设置授权"
                         },
                         icon = Icons.Rounded.AudioFile,
-                        onClick = { showGameBankSheet = true },
-                        enabled = gameBankItems.isNotEmpty(),
+                        onClick = {
+                            if (gameBankItems.isNotEmpty()) {
+                                showGameBankSheet = true
+                            } else {
+                                onOpenSettings()
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -290,6 +296,11 @@ fun VoiceStudioScreen(
                                     }
                                 }
                             }
+                            Text(
+                                text = "提示：批量匹配按文件名匹配槽位名或三位编号（如 001.wav / track_001.mp3）。",
+                                fontSize = 11.sp,
+                                color = WtmColors.TextMuted
+                            )
                         }
                     }
                 }
@@ -302,6 +313,13 @@ fun VoiceStudioScreen(
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text("搜索槽位名称或编号...") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (studioState.searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchChange("") }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "清空搜索")
+                                    }
+                                }
+                            },
                             singleLine = true,
                             shape = ObsidianShapes.InputField
                         )

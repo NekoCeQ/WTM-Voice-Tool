@@ -18,6 +18,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -183,8 +184,21 @@ class HotSwapService : Service() {
                         runCatching { startActivity(launchIntent) }
                         updateState(
                             HotSwapStage.WAITING_FOR_LOBBY,
-                            "已启动 War Thunder Mobile，进入主界面后点击边缘按钮替换"
+                            "已启动 War Thunder Mobile，进入主大厅后点击边缘按钮替换"
                         )
+                        if (cfg.enableFloatingOverlay && Settings.canDrawOverlays(this@HotSwapService)) {
+                            Toast.makeText(
+                                this@HotSwapService,
+                                "请等进入游戏主大厅后，再点击边缘「替换语音」按钮（可拖动 / 长按隐藏）",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                this@HotSwapService,
+                                "请等进入游戏主大厅后，下拉通知栏点击「立即替换语音」",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     } else {
                         updateState(
                             HotSwapStage.WAITING_FOR_LOBBY,
@@ -460,7 +474,8 @@ class HotSwapService : Service() {
         val longPressRunnable = Runnable {
             if (!isBusy) {
                 longPressTriggered = true
-                Toast.makeText(this@HotSwapService, "已关闭悬浮按钮", Toast.LENGTH_SHORT).show()
+                container.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                Toast.makeText(this@HotSwapService, "已隐藏悬浮按钮，可随时在通知栏操作", Toast.LENGTH_SHORT).show()
                 removeOverlay()
                 if (!app.configStore.current.autoRestoreOnGameExit) {
                     stopSelfSafely()
@@ -488,8 +503,10 @@ class HotSwapService : Service() {
                     val dy = (event.rawY - start[3]).toInt()
                     if (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx) {
                         v.removeCallbacks(longPressRunnable)
-                        params.x = (start[0].toInt() + dx).coerceAtLeast(0)
-                        params.y = (start[1].toInt() + dy).coerceAtLeast(dp(24))
+                        val maxX = (resources.displayMetrics.widthPixels - container.width.coerceAtLeast(dp(96))).coerceAtLeast(0)
+                        val maxY = (resources.displayMetrics.heightPixels - container.height.coerceAtLeast(dp(44)) - dp(24)).coerceAtLeast(dp(24))
+                        params.x = (start[0].toInt() + dx).coerceIn(0, maxX)
+                        params.y = (start[1].toInt() + dy).coerceIn(dp(24), maxY)
                         runCatching { windowManager.updateViewLayout(container, params) }
                     }
                     true
@@ -504,6 +521,7 @@ class HotSwapService : Service() {
                     if (moved) {
                         snapPillToNearestEdge(container, params)
                     } else if (!longPressTriggered && event.action == MotionEvent.ACTION_UP) {
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         v.performClick()
                         if (!isBusy && stage != HotSwapStage.REPLACED) {
                             triggerReplace()
@@ -701,6 +719,20 @@ class HotSwapService : Service() {
         fun stopHotSwap(context: Context) {
             val intent = Intent(context, HotSwapService::class.java).apply {
                 action = ACTION_STOP_SESSION
+            }
+            context.startService(intent)
+        }
+
+        fun triggerReplaceNow(context: Context) {
+            val intent = Intent(context, HotSwapService::class.java).apply {
+                action = ACTION_INJECT_NOW
+            }
+            context.startService(intent)
+        }
+
+        fun triggerRestoreNow(context: Context) {
+            val intent = Intent(context, HotSwapService::class.java).apply {
+                action = ACTION_RESTORE_NOW
             }
             context.startService(intent)
         }

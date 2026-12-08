@@ -10,6 +10,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,8 +51,10 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,6 +80,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,6 +100,7 @@ import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.PulsingStatusDot
+import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.liquidGlassRimBrush
@@ -219,6 +225,12 @@ class MainActivity : ComponentActivity() {
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 val hazeState = remember { HazeState() }
+                val haptic = LocalHapticFeedback.current
+                var showGuideSheet by remember { mutableStateOf(false) }
+
+                BackHandler(enabled = selectedTab != AppTab.HOME) {
+                    viewModel.selectTab(AppTab.HOME)
+                }
 
                 LaunchedEffect(Unit) {
                     viewModel.snackbarEvents.collect { msg ->
@@ -259,6 +271,8 @@ class MainActivity : ComponentActivity() {
                                     pendingSmartZip = pendingSmartZip,
                                     contentPadding = screenInsets,
                                     onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                    onOpenGuide = { showGuideSheet = true },
+                                    onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
                                     onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                     onSelectPack = { viewModel.selectVoicePack(it) },
                                     onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
@@ -272,6 +286,8 @@ class MainActivity : ComponentActivity() {
                                         ensureNotificationPermission()
                                         viewModel.startSafeLaunchHotSwap(packId, launchGame)
                                     },
+                                    onTriggerHotSwapReplace = { viewModel.triggerHotSwapReplaceNow() },
+                                    onTriggerHotSwapRestore = { viewModel.triggerHotSwapRestoreNow() },
                                     onStopHotSwap = { viewModel.stopHotSwapSession() },
                                     onRestoreOriginal = { viewModel.restoreOriginalVoice() },
                                     onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
@@ -296,6 +312,8 @@ class MainActivity : ComponentActivity() {
                                         when (workshopSubTab) {
                                             WorkshopSubTab.PC_ADAPTER -> PcAdapterScreen(
                                                 session = pcSession,
+                                                isStorageReady = storageOverview.isReady,
+                                                onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                                 onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
                                                 onPickPcFolder = { pcFolderLauncher.launch(null) },
                                                 onChangeLanguageTarget = { viewModel.changePcLanguageTarget(it) },
@@ -308,6 +326,7 @@ class MainActivity : ComponentActivity() {
                                             WorkshopSubTab.STUDIO -> VoiceStudioScreen(
                                                 studioState = studioState,
                                                 gameFiles = gameFiles,
+                                                onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                                 onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
                                                 onOpenGameBank = { viewModel.openGameFileInStudio(it) },
                                                 onSelectBlock = { viewModel.selectStudioBlock(it) },
@@ -362,6 +381,7 @@ class MainActivity : ComponentActivity() {
                                     onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
                                     onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
                                     onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
+                                    onOpenGuide = { showGuideSheet = true },
                                     onOpenUrl = { openExternalUrl(it) },
                                     onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
                                     onResetGamePath = { viewModel.resetGamePathToDefault() },
@@ -376,6 +396,7 @@ class MainActivity : ComponentActivity() {
                             hazeState = hazeState,
                             liquidEnabled = config.enableLiquidGlass,
                             storageOverview = storageOverview,
+                            onHelpClick = { showGuideSheet = true },
                             onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
                             modifier = Modifier.align(Alignment.TopCenter)
                         )
@@ -386,7 +407,12 @@ class MainActivity : ComponentActivity() {
                             liquidEnabled = config.enableLiquidGlass,
                             floatingEnabled = config.enableFloatingBottomBar,
                             selectedTab = selectedTab,
-                            onSelectTab = { viewModel.selectTab(it) },
+                            onSelectTab = { tab ->
+                                if (tab != selectedTab) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.selectTab(tab)
+                                }
+                            },
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
 
@@ -407,6 +433,13 @@ class MainActivity : ComponentActivity() {
 
                 busyTask?.let { task ->
                     BusyOverlayDialog(task = task)
+                }
+
+                if (showGuideSheet) {
+                    QuickGuideBottomSheet(
+                        onDismiss = { showGuideSheet = false },
+                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
+                    )
                 }
 
                 val availableRelease = updateState.availableRelease
@@ -463,6 +496,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hasOverlayPermission = Settings.canDrawOverlays(this)
+        if (!viewModel.storageOverview.value.isReady) {
+            viewModel.refreshStorageAndGameDir()
+        }
     }
 
     private fun openOverlayPermissionSettings() {
@@ -509,6 +545,7 @@ private fun LiquidTopBar(
     hazeState: HazeState,
     liquidEnabled: Boolean,
     storageOverview: StorageOverview,
+    onHelpClick: () -> Unit,
     onStatusClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -565,22 +602,44 @@ private fun LiquidTopBar(
             }
 
             Row(
-                modifier = Modifier
-                    .clip(ObsidianShapes.Pill)
-                    .background(statusColor.copy(alpha = 0.14f))
-                    .border(0.75.dp, statusColor.copy(alpha = 0.35f), ObsidianShapes.Pill)
-                    .clickable(onClick = onStatusClick)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PulsingStatusDot(color = statusColor, isPulsing = storageOverview.isReady)
-                Text(
-                    text = statusText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = statusColor
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable(onClick = onHelpClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.HelpOutline,
+                        contentDescription = "使用指引",
+                        tint = WtmColors.TextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(ObsidianShapes.Pill)
+                        .background(statusColor.copy(alpha = 0.14f))
+                        .border(0.75.dp, statusColor.copy(alpha = 0.35f), ObsidianShapes.Pill)
+                        .clickable(onClick = onStatusClick)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PulsingStatusDot(color = statusColor, isPulsing = storageOverview.isReady)
+                    Text(
+                        text = statusText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor
+                    )
+                }
             }
         }
         HorizontalDivider(color = Color.White.copy(alpha = if (liquidEnabled) 0.10f else 0.06f))

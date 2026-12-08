@@ -23,7 +23,9 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -62,6 +64,8 @@ import com.wtmt.voicechanger.ui.theme.WtmColors
 @Composable
 fun PcAdapterScreen(
     session: PcAdaptSession?,
+    isStorageReady: Boolean,
+    onOpenSettings: () -> Unit,
     onPickPcZip: () -> Unit,
     onPickPcFolder: () -> Unit,
     onChangeLanguageTarget: (LanguageTarget) -> Unit,
@@ -112,18 +116,55 @@ fun PcAdapterScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         StatusPill(text = "无损音轨移植", color = WtmColors.TechYellow)
-                        StatusPill(text = "ground_new 匹配", color = WtmColors.ElectricCyan)
-                        StatusPill(text = "保留手游 GUID", color = WtmColors.SignalGreen)
+                        StatusPill(text = "保留手游结构", color = WtmColors.ElectricCyan)
+                        StatusPill(text = "语言槽位重映射", color = WtmColors.SignalGreen)
                     }
 
                     Text(
-                        text = "• 自动映射端游 ground -> 手游 ground_new，跳过 masterbank 与纯索引 .bank\n" +
-                            "• 自动读取手机原版 .assets.bank 作为模板，保留手游 Bank GUID 与 STBL 索引表，按音轨名无损移植全部匹配语音\n" +
-                            "• 支持强制语言槽位重映射（如将英/德/日系端游包一键移植到手游中文 _zh 槽位）",
+                        text = "1. 先在「设置」授予目录权限，工具会自动读取手机原版音频作为模板\n" +
+                            "2. 选择 PC 端游语音包 ZIP 或文件夹，自动匹配手游音频并跳过纯索引文件\n" +
+                            "3. 按音轨名称免转码无损移植全部匹配语音，并保留原版缺失槽位不静音\n" +
+                            "4. 支持强制语言重映射（如把外语端游包一键映射到手游中文 _zh 槽位）",
                         style = MaterialTheme.typography.bodySmall,
                         color = WtmColors.TextSecondary,
                         lineHeight = 20.sp
                     )
+
+                    if (!isStorageReady) {
+                        GlassCard(
+                            borderColor = WtmColors.AlertCrimson.copy(alpha = 0.5f),
+                            containerColor = WtmColors.BgDark,
+                            shape = ObsidianShapes.CardMedium
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = WtmColors.AlertCrimson,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "尚未授权目录权限，无法读取手机原版模板进行无损移植。",
+                                    fontSize = 11.5.sp,
+                                    color = WtmColors.TextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = onOpenSettings,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    shape = ObsidianShapes.Pill
+                                ) {
+                                    Text("去授权", fontSize = 11.5.sp, color = WtmColors.TechYellow)
+                                }
+                            }
+                        }
+                    }
 
                     ObsidianGradientButton(
                         text = "选择 PC 语音包 ZIP",
@@ -181,11 +222,29 @@ fun PcAdapterScreen(
                                     color = WtmColors.TextSecondary
                                 )
                                 if (session.detectedGameBanks.isEmpty()) {
-                                    Text(
-                                        text = "未读取到手机游戏目录，请先在「设置」授权 Root/Shizuku 以启用原版模板无损移植",
-                                        fontSize = 11.5.sp,
-                                        color = WtmColors.AlertCrimson
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "未读取到手机游戏目录，需先授权权限以启用原版模板无损移植",
+                                            fontSize = 11.5.sp,
+                                            color = WtmColors.AlertCrimson,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedButton(
+                                            onClick = onOpenSettings,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            shape = ObsidianShapes.Pill
+                                        ) {
+                                            Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(13.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("去授权", fontSize = 11.5.sp)
+                                        }
+                                    }
                                 }
                             }
                             IconButton(onClick = onClearSession) {
@@ -193,19 +252,26 @@ fun PcAdapterScreen(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            LanguageTarget.entries.forEach { target ->
-                                FilterChip(
-                                    selected = session.languageTarget == target,
-                                    onClick = { onChangeLanguageTarget(target) },
-                                    shape = ObsidianShapes.Pill,
-                                    label = { Text(target.label, fontSize = 11.5.sp) }
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "目标手游语言槽位（外语端游包可选「强制中文 (_zh)」在中文语音下生效）",
+                                fontSize = 11.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LanguageTarget.entries.forEach { target ->
+                                    FilterChip(
+                                        selected = session.languageTarget == target,
+                                        onClick = { onChangeLanguageTarget(target) },
+                                        shape = ObsidianShapes.Pill,
+                                        label = { Text(target.label, fontSize = 11.5.sp) }
+                                    )
+                                }
                             }
                         }
                     }

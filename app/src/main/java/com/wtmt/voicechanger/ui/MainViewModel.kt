@@ -300,6 +300,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configStore.update { it.copy(autoCheckUpdates = enabled) }
     }
 
+    fun setOnboardingDismissed(dismissed: Boolean) {
+        configStore.update { it.copy(onboardingDismissed = dismissed) }
+    }
+
     fun dismissUpdateSheet() {
         _updateState.value = _updateState.value.copy(showReleaseSheet = false)
     }
@@ -374,6 +378,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun stopHotSwapSession() {
         HotSwapService.stopHotSwap(app)
         toast("已关闭热替换助手")
+    }
+
+    fun triggerHotSwapReplaceNow() {
+        HotSwapService.triggerReplaceNow(app)
+    }
+
+    fun triggerHotSwapRestoreNow() {
+        HotSwapService.triggerRestoreNow(app)
     }
 
     fun scanGameSoundDir(silent: Boolean = false) {
@@ -599,7 +611,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _pcSession.value = null
                 configStore.update { it.copy(selectedPackId = pack.id) }
                 _selectedTab.value = AppTab.HOME
-                toast("PC 适配完成，「${pack.name}」已设为默认启动语音包")
+                val summary = pack.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                toast("已生成「${pack.name}」$summary")
             }.onFailure { e ->
                 toast("生成失败: ${e.message}")
             }

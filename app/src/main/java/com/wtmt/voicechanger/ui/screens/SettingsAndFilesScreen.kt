@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -88,6 +89,7 @@ fun SettingsScreen(
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
     onOpenUpdateSheet: () -> Unit,
+    onOpenGuide: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onSaveGamePath: (String, String, String) -> Unit,
     onResetGamePath: () -> Unit,
@@ -111,42 +113,11 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Appearance & Liquid Glass Switches
-        item {
-            SectionHeader(
-                title = "外观与显示",
-                subtitle = "液态玻璃实时模糊与悬浮底栏均支持即时开关"
-            )
-        }
-
-        item {
-            GlassCard(containerColor = WtmColors.SurfaceGlassElevated) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SettingsSwitchRow(
-                        title = "液态玻璃效果",
-                        subtitle = "开启实时背景折射模糊、动态呼吸流光与斜向高光描边；关闭切换纯净低功耗深色",
-                        checked = config.enableLiquidGlass,
-                        onCheckedChange = onToggleLiquidGlass
-                    )
-                    HorizontalDivider(color = WtmColors.BorderSubtle)
-                    SettingsSwitchRow(
-                        title = "悬浮胶囊底栏",
-                        subtitle = "底栏悬空浮于内容之上并带弹簧液态滑块；关闭恢复经典贴底导航栏",
-                        checked = config.enableFloatingBottomBar,
-                        onCheckedChange = onToggleFloatingBottomBar
-                    )
-                }
-            }
-        }
-
-        // 1. Permission Engine
+        // 1. Permission Engine (top priority so users jumping from Home see authorization immediately)
         item {
             SectionHeader(
                 title = "权限引擎",
-                subtitle = "支持 Root、Shizuku 免 Root 与 SAF 目录授权",
+                subtitle = "推荐 Root 或 Shizuku 免 Root，默认自动按优先级切换",
                 trailing = {
                     IconButton(onClick = onRefreshAll) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TechYellow)
@@ -174,6 +145,7 @@ fun SettingsScreen(
         }
 
         item {
+            val shizukuStatus = storageOverview.statuses[AccessMode.SHIZUKU]
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProviderStatusCard(
                     title = "Root 权限 (libsu)",
@@ -184,8 +156,11 @@ fun SettingsScreen(
                 )
                 ProviderStatusCard(
                     title = "Shizuku 免 Root",
-                    status = storageOverview.statuses[AccessMode.SHIZUKU],
+                    status = shizukuStatus,
                     isActive = storageOverview.activeProviderMode == AccessMode.SHIZUKU,
+                    hint = if (shizukuStatus?.isReady != true) {
+                        "请先在 Shizuku 内启动服务；若授权列表未刷新，点下方申请按钮后重启 Shizuku 重试。"
+                    } else null,
                     actionLabel = "申请 Shizuku 授权",
                     onAction = onRequestShizuku
                 )
@@ -204,7 +179,7 @@ fun SettingsScreen(
             Spacer(Modifier.size(2.dp))
             SectionHeader(
                 title = "防校验与悬浮热替换",
-                subtitle = "进入主界面后单按钮一键替换，成功 2 秒自动隐藏"
+                subtitle = "进入主大厅后单按钮一键替换，成功 2 秒自动隐藏"
             )
         }
 
@@ -245,7 +220,7 @@ fun SettingsScreen(
 
                     SettingsSwitchRow(
                         title = "启用边缘单按钮悬浮窗",
-                        subtitle = "松手自动吸边，点一下替换，成功 2 秒自动关闭",
+                        subtitle = "松手自动吸边，点一下替换，成功 2 秒自动隐藏（长按可手动关闭）",
                         checked = config.enableFloatingOverlay,
                         onCheckedChange = onToggleFloatingOverlay
                     )
@@ -260,6 +235,38 @@ fun SettingsScreen(
                         subtitle = "后台监测游戏关闭后自动还原，下次启动秒过校验",
                         checked = config.autoRestoreOnGameExit,
                         onCheckedChange = onToggleAutoRestoreOnExit
+                    )
+                }
+            }
+        }
+
+        // 3. Appearance & Liquid Glass Switches
+        item {
+            Spacer(Modifier.size(2.dp))
+            SectionHeader(
+                title = "外观与显示",
+                subtitle = "液态玻璃实时模糊与悬浮底栏均支持即时开关"
+            )
+        }
+
+        item {
+            GlassCard(containerColor = WtmColors.SurfaceGlassElevated) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsSwitchRow(
+                        title = "液态玻璃效果",
+                        subtitle = "开启实时背景折射模糊、动态呼吸流光与斜向高光描边；关闭切换纯净低功耗深色",
+                        checked = config.enableLiquidGlass,
+                        onCheckedChange = onToggleLiquidGlass
+                    )
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+                    SettingsSwitchRow(
+                        title = "悬浮胶囊底栏",
+                        subtitle = "底栏悬空浮于内容之上并带弹簧液态滑块；关闭恢复经典贴底导航栏",
+                        checked = config.enableFloatingBottomBar,
+                        onCheckedChange = onToggleFloatingBottomBar
                     )
                 }
             }
@@ -463,11 +470,22 @@ fun SettingsScreen(
                         }
 
                         OutlinedButton(
+                            onClick = onOpenGuide,
+                            shape = ObsidianShapes.ButtonCompact,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("指引", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        OutlinedButton(
                             onClick = { onOpenUrl(UpdateChecker.REPO_URL) },
-                            shape = ObsidianShapes.ButtonCompact
+                            shape = ObsidianShapes.ButtonCompact,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text("GitHub", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -539,6 +557,7 @@ private fun ProviderStatusCard(
     title: String,
     status: ProviderStatus?,
     isActive: Boolean,
+    hint: String? = null,
     actionLabel: String,
     onAction: () -> Unit
 ) {
@@ -589,6 +608,15 @@ private fun ProviderStatusCard(
                 fontSize = 12.sp,
                 color = WtmColors.TextSecondary
             )
+
+            if (!hint.isNullOrBlank()) {
+                Text(
+                    text = hint,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = WtmColors.TechYellow
+                )
+            }
 
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(

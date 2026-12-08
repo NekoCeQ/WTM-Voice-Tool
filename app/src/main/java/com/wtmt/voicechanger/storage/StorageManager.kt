@@ -25,6 +25,7 @@ class StorageManager(
 ) {
     val rootProvider = RootStorageProvider()
     val shizukuProvider = ShizukuStorageProvider(context)
+    val adbProvider = AdbStorageProvider(context, configStore)
     val safProvider = SafStorageProvider(
         context = context,
         treeUriProvider = { configStore.current.safTreeUri },
@@ -35,6 +36,7 @@ class StorageManager(
     private val providers = mapOf(
         AccessMode.ROOT to rootProvider,
         AccessMode.SHIZUKU to shizukuProvider,
+        AccessMode.WIRELESS_ADB to adbProvider,
         AccessMode.SAF to safProvider,
         AccessMode.DIRECT to directProvider
     )
@@ -57,7 +59,13 @@ class StorageManager(
         val targetDir = cfg.resolvedSoundDir
         val statuses = linkedMapOf<AccessMode, ProviderStatus>()
 
-        val checkOrder = listOf(AccessMode.ROOT, AccessMode.SHIZUKU, AccessMode.SAF, AccessMode.DIRECT)
+        val checkOrder = listOf(
+            AccessMode.ROOT,
+            AccessMode.SHIZUKU,
+            AccessMode.WIRELESS_ADB,
+            AccessMode.SAF,
+            AccessMode.DIRECT
+        )
         for (m in checkOrder) {
             statuses[m] = providers.getValue(m).checkAvailability(targetDir)
         }
@@ -106,5 +114,26 @@ class StorageManager(
 
     fun onShizukuBinderDead() {
         shizukuProvider.resetConnection()
+    }
+
+    suspend fun pairWirelessAdb(host: String, port: Int, code: String): Result<Unit> {
+        return adbProvider.pairWireless(host, port, code)
+    }
+
+    suspend fun activateWirelessAdbDaemon(
+        manualHost: String? = null,
+        manualConnectPort: Int? = null
+    ): Result<String> {
+        val res = adbProvider.activateDaemon(manualHost, manualConnectPort)
+        if (res.isSuccess) {
+            refreshStatuses()
+        }
+        return res
+    }
+
+    suspend fun stopWirelessAdbDaemon(): Boolean {
+        val stopped = adbProvider.stopDaemon()
+        refreshStatuses()
+        return stopped
     }
 }

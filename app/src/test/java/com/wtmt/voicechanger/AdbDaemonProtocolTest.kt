@@ -1,0 +1,76 @@
+package com.wtmt.voicechanger
+
+import com.wtmt.voicechanger.adb.AdbDaemonClient
+import com.wtmt.voicechanger.adb.AdbDaemonServer
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.security.MessageDigest
+
+class AdbDaemonProtocolTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun `loopback daemon enforces token auth and supports full file lifecycle`() {
+        val secret = "test_secret_token_256bit_hex_0123456789abcdef"
+        val server = AdbDaemonServer(requestedPort = 0, secretToken = secret)
+        server.startAsync()
+        try {
+            val port = server.boundPort
+            val goodClient = AdbDaemonClient(portProvider = { port }, tokenProvider = { secret })
+            val badClient = AdbDaemonClient(portProvider = { port }, tokenProvider = { "wrong_token" })
+
+            // Unauthorized token must be rejected
+            assertNull(badClient.ping())
+
+            // Authorized ping must succeed
+            val ping = goodClient.ping()
+            assertNotNull(ping)
+
+            // Prepare source payload (200 KB binary)
+            val srcFile = tempFolder.newFile("source_voice.bank")
+            val payload = ByteArray(200 * 1024) { ((it * 31) and 0xFF).toByte() }
+            srcFile.writeBytes(payload)
+
+            val gameDir = File(tempFolder.root, "game_sound")
+            val destFile = File(gameDir, "_crew_dialogs_ground_new_zh.assets.bank")
+
+            // Put file via binary streaming
+            goodClient.putFile(srcFile, destFile.absolutePath).getOrThrow()
+            assertTrue(goodClient.exists(destFile.absolutePath))
+            assertArrayEquals(payload, destFile.readBytes())
+
+            // Verify SHA-256 matches
+            val expectedSha = MessageDigest.getInstance("SHA-256")
+                .digest(payload)
+                .joinToString("") { "%02x".format(it) }
+            assertEquals(expectedSha, goodClient.sha256(destFile.absolutePath).getOrThrow())
+
+            // Verify directory listing parses cleanly
+            val listed = goodClient.listFiles(gameDir.absolutePath, recursive = true).getOrThrow()
+            assertEquals(1, listed.size)
+            assertEquals("_crew_dialogs_ground_new_zh.assets.bank", listed[0].relativePath)
+            assertEquals(payload.size.toLong(), listed[0].size)
+
+            // Get file back via binary streaming
+            val pulledFile = File(tempFolder.root, "pulled_voice.bank")
+            goodClient.getFile(destFile.absolutePath, pulledFile).getOrThrow()
+            assertArrayEquals(payload, pulledFile.readBytes())
+
+            // Delete file
+            goodClient.deletePath(destFile.absolutePath).getOrThrow()
+            assertFalse(goodClient.exists(destFile.absolutePath))
+        } finally {
+            server.stop()
+        }
+    }
+}

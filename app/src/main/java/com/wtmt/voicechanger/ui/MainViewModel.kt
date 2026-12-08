@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wtmt.voicechanger.BuildConfig
 import com.wtmt.voicechanger.WtmVoiceApp
+import com.wtmt.voicechanger.adb.AdbPairingService
+import com.wtmt.voicechanger.adb.AdbPairingUiState
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.PcAdaptSession
 import com.wtmt.voicechanger.data.AppConfig
@@ -112,6 +114,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val packs: StateFlow<List<VoicePack>> = repository.packs
     val backupManifest: StateFlow<BackupManifest> = repository.backupManifest
     val hotSwapStatus: StateFlow<HotSwapStatus> = HotSwapService.status
+    val adbPairingState: StateFlow<AdbPairingUiState> = AdbPairingService.state
 
     private val _selectedTab = MutableStateFlow(AppTab.HOME)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -237,6 +240,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onShizukuBinderDead() {
         storageManager.onShizukuBinderDead()
         refreshStorageAndGameDir()
+    }
+
+    fun startWirelessAdbNotificationPairing() {
+        AdbPairingService.startPairingSearch(app)
+        toast("已开启通知栏配对监听，请在系统「无线调试」中点「使用配对码配对设备」")
+    }
+
+    fun stopWirelessAdbNotificationPairing() {
+        AdbPairingService.stopPairingSearch(app)
+        toast("已停止配对监听")
+    }
+
+    fun pairAndActivateWirelessAdbManual(host: String, pairingPort: Int, pairingCode: String) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("无线调试配对", "正在与本机 adbd 建立 TLS 配对...")
+            val pairRes = storageManager.pairWirelessAdb(host, pairingPort, pairingCode)
+            if (pairRes.isFailure) {
+                _busyTask.value = null
+                toast("配对失败: ${pairRes.exceptionOrNull()?.message ?: "未知错误"}")
+                return@launch
+            }
+            _busyTask.value = BusyTask("激活离线保活", "配对成功，正在启动独立离线守护进程...")
+            val actRes = storageManager.activateWirelessAdbDaemon()
+            _busyTask.value = null
+            actRes.onSuccess { msg ->
+                toast(msg)
+                scanGameSoundDir(silent = true)
+            }.onFailure { e ->
+                toast("配对成功，但自动激活未完成: ${e.message}（可手动点「一键激活保活」）")
+            }
+        }
+    }
+
+    fun activateWirelessAdbDaemon(manualHost: String? = null, manualPort: Int? = null) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("激活无线 ADB 保活", "正在连接本机无线调试并启动独立守护进程...")
+            val res = storageManager.activateWirelessAdbDaemon(manualHost, manualPort)
+            _busyTask.value = null
+            res.onSuccess { msg ->
+                toast(msg)
+                scanGameSoundDir(silent = true)
+            }.onFailure { e ->
+                toast("激活失败: ${e.message}")
+            }
+        }
+    }
+
+    fun stopWirelessAdbDaemon() {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("停止保活守护进程", "正在优雅关闭本机 ADB 守护进程...")
+            storageManager.stopWirelessAdbDaemon()
+            _busyTask.value = null
+            toast("已停止离线保活守护进程")
+        }
     }
 
     fun onSafTreeGranted(uri: Uri) {

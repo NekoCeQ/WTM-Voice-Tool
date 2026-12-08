@@ -67,7 +67,7 @@ fun QuickGuideBottomSheet(
             GuideStepSpec(
                 number = "1",
                 title = "授予目录与悬浮窗权限",
-                description = "前往「设置」开启 Root 或 Shizuku 免 Root 权限，并开启悬浮窗权限以便在游戏中快捷操作。"
+                description = "前往「设置」启用 Root、Shizuku 或内置无线 ADB（免装 Shizuku，配对激活后可关无线调试离线保活），并开启悬浮窗权限。"
             ),
             GuideStepSpec(
                 number = "2",
@@ -100,6 +100,10 @@ fun QuickGuideBottomSheet(
             GuideFaqSpec(
                 question = "端游语音包是外语，怎么让手游中文界面播放？",
                 answer = "在「PC 适配」页顶部的语言槽位栏中选择「强制中文 (_zh)」，工具会把端游外语包自动移植到手游中文语音槽位，游戏中选择中文语音即可听到。"
+            ),
+            GuideFaqSpec(
+                question = "内置无线 ADB 激活后可以关闭无线调试吗？",
+                answer = "可以。点击「通知栏配对」或「一键激活保活」后，应用会拉起独立后台守护进程，随后可立即关闭「无线调试」和 Wi-Fi 离线使用；仅在手机重启后需重新打开一次无线调试点「一键激活」（无需重新配对）。"
             ),
             GuideFaqSpec(
                 question = "悬浮按钮怎么移动或隐藏？",

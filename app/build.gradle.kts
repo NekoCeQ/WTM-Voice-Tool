@@ -15,8 +15,8 @@ android {
         applicationId = "com.wtmt.voicechanger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.5.1"
+        versionCode = 15
+        versionName = "2.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -72,6 +72,7 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
 }
@@ -98,6 +99,9 @@ dependencies {
     implementation(libs.shizuku.provider)
     implementation(libs.libsu.core)
     implementation(libs.haze)
+    implementation(libs.libadb.android)
+    implementation(libs.conscrypt.android)
+    implementation(libs.bcpkix)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

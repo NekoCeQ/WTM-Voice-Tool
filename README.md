@@ -41,14 +41,15 @@
 3. **静默收起与失败重试**：替换成功后胶囊变绿提示并在 2 秒后自动隐藏；若发生异常则保留重试按钮，随时可一键重试。
 4. **退出游戏自动还原**：后台进程守护检测到游戏退出后，自动将目录还原为原版文件，确保下次启动无感通过校验。
 
-### 2. 多引擎存储权限支持（Root / Shizuku / SAF / Direct）
+### 2. 多引擎存储权限支持（Root / Shizuku / 内置无线 ADB / SAF / Direct）
 
-针对 Android 11–15+ 对 `Android/data` 目录的严格分区存储限制，内置四层存储引擎，默认按 **`Root > Shizuku > SAF > Direct`** 自动选择，也可手动锁定引擎：
+针对 Android 11–15+ 对 `Android/data` 目录的严格分区存储限制，内置五层存储引擎，默认按 **`Root > Shizuku > 内置无线 ADB > SAF > Direct`** 自动选择，也可手动锁定引擎：
 
 | 引擎 | 适用场景 | 核心实现 |
 | :--- | :--- | :--- |
 | **Root** | Magisk / KernelSU / APatch 设备 | 基于 `libsu 6.0.0` + `FLAG_MOUNT_MASTER`，原子替换并自动修复文件权限与 SELinux 上下文 |
-| **Shizuku** | 免 Root（Android 11–15+ 推荐） | 自定义 `UserService`（AIDL）+ `ParcelFileDescriptor` 流式传输，突破 Binder 1MB 限制，高速读写大体积 `.bank` |
+| **Shizuku** | 免 Root（已安装 Shizuku） | 自定义 `UserService`（AIDL）+ `ParcelFileDescriptor` 流式传输，超时自动降级 Shizuku 原生流式直连 |
+| **内置无线 ADB** | 免 Root（无需安装 Shizuku，Android 11+） | 基于 `libadb-android` 通知栏无线配对，激活后拉起独立离线保活守护进程，可关闭无线调试与 Wi-Fi 离线使用 |
 | **SAF** | 支持授权 `Android/data` 的系统 | 基于 `DocumentFile` 树形 URI 读写 |
 | **Direct** | Android 10 及以下或已解除限制的环境 | 标准文件系统直接读写 |
 
@@ -139,6 +140,11 @@ app/src/main/
 └── java/com/wtmt/voicechanger/
     ├── MainActivity.kt                # Edge-to-Edge 主界面、Haze 液态玻璃顶栏与悬浮胶囊底栏
     ├── WtmVoiceApp.kt                 # Application 单例初始化（Storage / Repository / Config）
+    ├── adb/
+    │   ├── AdbDaemonMain.kt           # 独立运行于 UID 2000 的离线保活回环守护进程
+    │   ├── AdbDaemonClient.kt         # 64KB 二进制流式回环客户端与 Token 鉴权
+    │   ├── WtmAdbConnectionManager.kt # 基于 libadb-android 的无线 TLS 配对与守护进程激活器
+    │   └── AdbPairingService.kt       # mDNS 监听与通知栏 RemoteInput 配对码输入服务
     ├── adapter/
     │   └── PcVoicePackAdapter.kt      # PC 端游语音包扫描、文件名对齐与语言槽位映射引擎
     ├── data/
@@ -258,4 +264,4 @@ cd WTM-Voice-Tool
 2. **技术中立与音频版权**：本工具仅作为纯本地运行的文件管理与格式适配工具，**不内置、不托管、不提供任何游戏原版音频或第三方语音包资源**。所有第三方 PC/手游语音包及音频素材的版权均归原作者或原版权方所有；使用本工具适配、转换或重打包他人作品**仅限个人学习与本地自用**，如需二次发布、分享或用于其他用途，请务必事先获得原作者授权并保留原始署名，严禁未经授权搬运或用于任何商业倒卖。因用户擅自分发第三方资源引发的版权纠纷由使用者自行承担。
 3. **非作弊声明与官方协议风险**：本项目仅读写本地音频资源文件并用于 FMOD 格式研究，**不修改任何游戏可执行代码、内存数据或网络通信**。*War Thunder* 及 *War Thunder Mobile* 均为 Gaijin Entertainment 的注册商标，本项目与官方无任何关联。鉴于移动端尚未开放官方 Sound Mod 接口，修改客户端本地资源可能受游戏用户协议（EULA）或反作弊/完整性校验机制限制，存在不可预知的账号风险，请自行评估并承担使用后果。
 4. **高权限操作提示**：本工具在 Root / Shizuku 模式下拥有较高文件读写权限。在「设置」中修改自定义目标目录前，请务必确认路径准确指向游戏音频目录，并妥善备份重要数据；开发者不对因错误配置路径或不当操作导致的数据丢失承担责任。
-5. **隐私与网络权限说明**：本应用申请的 `INTERNET` 网络权限**仅用于向 GitHub Releases 公开接口查询最新版本**，不接入任何第三方统计/广告 SDK，不收集也不上传任何设备信息、账号信息或本地音频文件；可在应用内「设置 → 关于与更新」中随时关闭启动自动检查更新。
+5. **隐私与网络权限说明**：本应用申请的网络相关权限**仅用于两项本地/公开用途**：① 向 GitHub Releases 公开接口查询最新版本（可在「设置 → 关于与更新」随时关闭）；② 通过本机回环地址与无线调试 mDNS / 离线保活守护进程通信。不接入任何第三方统计或广告 SDK，不收集也不上传任何设备信息、账号信息或本地音频文件。

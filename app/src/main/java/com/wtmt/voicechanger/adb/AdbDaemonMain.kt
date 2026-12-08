@@ -1,0 +1,408 @@
+package com.wtmt.voicechanger.adb
+
+import androidx.annotation.Keep
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.exitProcess
+
+internal object AdbDaemonProtocol {
+    const val MAGIC = 0x57544D54 // "WTMT"
+    const val DEFAULT_PORT = 41937
+
+    const val CMD_PING = "PING"
+    const val CMD_EXISTS = "EXISTS"
+    const val CMD_MKDIRS = "MKDIRS"
+    const val CMD_LIST = "LIST"
+    const val CMD_PUT_FILE = "PUT_FILE"
+    const val CMD_GET_FILE = "GET_FILE"
+    const val CMD_DELETE = "DELETE"
+    const val CMD_SHA256 = "SHA256"
+    const val CMD_IS_RUNNING = "IS_RUNNING"
+    const val CMD_SHUTDOWN = "SHUTDOWN"
+
+    fun writeString(out: DataOutputStream, text: String) {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        out.writeInt(bytes.size)
+        if (bytes.isNotEmpty()) {
+            out.write(bytes)
+        }
+    }
+
+    fun readString(input: DataInputStream, maxBytes: Int = 16 * 1024 * 1024): String {
+        val len = input.readInt()
+        require(len in 0..maxBytes) { "Invalid string length: $len" }
+        if (len == 0) return ""
+        val buf = ByteArray(len)
+        input.readFully(buf)
+        return String(buf, Charsets.UTF_8)
+    }
+}
+
+/**
+ * Lightweight standalone TCP loopback server executed under ADB shell (UID 2000) via app_process.
+ * Once launched via Wireless Debugging, it stays alive independently even after Wireless Debugging
+ * and Wi-Fi are turned off.
+ */
+class AdbDaemonServer(
+    requestedPort: Int,
+    private val secretToken: String,
+    private val onShutdownRequested: (() -> Unit)? = null
+) {
+    private val running = AtomicBoolean(false)
+    private val pool = Executors.newCachedThreadPool()
+    private val serverSocket: ServerSocket = ServerSocket().apply {
+        reuseAddress = true
+        bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), requestedPort), 32)
+    }
+
+    val boundPort: Int
+        get() = serverSocket.localPort
+
+    fun serveLoop() {
+        running.set(true)
+        while (running.get() && !serverSocket.isClosed) {
+            val client = try {
+                serverSocket.accept()
+            } catch (_: Throwable) {
+                if (!running.get()) break
+                continue
+            }
+            pool.execute { handleClient(client) }
+        }
+    }
+
+    fun startAsync(): Thread {
+        val t = Thread({ serveLoop() }, "wtmt-adb-daemon-accept")
+        t.isDaemon = true
+        t.start()
+        return t
+    }
+
+    fun stop() {
+        if (running.compareAndSet(true, false)) {
+            runCatching { serverSocket.close() }
+            runCatching { pool.shutdownNow() }
+        } else {
+            runCatching { serverSocket.close() }
+        }
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { s ->
+            s.soTimeout = 60_000
+            val input = DataInputStream(BufferedInputStream(s.getInputStream(), 64 * 1024))
+            val out = DataOutputStream(BufferedOutputStream(s.getOutputStream(), 64 * 1024))
+
+            val magic = input.readInt()
+            if (magic != AdbDaemonProtocol.MAGIC) {
+                return
+            }
+
+            val token = AdbDaemonProtocol.readString(input, maxBytes = 1024)
+            if (!MessageDigest.isEqual(token.toByteArray(Charsets.UTF_8), secretToken.toByteArray(Charsets.UTF_8))) {
+                out.writeBoolean(false)
+                AdbDaemonProtocol.writeString(out, "unauthorized")
+                out.flush()
+                return
+            }
+
+            val cmd = AdbDaemonProtocol.readString(input, maxBytes = 128)
+            val argCount = input.readInt()
+            if (argCount !in 0..8) {
+                out.writeBoolean(false)
+                AdbDaemonProtocol.writeString(out, "invalid args")
+                out.flush()
+                return
+            }
+            val args = Array(argCount) { AdbDaemonProtocol.readString(input, maxBytes = 65536) }
+
+            when (cmd) {
+                AdbDaemonProtocol.CMD_PING -> {
+                    val uid = runCatching { android.os.Process.myUid() }.getOrDefault(-1)
+                    out.writeBoolean(true)
+                    AdbDaemonProtocol.writeString(out, "uid=$uid,ver=1")
+                    out.flush()
+                }
+
+                AdbDaemonProtocol.CMD_EXISTS -> {
+                    val path = args.getOrNull(0).orEmpty()
+                    val exists = path.isNotBlank() && runCatching { File(path).exists() }.getOrDefault(false)
+                    out.writeBoolean(true)
+                    AdbDaemonProtocol.writeString(out, if (exists) "1" else "0")
+                    out.flush()
+                }
+
+                AdbDaemonProtocol.CMD_MKDIRS -> {
+                    val path = args.getOrNull(0).orEmpty()
+                    val ok = runCatching {
+                        val f = File(path)
+                        (f.exists() && f.isDirectory) || f.mkdirs()
+                    }.getOrDefault(false)
+                    out.writeBoolean(ok)
+                    AdbDaemonProtocol.writeString(out, if (ok) "ok" else "mkdirs failed")
+                    out.flush()
+                }
+
+                AdbDaemonProtocol.CMD_LIST -> {
+                    val dirPath = args.getOrNull(0).orEmpty()
+                    val recursive = args.getOrNull(1) == "1"
+                    val json = listFilesJson(dirPath, recursive)
+                    out.writeBoolean(true)
+                    AdbDaemonProtocol.writeString(out, json)
+                    out.flush()
+                }
+
+                AdbDaemonProtocol.CMD_PUT_FILE -> {
+                    val destPath = args.getOrNull(0).orEmpty()
+                    val size = input.readLong()
+                    val res = receiveFile(input, destPath, size)
+                    out.writeBoolean(res.first)
+                    AdbDaemonProtocol.writeString(out, res.second)
+                    out.flush()
+                }
+
+                AdbDaemonProtocol.CMD_GET_FILE -> {
+                    val srcPath = args.getOrNull(0).orEmpty()
+                    val src = File(srcPath)
+                    if (!src.exists() || !src.isFile) {
+                        out.writeBoolean(false)
+                        AdbDaemonProtocol.writeString(out, "file not found: $srcPath")
+                        out.flush()
+                    } else {
+                        val len = src.length()
+                        out.writeBoolean(true)
+                        AdbDaemonProtocol.writeString(out, "ok")
+                        out.writeLong(len)
+                        FileInputStream(src).use { fis ->
+                            val buf = ByteArray(64 * 1024)
+                            var remaining = len
+                            while (remaining > 0L) {
+                                val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                                val r = fis.read(buf, 0, toRead)
+                                if (r <= 0) break
+                                out.write(buf, 0, r)
+                                remaining -= r
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+
+                AdbDaemonProtocol.CMD_DELETE -> {
+                    val target = args.getOrNull(0).orEmpty()
+                    val ok = runCatching {
+                        val f = File(target)
+                        if (!f.exists()) true else if (f.isDirectory) f.deleteRecursively() else f.delete()
+                    }.getOrDefault(false)
+                    out.writeBoolean(ok)
+                    AdbDaemonProtocol.writeString(out, if (ok) "ok" else "delete failed")
+                    out.flush()
+                }
+
+                AdbDaemonProtocol.CMD_SHA256 -> {
+                    val path = args.getOrNull(0).orEmpty()
+                    val hash = computeSha256(path)
+                    out.writeBoolean(hash.isNotBlank())
+                    AdbDaemonProtocol.writeString(out, hash.ifBlank { "sha256 failed" })
+                    out.flush()
+                }
+
+                AdbDaemonProtocol.CMD_IS_RUNNING -> {
+                    val pkg = args.getOrNull(0).orEmpty()
+                    val active = isProcessRunning(pkg)
+                    out.writeBoolean(true)
+                    AdbDaemonProtocol.writeString(out, if (active) "1" else "0")
+                    out.flush()
+                }
+
+                AdbDaemonProtocol.CMD_SHUTDOWN -> {
+                    out.writeBoolean(true)
+                    AdbDaemonProtocol.writeString(out, "bye")
+                    out.flush()
+                    stop()
+                    onShutdownRequested?.invoke()
+                }
+
+                else -> {
+                    out.writeBoolean(false)
+                    AdbDaemonProtocol.writeString(out, "unknown cmd: $cmd")
+                    out.flush()
+                }
+            }
+        }
+    }
+
+    private fun receiveFile(input: DataInputStream, destPath: String, size: Long): Pair<Boolean, String> {
+        if (destPath.isBlank() || size < 0L) return false to "invalid dest or size"
+        var tmpFile: File? = null
+        return try {
+            val dest = File(destPath)
+            dest.parentFile?.let { parent ->
+                if (!parent.exists()) parent.mkdirs()
+            }
+            tmpFile = File(dest.parentFile, ".tmp_wtmt_${System.nanoTime()}_${dest.name}")
+            FileOutputStream(tmpFile).use { fos ->
+                val buf = ByteArray(64 * 1024)
+                var remaining = size
+                while (remaining > 0L) {
+                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                    val r = input.read(buf, 0, toRead)
+                    if (r <= 0) error("unexpected EOF while receiving file")
+                    fos.write(buf, 0, r)
+                    remaining -= r
+                }
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            runCatching { tmpFile.setReadable(true, false) }
+            if (dest.exists()) dest.delete()
+            if (!tmpFile.renameTo(dest)) {
+                FileInputStream(tmpFile).use { fis ->
+                    FileOutputStream(dest).use { fos ->
+                        fis.copyTo(fos, 64 * 1024)
+                        runCatching { fos.fd.sync() }
+                    }
+                }
+                tmpFile.delete()
+            }
+            runCatching { dest.setReadable(true, false) }
+            true to "ok"
+        } catch (e: Throwable) {
+            tmpFile?.delete()
+            false to (e.message ?: "write failed")
+        }
+    }
+
+    private fun listFilesJson(dirPath: String, recursive: Boolean): String {
+        val sb = StringBuilder()
+        sb.append('[')
+        var first = true
+        try {
+            val root = File(dirPath)
+            if (!root.exists() || !root.isDirectory) return "[]"
+            val rootPrefix = root.absolutePath.trimEnd('/', '\\') + File.separator
+
+            fun escapeJson(s: String): String {
+                val out = StringBuilder(s.length + 8)
+                for (ch in s) {
+                    when (ch) {
+                        '\\' -> out.append("\\\\")
+                        '"' -> out.append("\\\"")
+                        '\n' -> out.append("\\n")
+                        '\r' -> out.append("\\r")
+                        '\t' -> out.append("\\t")
+                        else -> out.append(ch)
+                    }
+                }
+                return out.toString()
+            }
+
+            fun walk(dir: File) {
+                val children = dir.listFiles() ?: return
+                for (child in children) {
+                    val abs = child.absolutePath
+                    val rel = if (abs.startsWith(rootPrefix)) {
+                        abs.removePrefix(rootPrefix).replace('\\', '/')
+                    } else {
+                        child.name
+                    }
+                    if (!first) sb.append(',')
+                    first = false
+                    sb.append("{\"relativePath\":\"").append(escapeJson(rel))
+                        .append("\",\"absolutePath\":\"").append(escapeJson(abs.replace('\\', '/')))
+                        .append("\",\"name\":\"").append(escapeJson(child.name))
+                        .append("\",\"size\":").append(if (child.isFile) child.length() else 0L)
+                        .append(",\"lastModified\":").append(child.lastModified())
+                        .append(",\"isDirectory\":").append(child.isDirectory)
+                        .append('}')
+                    if (recursive && child.isDirectory) {
+                        walk(child)
+                    }
+                }
+            }
+            walk(root)
+        } catch (_: Throwable) {
+            // Return entries collected so far
+        }
+        sb.append(']')
+        return sb.toString()
+    }
+
+    private fun computeSha256(path: String): String {
+        return try {
+            val f = File(path)
+            if (!f.exists() || !f.isFile) return ""
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(f).use { fis ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val r = fis.read(buf)
+                    if (r <= 0) break
+                    digest.update(buf, 0, r)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun isProcessRunning(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        return try {
+            val proc = ProcessBuilder("pidof", packageName).redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().readText().trim()
+            val code = proc.waitFor()
+            if (code == 0 && out.isNotBlank()) return true
+
+            val psProc = ProcessBuilder("ps", "-A").redirectErrorStream(true).start()
+            val psOut = psProc.inputStream.bufferedReader().readText()
+            psProc.waitFor()
+            psOut.lineSequence().any { line ->
+                line.trim().endsWith(" $packageName") || line.contains("\t$packageName")
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+}
+
+@Keep
+object AdbDaemonMain {
+    @Keep
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val port = args.getOrNull(0)?.toIntOrNull() ?: AdbDaemonProtocol.DEFAULT_PORT
+        val token = args.getOrNull(1).orEmpty()
+        if (token.isBlank()) {
+            exitProcess(2)
+        }
+        try {
+            val server = AdbDaemonServer(
+                requestedPort = port,
+                secretToken = token,
+                onShutdownRequested = {
+                    Thread {
+                        Thread.sleep(80)
+                        exitProcess(0)
+                    }.start()
+                }
+            )
+            server.serveLoop()
+        } catch (_: Throwable) {
+            exitProcess(1)
+        }
+    }
+}

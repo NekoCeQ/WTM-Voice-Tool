@@ -902,7 +902,7 @@ private fun LauncherHeroCard(
                 when {
                     !storageOverview.isReady -> {
                         ObsidianGradientButton(
-                            text = "去授予 Root / Shizuku 权限",
+                            text = "去授予目录权限（Root / Shizuku / 无线 ADB）",
                             icon = Icons.Rounded.Security,
                             onClick = onOpenSettings,
                             modifier = Modifier.fillMaxWidth()

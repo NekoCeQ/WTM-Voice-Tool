@@ -217,6 +217,7 @@ class MainActivity : ComponentActivity() {
                 val packs by viewModel.packs.collectAsStateWithLifecycle()
                 val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
                 val hotSwapStatus by viewModel.hotSwapStatus.collectAsStateWithLifecycle()
+                val adbPairingState by viewModel.adbPairingState.collectAsStateWithLifecycle()
                 val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
                 val workshopSubTab by viewModel.workshopSubTab.collectAsStateWithLifecycle()
                 val pendingSmartZip by viewModel.pendingSmartZip.collectAsStateWithLifecycle()
@@ -380,12 +381,27 @@ class MainActivity : ComponentActivity() {
                                         storageOverview = storageOverview,
                                         backupManifest = backupManifest,
                                         hasOverlayPermission = hasOverlayPermission,
+                                        adbPairingState = adbPairingState,
                                         updateState = updateState,
                                         contentPadding = screenInsets,
                                         onRefreshAll = { viewModel.refreshStorageAndGameDir() },
                                         onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
                                         onRequestRoot = { viewModel.requestRootAccess() },
                                         onRequestShizuku = { viewModel.requestShizukuPermission() },
+                                        onStartAdbNotificationPairing = {
+                                            ensureNotificationPermission()
+                                            viewModel.startWirelessAdbNotificationPairing()
+                                            openDeveloperOptionsSettings()
+                                        },
+                                        onStopAdbNotificationPairing = { viewModel.stopWirelessAdbNotificationPairing() },
+                                        onPairAdbManual = { host, port, code ->
+                                            viewModel.pairAndActivateWirelessAdbManual(host, port, code)
+                                        },
+                                        onActivateAdbDaemon = { host, port ->
+                                            viewModel.activateWirelessAdbDaemon(host, port)
+                                        },
+                                        onStopAdbDaemon = { viewModel.stopWirelessAdbDaemon() },
+                                        onOpenDeveloperOptions = { openDeveloperOptionsSettings() },
                                         onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                         onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
@@ -534,6 +550,18 @@ class MainActivity : ComponentActivity() {
                 Uri.parse("package:$packageName")
             )
             startActivity(intent)
+        }
+    }
+
+    private fun openDeveloperOptionsSettings() {
+        val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching { startActivity(devIntent) }.isSuccess
+        if (!opened) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 

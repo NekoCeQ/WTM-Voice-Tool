@@ -23,28 +23,36 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.BuildConfig
+import com.wtmt.voicechanger.adb.AdbPairingUiState
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.ThemeAccent
@@ -80,18 +89,26 @@ import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.paletteForAccent
 import com.wtmt.voicechanger.update.UpdateChecker
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     config: AppConfig,
     storageOverview: StorageOverview,
     backupManifest: BackupManifest,
     hasOverlayPermission: Boolean,
+    adbPairingState: AdbPairingUiState,
     updateState: UpdateUiState,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     onRefreshAll: () -> Unit,
     onSelectAccessMode: (AccessMode) -> Unit,
     onRequestRoot: () -> Unit,
     onRequestShizuku: () -> Unit,
+    onStartAdbNotificationPairing: () -> Unit,
+    onStopAdbNotificationPairing: () -> Unit,
+    onPairAdbManual: (String, Int, String) -> Unit,
+    onActivateAdbDaemon: (String?, Int?) -> Unit,
+    onStopAdbDaemon: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
     onRequestSaf: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onToggleFloatingOverlay: (Boolean) -> Unit,
@@ -116,6 +133,7 @@ fun SettingsScreen(
         mutableStateOf(config.customSoundRootOverride.orEmpty())
     }
     var showPathEditor by remember { mutableStateOf(false) }
+    var showManualAdbSheet by remember { mutableStateOf(false) }
     var confirmClearBackup by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
@@ -133,7 +151,7 @@ fun SettingsScreen(
         item {
             SectionHeader(
                 title = "权限引擎",
-                subtitle = "推荐 Root 或 Shizuku 免 Root，默认自动按优先级切换",
+                subtitle = "支持 Root、Shizuku 或内置无线 ADB（免装 Shizuku 离线保活）",
                 trailing = {
                     IconButton(onClick = onRefreshAll) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TechYellow)
@@ -179,6 +197,18 @@ fun SettingsScreen(
                     } else null,
                     actionLabel = "申请 Shizuku 授权",
                     onAction = onRequestShizuku
+                )
+                WirelessAdbProviderCard(
+                    status = storageOverview.statuses[AccessMode.WIRELESS_ADB],
+                    isActive = storageOverview.activeProviderMode == AccessMode.WIRELESS_ADB,
+                    isPairedOnce = config.adbPairedOnce,
+                    pairingState = adbPairingState,
+                    onStartNotificationPairing = onStartAdbNotificationPairing,
+                    onStopNotificationPairing = onStopAdbNotificationPairing,
+                    onActivateAuto = { onActivateAdbDaemon(null, null) },
+                    onOpenManualSheet = { showManualAdbSheet = true },
+                    onStopDaemon = onStopAdbDaemon,
+                    onOpenDeveloperOptions = onOpenDeveloperOptions
                 )
                 ProviderStatusCard(
                     title = "SAF 系统目录授权",
@@ -660,6 +690,336 @@ fun SettingsScreen(
                 TextButton(onClick = { confirmClearBackup = false }) { Text("取消") }
             }
         )
+    }
+
+    if (showManualAdbSheet) {
+        ManualWirelessAdbSheet(
+            isPairedOnce = config.adbPairedOnce,
+            onDismiss = { showManualAdbSheet = false },
+            onOpenDeveloperOptions = onOpenDeveloperOptions,
+            onPairManual = { host, port, code ->
+                showManualAdbSheet = false
+                onPairAdbManual(host, port, code)
+            },
+            onActivateManual = { host, port ->
+                showManualAdbSheet = false
+                onActivateAdbDaemon(host, port)
+            }
+        )
+    }
+}
+
+@Composable
+private fun WirelessAdbProviderCard(
+    status: ProviderStatus?,
+    isActive: Boolean,
+    isPairedOnce: Boolean,
+    pairingState: AdbPairingUiState,
+    onStartNotificationPairing: () -> Unit,
+    onStopNotificationPairing: () -> Unit,
+    onActivateAuto: () -> Unit,
+    onOpenManualSheet: () -> Unit,
+    onStopDaemon: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit
+) {
+    val isReady = status?.isReady == true
+    val stateColor = when (status?.state) {
+        ProviderState.READY -> WtmColors.SignalGreen
+        ProviderState.PERMISSION_REQUIRED, ProviderState.NOT_RUNNING -> WtmColors.TechYellow
+        else -> WtmColors.TextMuted
+    }
+
+    GlassCard(
+        borderColor = when {
+            isActive -> WtmColors.SignalGreen.copy(alpha = 0.65f)
+            pairingState.isSearching -> WtmColors.ElectricCyan.copy(alpha = 0.6f)
+            else -> WtmColors.BorderSubtle
+        },
+        shape = ObsidianShapes.CardMedium
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WifiTethering,
+                        contentDescription = null,
+                        tint = stateColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "内置无线 ADB（离线保活）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WtmColors.TextPrimary
+                    )
+                }
+                when {
+                    isActive -> StatusPill(text = "使用中", color = WtmColors.SignalGreen)
+                    isReady -> StatusPill(text = "保活中", color = WtmColors.ElectricCyan)
+                    isPairedOnce -> StatusPill(text = "已配对", color = WtmColors.TechYellow)
+                }
+            }
+
+            Text(
+                text = status?.message ?: "免装 Shizuku：配对激活一次后，关闭无线调试和 Wi-Fi 也可持续使用",
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = WtmColors.TextSecondary
+            )
+
+            if (pairingState.isSearching) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ObsidianShapes.ButtonCompact)
+                        .background(WtmColors.BgDark)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = pairingState.statusMessage.ifBlank { "正在监听无线调试配对服务..." },
+                        fontSize = 11.5.sp,
+                        color = WtmColors.ElectricCyan,
+                        lineHeight = 16.sp
+                    )
+                }
+            } else if (!isReady) {
+                Text(
+                    text = "激活后将在后台运行独立守护进程，随后可立即关闭「无线调试」与 Wi-Fi；仅手机重启后需再点一次「一键激活」。",
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = WtmColors.TextMuted
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when {
+                    isReady -> {
+                        OutlinedButton(
+                            onClick = onStopDaemon,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = ObsidianShapes.Pill
+                        ) {
+                            Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("停止守护", fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = onOpenManualSheet,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = ObsidianShapes.Pill
+                        ) {
+                            Text("重新配对", fontSize = 12.sp)
+                        }
+                    }
+
+                    pairingState.isSearching -> {
+                        OutlinedButton(
+                            onClick = onOpenDeveloperOptions,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = ObsidianShapes.Pill,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.DeveloperMode, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("打开开发者选项", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = onStopNotificationPairing,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = ObsidianShapes.Pill
+                        ) {
+                            Text("停止监听", fontSize = 12.sp)
+                        }
+                    }
+
+                    isPairedOnce -> {
+                        ObsidianGradientButton(
+                            text = "一键激活保活",
+                            onClick = onActivateAuto,
+                            height = 36.dp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = onStartNotificationPairing,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = ObsidianShapes.Pill
+                        ) {
+                            Text("重配对", fontSize = 11.5.sp)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenManualSheet,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = ObsidianShapes.Pill
+                        ) {
+                            Text("手动", fontSize = 11.5.sp)
+                        }
+                    }
+
+                    else -> {
+                        ObsidianGradientButton(
+                            text = "通知栏配对",
+                            onClick = onStartNotificationPairing,
+                            height = 36.dp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = onOpenManualSheet,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = ObsidianShapes.Pill
+                        ) {
+                            Text("手动配对/激活", fontSize = 11.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualWirelessAdbSheet(
+    isPairedOnce: Boolean,
+    onDismiss: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
+    onPairManual: (String, Int, String) -> Unit,
+    onActivateManual: (String?, Int?) -> Unit
+) {
+    var modeIndex by remember { mutableStateOf(if (isPairedOnce) 1 else 0) }
+    var hostText by remember { mutableStateOf("127.0.0.1") }
+    var pairingPortText by remember { mutableStateOf("") }
+    var pairingCodeText by remember { mutableStateOf("") }
+    var connectPortText by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = WtmColors.SurfaceElevated,
+        shape = ObsidianShapes.SheetTop
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "手动无线 ADB 配对 / 激活",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = WtmColors.TextPrimary
+                )
+                TextButton(onClick = onOpenDeveloperOptions) {
+                    Text("开开发者选项", fontSize = 12.sp, color = WtmColors.TechYellow)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = modeIndex == 0,
+                    onClick = { modeIndex = 0 },
+                    shape = ObsidianShapes.Pill,
+                    label = { Text("手动配对（首次）", fontSize = 12.sp) }
+                )
+                FilterChip(
+                    selected = modeIndex == 1,
+                    onClick = { modeIndex = 1 },
+                    shape = ObsidianShapes.Pill,
+                    label = { Text("指定端口激活", fontSize = 12.sp) }
+                )
+            }
+
+            if (modeIndex == 0) {
+                Text(
+                    text = "适合分屏场景：在系统「无线调试 -> 使用配对码配对设备」查看端口号与 6 位配对码填入下方，配对成功后将自动激活离线保活。",
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = WtmColors.TextSecondary
+                )
+                OutlinedTextField(
+                    value = pairingPortText,
+                    onValueChange = { pairingPortText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("配对端口号（IP 冒号后面的 5 位数字）") },
+                    singleLine = true,
+                    shape = ObsidianShapes.InputField,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pairingCodeText,
+                    onValueChange = { pairingCodeText = it.filter { ch -> ch.isDigit() }.take(6) },
+                    label = { Text("6 位配对码") },
+                    singleLine = true,
+                    shape = ObsidianShapes.InputField,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                val portInt = pairingPortText.toIntOrNull()
+                ObsidianGradientButton(
+                    text = "立即配对并激活保活",
+                    enabled = portInt != null && portInt in 1..65535 && pairingCodeText.length == 6,
+                    onClick = {
+                        if (portInt != null) {
+                            onPairManual(hostText, portInt, pairingCodeText)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Text(
+                    text = "若手机自动发现端口失败，可填写系统「无线调试」主界面显示的「IP 地址和端口」冒号后面的端口号（留空则自动搜索）。",
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = WtmColors.TextSecondary
+                )
+                OutlinedTextField(
+                    value = hostText,
+                    onValueChange = { hostText = it },
+                    label = { Text("主机地址（本机默认 127.0.0.1）") },
+                    singleLine = true,
+                    shape = ObsidianShapes.InputField,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = connectPortText,
+                    onValueChange = { connectPortText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("无线调试连接端口（留空自动发现）") },
+                    singleLine = true,
+                    shape = ObsidianShapes.InputField,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ObsidianGradientButton(
+                    text = "激活离线保活守护进程",
+                    onClick = {
+                        val p = connectPortText.toIntOrNull()
+                        onActivateManual(hostText.ifBlank { null }, p)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 

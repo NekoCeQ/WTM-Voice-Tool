@@ -9,13 +9,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 data class StorageOverview(
+    val selectedMode: AccessMode,
     val activeProviderMode: AccessMode?,
-    val preferredMode: AccessMode,
     val statuses: Map<AccessMode, ProviderStatus>,
     val targetDir: String,
     val targetDirExists: Boolean
 ) {
     val isReady: Boolean get() = activeProviderMode != null
+    val selectedStatus: ProviderStatus? get() = statuses[selectedMode]
     val activeStatus: ProviderStatus? get() = activeProviderMode?.let { statuses[it] }
 }
 
@@ -41,10 +42,22 @@ class StorageManager(
 
     private val refreshMutex = Mutex()
 
+    private fun resolveExplicitMode(raw: AccessMode): AccessMode {
+        if (raw != AccessMode.AUTO && raw in providers) return raw
+        // One-time migration for legacy configs that stored AUTO
+        val migrated = if (configStore.current.adbPairedOnce) {
+            AccessMode.WIRELESS_ADB
+        } else {
+            AccessMode.WIRELESS_ADB
+        }
+        configStore.update { it.copy(preferredAccessMode = migrated) }
+        return migrated
+    }
+
     private val _overview = MutableStateFlow(
         StorageOverview(
+            selectedMode = resolveExplicitMode(configStore.current.preferredAccessMode),
             activeProviderMode = null,
-            preferredMode = configStore.current.preferredAccessMode,
             statuses = emptyMap(),
             targetDir = configStore.current.resolvedSoundDir,
             targetDirExists = false
@@ -54,31 +67,30 @@ class StorageManager(
 
     suspend fun refreshStatuses(): StorageOverview = refreshMutex.withLock {
         val cfg = configStore.current
+        val selectedMode = resolveExplicitMode(cfg.preferredAccessMode)
         val targetDir = cfg.resolvedSoundDir
         val statuses = linkedMapOf<AccessMode, ProviderStatus>()
 
-        val checkOrder = listOf(
-            AccessMode.ROOT,
-            AccessMode.SHIZUKU,
-            AccessMode.WIRELESS_ADB,
-            AccessMode.SAF
-        )
-        for (m in checkOrder) {
-            statuses[m] = providers.getValue(m).checkAvailability(targetDir)
+        // Always perform full availability check on the user's selected mode.
+        // For unselected Shizuku, do a lightweight non-blocking check so it never stalls other modes.
+        for (m in AccessMode.selectableModes) {
+            statuses[m] = if (m == AccessMode.SHIZUKU && selectedMode != AccessMode.SHIZUKU) {
+                shizukuProvider.checkLightweightStatus()
+            } else {
+                providers.getValue(m).checkAvailability(targetDir)
+            }
         }
 
-        val activeMode: AccessMode? = when (cfg.preferredAccessMode) {
-            AccessMode.AUTO -> checkOrder.firstOrNull { statuses[it]?.isReady == true }
-            else -> cfg.preferredAccessMode.takeIf { statuses[it]?.isReady == true }
-        }
+        // Strict explicit mode: never silently fall back to another engine when selected mode is unavailable
+        val activeMode: AccessMode? = selectedMode.takeIf { statuses[it]?.isReady == true }
 
         val dirExists = activeMode?.let { mode ->
             providers[mode]?.exists(targetDir) == true
         } ?: false
 
         val result = StorageOverview(
+            selectedMode = selectedMode,
             activeProviderMode = activeMode,
-            preferredMode = cfg.preferredAccessMode,
             statuses = statuses,
             targetDir = targetDir,
             targetDirExists = dirExists
@@ -89,29 +101,33 @@ class StorageManager(
 
     suspend fun requireActiveProvider(): Result<StorageProvider> {
         val current = _overview.value
-        val activeMode = current.activeProviderMode ?: refreshStatuses().activeProviderMode
+        val overview = if (current.activeProviderMode != null) current else refreshStatuses()
+        val activeMode = overview.activeProviderMode
         val provider = activeMode?.let { providers[it] }
         return if (provider != null) {
             Result.success(provider)
         } else {
+            val modeName = overview.selectedMode.shortLabel
+            val reason = overview.selectedStatus?.message ?: "权限不可用"
             Result.failure(
-                IllegalStateException("没有可用的存储权限引擎，请在设置中授予 Root、Shizuku 或 SAF 权限")
+                IllegalStateException("当前所选权限「$modeName」不可用：$reason")
             )
         }
     }
 
+    fun selectExplicitMode(mode: AccessMode) {
+        if (mode == AccessMode.AUTO || mode !in providers) return
+        configStore.update { it.copy(preferredAccessMode = mode) }
+    }
+
     suspend fun requestRootAndRefresh(): StorageOverview {
-        val granted = rootProvider.requestRootAccess()
-        if (granted) {
-            val pref = configStore.current.preferredAccessMode
-            if (pref != AccessMode.AUTO && pref != AccessMode.ROOT) {
-                configStore.update { it.copy(preferredAccessMode = AccessMode.ROOT) }
-            }
-        }
+        selectExplicitMode(AccessMode.ROOT)
+        rootProvider.requestRootAccess()
         return refreshStatuses()
     }
 
     fun requestShizukuPermission() {
+        selectExplicitMode(AccessMode.SHIZUKU)
         shizukuProvider.requestPermission()
     }
 
@@ -120,6 +136,7 @@ class StorageManager(
     }
 
     suspend fun pairWirelessAdb(host: String, port: Int, code: String): Result<Unit> {
+        selectExplicitMode(AccessMode.WIRELESS_ADB)
         return adbProvider.pairWireless(host, port, code)
     }
 
@@ -127,19 +144,9 @@ class StorageManager(
         manualHost: String? = null,
         manualConnectPort: Int? = null
     ): Result<String> {
+        selectExplicitMode(AccessMode.WIRELESS_ADB)
         val res = adbProvider.activateDaemon(manualHost, manualConnectPort)
-        if (res.isSuccess) {
-            // If user previously locked another unavailable mode (e.g. Shizuku), switch to WIRELESS_ADB automatically
-            val pref = configStore.current.preferredAccessMode
-            if (pref != AccessMode.AUTO && pref != AccessMode.WIRELESS_ADB) {
-                configStore.update { it.copy(preferredAccessMode = AccessMode.WIRELESS_ADB) }
-            }
-            val overview = refreshStatuses()
-            if (overview.activeProviderMode == null) {
-                configStore.update { it.copy(preferredAccessMode = AccessMode.WIRELESS_ADB) }
-                refreshStatuses()
-            }
-        }
+        refreshStatuses()
         return res
     }
 

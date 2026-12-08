@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -29,10 +30,12 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -147,11 +150,11 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Permission Engine (top priority so users jumping from Home see authorization immediately)
+        // 1. Permission Engine (explicit inline selection on each card, no auto-fallback)
         item {
             SectionHeader(
                 title = "权限引擎",
-                subtitle = "支持 Root、Shizuku 或内置无线 ADB（免装 Shizuku 离线保活）",
+                subtitle = "直接在下方点选要使用的权限；若当前所选权限不可用将在框内提示原因",
                 trailing = {
                     IconButton(onClick = onRefreshAll) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TechYellow)
@@ -161,48 +164,43 @@ fun SettingsScreen(
         }
 
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AccessMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = config.preferredAccessMode == mode,
-                        onClick = { onSelectAccessMode(mode) },
-                        shape = ObsidianShapes.Pill,
-                        label = { Text(mode.shortLabel, fontSize = 12.sp) }
-                    )
-                }
-            }
-        }
-
-        item {
+            val selectedMode = storageOverview.selectedMode
             val shizukuStatus = storageOverview.statuses[AccessMode.SHIZUKU]
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProviderStatusCard(
                     title = "Root 权限 (libsu)",
                     status = storageOverview.statuses[AccessMode.ROOT],
-                    isActive = storageOverview.activeProviderMode == AccessMode.ROOT,
+                    isSelected = selectedMode == AccessMode.ROOT,
+                    onSelect = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAccessMode(AccessMode.ROOT)
+                    },
                     actionLabel = "申请 / 检测 Root",
                     onAction = onRequestRoot
                 )
                 ProviderStatusCard(
                     title = "Shizuku 免 Root",
                     status = shizukuStatus,
-                    isActive = storageOverview.activeProviderMode == AccessMode.SHIZUKU,
-                    hint = if (shizukuStatus?.isReady != true) {
+                    isSelected = selectedMode == AccessMode.SHIZUKU,
+                    hint = if (selectedMode == AccessMode.SHIZUKU && shizukuStatus?.isReady != true) {
                         "请先在 Shizuku 内启动服务；若授权列表未刷新，点下方申请按钮后重启 Shizuku 重试。"
                     } else null,
+                    onSelect = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAccessMode(AccessMode.SHIZUKU)
+                    },
                     actionLabel = "申请 Shizuku 授权",
                     onAction = onRequestShizuku
                 )
                 WirelessAdbProviderCard(
                     status = storageOverview.statuses[AccessMode.WIRELESS_ADB],
-                    isActive = storageOverview.activeProviderMode == AccessMode.WIRELESS_ADB,
+                    isSelected = selectedMode == AccessMode.WIRELESS_ADB,
                     isPairedOnce = config.adbPairedOnce,
                     pairingState = adbPairingState,
+                    onSelect = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAccessMode(AccessMode.WIRELESS_ADB)
+                    },
                     onStartNotificationPairing = onStartAdbNotificationPairing,
                     onStopNotificationPairing = onStopAdbNotificationPairing,
                     onActivateAuto = { onActivateAdbDaemon(null, null) },
@@ -213,7 +211,11 @@ fun SettingsScreen(
                 ProviderStatusCard(
                     title = "SAF 系统目录授权",
                     status = storageOverview.statuses[AccessMode.SAF],
-                    isActive = storageOverview.activeProviderMode == AccessMode.SAF,
+                    isSelected = selectedMode == AccessMode.SAF,
+                    onSelect = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAccessMode(AccessMode.SAF)
+                    },
                     actionLabel = "选择 sound 目录",
                     onAction = onRequestSaf
                 )
@@ -712,9 +714,10 @@ fun SettingsScreen(
 @Composable
 private fun WirelessAdbProviderCard(
     status: ProviderStatus?,
-    isActive: Boolean,
+    isSelected: Boolean,
     isPairedOnce: Boolean,
     pairingState: AdbPairingUiState,
+    onSelect: () -> Unit,
     onStartNotificationPairing: () -> Unit,
     onStopNotificationPairing: () -> Unit,
     onActivateAuto: () -> Unit,
@@ -723,15 +726,12 @@ private fun WirelessAdbProviderCard(
     onOpenDeveloperOptions: () -> Unit
 ) {
     val isReady = status?.isReady == true
-    val stateColor = when (status?.state) {
-        ProviderState.READY -> WtmColors.SignalGreen
-        ProviderState.PERMISSION_REQUIRED, ProviderState.NOT_RUNNING -> WtmColors.TechYellow
-        else -> WtmColors.TextMuted
-    }
+    val isSelectedUnavailable = isSelected && !isReady
 
     GlassCard(
         borderColor = when {
-            isActive -> WtmColors.SignalGreen.copy(alpha = 0.65f)
+            isSelected && isReady -> WtmColors.SignalGreen.copy(alpha = 0.65f)
+            isSelectedUnavailable -> WtmColors.AlertCrimson.copy(alpha = 0.65f)
             pairingState.isSearching -> WtmColors.ElectricCyan.copy(alpha = 0.6f)
             else -> WtmColors.BorderSubtle
         },
@@ -742,7 +742,9 @@ private fun WirelessAdbProviderCard(
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onSelect),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -752,10 +754,20 @@ private fun WirelessAdbProviderCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = when {
+                            isSelected && isReady -> WtmColors.SignalGreen
+                            isSelected -> WtmColors.AlertCrimson
+                            else -> WtmColors.TextMuted
+                        },
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Icon(
                         imageVector = Icons.Rounded.WifiTethering,
                         contentDescription = null,
-                        tint = stateColor,
-                        modifier = Modifier.size(18.dp)
+                        tint = if (isReady) WtmColors.SignalGreen else WtmColors.TechYellow,
+                        modifier = Modifier.size(17.dp)
                     )
                     Text(
                         text = "内置无线 ADB（离线保活）",
@@ -764,19 +776,42 @@ private fun WirelessAdbProviderCard(
                         color = WtmColors.TextPrimary
                     )
                 }
-                when {
-                    isActive -> StatusPill(text = "使用中", color = WtmColors.SignalGreen)
-                    isReady -> StatusPill(text = "保活中", color = WtmColors.ElectricCyan)
-                    isPairedOnce -> StatusPill(text = "已配对", color = WtmColors.TechYellow)
+                if (isSelected) {
+                    StatusPill(
+                        text = if (isReady) "当前使用" else "已选 · 不可用",
+                        color = if (isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(ObsidianShapes.Pill)
+                            .background(WtmColors.TechYellow.copy(alpha = 0.14f))
+                            .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.35f), ObsidianShapes.Pill)
+                            .clickable(onClick = onSelect)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "使用此权限",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TechYellow
+                        )
+                    }
                 }
             }
 
-            Text(
-                text = status?.message ?: "免装 Shizuku：配对激活一次后，关闭无线调试和 Wi-Fi 也可持续使用",
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                color = WtmColors.TextSecondary
-            )
+            if (isSelectedUnavailable) {
+                UnavailableReasonBanner(
+                    reason = status?.message ?: "内置无线 ADB 尚未激活，请先配对或一键激活保活"
+                )
+            } else {
+                Text(
+                    text = status?.message ?: "免装 Shizuku：配对激活一次后，关闭无线调试和 Wi-Fi 也可持续使用",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = if (isReady) WtmColors.SignalGreen else WtmColors.TextSecondary
+                )
+            }
 
             if (pairingState.isSearching) {
                 Box(
@@ -1056,11 +1091,14 @@ private fun SettingsSwitchRow(
 private fun ProviderStatusCard(
     title: String,
     status: ProviderStatus?,
-    isActive: Boolean,
+    isSelected: Boolean,
     hint: String? = null,
+    onSelect: () -> Unit,
     actionLabel: String,
     onAction: () -> Unit
 ) {
+    val isReady = status?.isReady == true
+    val isSelectedUnavailable = isSelected && !isReady
     val stateColor = when (status?.state) {
         ProviderState.READY -> WtmColors.SignalGreen
         ProviderState.PERMISSION_REQUIRED, ProviderState.NOT_RUNNING -> WtmColors.TechYellow
@@ -1068,7 +1106,11 @@ private fun ProviderStatusCard(
     }
 
     GlassCard(
-        borderColor = if (isActive) WtmColors.SignalGreen.copy(alpha = 0.6f) else WtmColors.BorderSubtle,
+        borderColor = when {
+            isSelected && isReady -> WtmColors.SignalGreen.copy(alpha = 0.65f)
+            isSelectedUnavailable -> WtmColors.AlertCrimson.copy(alpha = 0.65f)
+            else -> WtmColors.BorderSubtle
+        },
         shape = ObsidianShapes.CardMedium
     ) {
         Column(
@@ -1076,7 +1118,9 @@ private fun ProviderStatusCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onSelect),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1086,10 +1130,20 @@ private fun ProviderStatusCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = if (status?.isReady == true) Icons.Rounded.Security else Icons.Rounded.AdminPanelSettings,
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = when {
+                            isSelected && isReady -> WtmColors.SignalGreen
+                            isSelected -> WtmColors.AlertCrimson
+                            else -> WtmColors.TextMuted
+                        },
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Icon(
+                        imageVector = if (isReady) Icons.Rounded.Security else Icons.Rounded.AdminPanelSettings,
                         contentDescription = null,
                         tint = stateColor,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Text(
                         text = title,
@@ -1098,16 +1152,41 @@ private fun ProviderStatusCard(
                         color = WtmColors.TextPrimary
                     )
                 }
-                if (isActive) {
-                    StatusPill(text = "使用中", color = WtmColors.SignalGreen)
+                if (isSelected) {
+                    StatusPill(
+                        text = if (isReady) "当前使用" else "已选 · 不可用",
+                        color = if (isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(ObsidianShapes.Pill)
+                            .background(WtmColors.TechYellow.copy(alpha = 0.14f))
+                            .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.35f), ObsidianShapes.Pill)
+                            .clickable(onClick = onSelect)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "使用此权限",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TechYellow
+                        )
+                    }
                 }
             }
 
-            Text(
-                text = status?.message ?: "等待检测...",
-                fontSize = 12.sp,
-                color = WtmColors.TextSecondary
-            )
+            if (isSelectedUnavailable) {
+                UnavailableReasonBanner(
+                    reason = status?.message ?: "当前所选权限不可用，请先完成授权或启动服务"
+                )
+            } else {
+                Text(
+                    text = status?.message ?: "等待检测...",
+                    fontSize = 12.sp,
+                    color = if (isReady) WtmColors.SignalGreen else WtmColors.TextSecondary
+                )
+            }
 
             if (!hint.isNullOrBlank()) {
                 Text(
@@ -1128,5 +1207,32 @@ private fun ProviderStatusCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UnavailableReasonBanner(reason: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ObsidianShapes.ButtonCompact)
+            .background(WtmColors.AlertCrimson.copy(alpha = 0.12f))
+            .border(0.75.dp, WtmColors.AlertCrimson.copy(alpha = 0.38f), ObsidianShapes.ButtonCompact)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Warning,
+            contentDescription = null,
+            tint = WtmColors.AlertCrimson,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = "权限不可用：$reason",
+            fontSize = 11.5.sp,
+            lineHeight = 17.sp,
+            color = WtmColors.AlertCrimson
+        )
     }
 }

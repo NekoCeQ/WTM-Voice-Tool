@@ -604,7 +604,11 @@ private fun LiquidTopBar(
     modifier: Modifier = Modifier
 ) {
     val statusColor = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
-    val statusText = storageOverview.activeProviderMode?.shortLabel ?: "未授权"
+    val statusText = if (storageOverview.isReady) {
+        storageOverview.selectedMode.shortLabel
+    } else {
+        "${storageOverview.selectedMode.shortLabel} 不可用"
+    }
 
     val bgModifier = if (liquidEnabled) {
         Modifier

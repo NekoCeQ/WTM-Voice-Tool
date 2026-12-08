@@ -302,13 +302,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             app.contentResolver.takePersistableUriPermission(uri, flags)
         }
         configStore.update { it.copy(safTreeUri = uri.toString()) }
+        storageManager.selectExplicitMode(AccessMode.SAF)
         refreshStorageAndGameDir()
-        toast("已保存 SAF 目录授权")
+        toast("已保存 SAF 目录授权并切换为 SAF 引擎")
     }
 
     fun setPreferredAccessMode(mode: AccessMode) {
-        configStore.update { it.copy(preferredAccessMode = mode) }
+        storageManager.selectExplicitMode(mode)
         refreshStorageAndGameDir()
+        toast("已切换为「${mode.shortLabel}」权限引擎")
     }
 
     fun updateGamePathConfig(packageName: String, soundSubPath: String, customOverride: String) {

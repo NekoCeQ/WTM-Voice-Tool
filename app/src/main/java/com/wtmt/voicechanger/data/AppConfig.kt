@@ -23,7 +23,7 @@ enum class ThemeAccent(val label: String) {
 data class AppConfig(
     val packageName: String = DEFAULT_PACKAGE_NAME,
     val soundSubPath: String = DEFAULT_SOUND_SUB_PATH,
-    val preferredAccessMode: AccessMode = AccessMode.AUTO,
+    val preferredAccessMode: AccessMode = AccessMode.WIRELESS_ADB,
     val safTreeUri: String? = null,
     val autoBackupBeforeApply: Boolean = true,
     val activePackId: String? = null,

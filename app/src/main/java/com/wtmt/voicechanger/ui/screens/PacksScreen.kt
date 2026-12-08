@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -198,7 +199,7 @@ fun PacksScreen(
             item {
                 QuickStartChecklistCard(
                     storageReady = storageOverview.isReady,
-                    storageLabel = storageOverview.activeProviderMode?.shortLabel,
+                    storageLabel = storageOverview.selectedMode.shortLabel,
                     overlayReady = !config.enableFloatingOverlay || hasOverlayPermission,
                     hasPacks = packs.isNotEmpty(),
                     onOpenSettings = onOpenSettings,
@@ -853,9 +854,9 @@ private fun LauncherHeroCard(
                 ) {
                     StatusPill(
                         text = if (storageOverview.isReady) {
-                            "${storageOverview.activeProviderMode?.shortLabel} 已就绪"
+                            "${storageOverview.selectedMode.shortLabel} 已就绪"
                         } else {
-                            "未授权目录权限"
+                            "${storageOverview.selectedMode.shortLabel} 权限不可用"
                         },
                         color = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
                     )
@@ -904,8 +905,33 @@ private fun LauncherHeroCard(
                 // Primary 1-Tap Action
                 when {
                     !storageOverview.isReady -> {
+                        val reason = storageOverview.selectedStatus?.message
+                            ?: "当前所选权限「${storageOverview.selectedMode.shortLabel}」不可用，请前往设置处理或切换其他权限"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(ObsidianShapes.ButtonCompact)
+                                .background(WtmColors.AlertCrimson.copy(alpha = 0.12f))
+                                .border(0.75.dp, WtmColors.AlertCrimson.copy(alpha = 0.38f), ObsidianShapes.ButtonCompact)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = WtmColors.AlertCrimson,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "当前权限不可用：$reason",
+                                fontSize = 11.5.sp,
+                                lineHeight = 17.sp,
+                                color = WtmColors.AlertCrimson
+                            )
+                        }
                         ObsidianGradientButton(
-                            text = "去授予目录权限（Root / Shizuku / 无线 ADB）",
+                            text = "去设置处理 ${storageOverview.selectedMode.shortLabel} 权限",
                             icon = Icons.Rounded.Security,
                             onClick = onOpenSettings,
                             modifier = Modifier.fillMaxWidth()
@@ -1224,7 +1250,7 @@ private fun QuickStartChecklistCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 QuickStatusChip(
-                    label = if (storageReady) (storageLabel ?: "权限") else "目录权限",
+                    label = if (storageReady) (storageLabel ?: "权限") else "权限不可用",
                     done = storageReady,
                     onClick = onOpenSettings,
                     modifier = Modifier.weight(1f)

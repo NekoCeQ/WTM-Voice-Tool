@@ -208,6 +208,57 @@ class ShizukuStorageProvider(
         }
     }
 
+    fun checkLightweightStatus(): ProviderStatus {
+        if (!Shizuku.pingBinder()) {
+            val installed = isShizukuAppInstalled()
+            return if (installed) {
+                ProviderStatus(
+                    mode = mode,
+                    state = ProviderState.NOT_RUNNING,
+                    message = "已安装 Shizuku，但服务未启动（请先在 Shizuku 内启动服务）"
+                )
+            } else {
+                ProviderStatus(
+                    mode = mode,
+                    state = ProviderState.NOT_INSTALLED,
+                    message = "未检测到 Shizuku（需先安装并启动 Shizuku）"
+                )
+            }
+        }
+        if (Shizuku.isPreV11()) {
+            return ProviderStatus(
+                mode = mode,
+                state = ProviderState.UNAVAILABLE,
+                message = "Shizuku 版本过低，请更新至最新版"
+            )
+        }
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            return ProviderStatus(
+                mode = mode,
+                state = ProviderState.PERMISSION_REQUIRED,
+                message = "Shizuku 已运行，但尚未授予本应用权限"
+            )
+        }
+        val current = fileService
+        if ((current != null && current.asBinder().pingBinder()) || useShellFallback) {
+            val uidLabel = when (val uid = runCatching { Shizuku.getUid() }.getOrDefault(-1)) {
+                0 -> "Root/UID 0"
+                2000 -> "ADB/UID 2000"
+                else -> "UID $uid"
+            }
+            return ProviderStatus(
+                mode = mode,
+                state = ProviderState.READY,
+                message = "Shizuku 已连接 ($uidLabel)"
+            )
+        }
+        return ProviderStatus(
+            mode = mode,
+            state = ProviderState.NOT_RUNNING,
+            message = "Shizuku 已授权，选择使用后将立即建立连接"
+        )
+    }
+
     override suspend fun checkAvailability(targetDir: String): ProviderStatus =
         withContext(Dispatchers.IO) {
             try {

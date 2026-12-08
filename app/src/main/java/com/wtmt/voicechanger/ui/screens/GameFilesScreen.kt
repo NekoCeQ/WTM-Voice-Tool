@@ -166,12 +166,13 @@ fun GameFilesScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "尚未获取目录读取权限",
+                            text = "当前权限「${storageOverview.selectedMode.shortLabel}」不可用",
                             fontWeight = FontWeight.Bold,
-                            color = WtmColors.TextPrimary
+                            color = WtmColors.AlertCrimson
                         )
                         Text(
-                            text = "请先前往「设置」授予 Root、Shizuku 或 SAF 权限后再浏览游戏音频目录。",
+                            text = storageOverview.selectedStatus?.message
+                                ?: "请前往「设置」处理当前权限或选择其他可用权限后再浏览游戏音频目录。",
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary
                         )

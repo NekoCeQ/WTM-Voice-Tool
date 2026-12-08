@@ -5,11 +5,15 @@ import java.io.File
 
 @Serializable
 enum class AccessMode(val displayName: String, val shortLabel: String) {
-    AUTO("自动选择 (Root > Shizuku > 无线 ADB > SAF)", "自动"),
+    AUTO("自动选择", "自动"), // Legacy config compatibility only; migrated to explicit mode
     ROOT("Root 权限 (libsu)", "Root"),
     SHIZUKU("Shizuku 免 Root", "Shizuku"),
     WIRELESS_ADB("内置无线 ADB（离线保活）", "无线 ADB"),
-    SAF("SAF 目录授权", "SAF")
+    SAF("SAF 目录授权", "SAF");
+
+    companion object {
+        val selectableModes: List<AccessMode> = listOf(ROOT, SHIZUKU, WIRELESS_ADB, SAF)
+    }
 }
 
 enum class ProviderState {

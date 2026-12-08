@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
@@ -132,6 +133,17 @@ fun PacksScreen(
     var confirmRestore by remember { mutableStateOf(false) }
     var confirmDirectApplyPack by remember { mutableStateOf<VoicePack?>(null) }
     var overlayGuidePack by remember { mutableStateOf<Pair<VoicePack, Boolean>?>(null) }
+    var packSearchQuery by remember { mutableStateOf("") }
+
+    val filteredPacks = remember(packs, packSearchQuery) {
+        val q = packSearchQuery.trim().lowercase()
+        if (q.isEmpty() || packs.size < 5) packs
+        else packs.filter {
+            it.name.lowercase().contains(q) ||
+                it.author.lowercase().contains(q) ||
+                it.description.lowercase().contains(q)
+        }
+    }
 
     val selectedPack = remember(packs, config.selectedPackId, config.activePackId) {
         packs.firstOrNull { it.id == config.selectedPackId }
@@ -326,21 +338,55 @@ fun PacksScreen(
                 EmptyLibraryCard(onOpenImport = { showImportSheet = true })
             }
         } else {
-            items(packs, key = { it.id }) { pack ->
-                val isSelected = selectedPack?.id == pack.id
-                val isActiveOnDisk = activePack?.id == pack.id
-                SelectableVoicePackRow(
-                    pack = pack,
-                    isSelected = isSelected,
-                    isActiveOnDisk = isActiveOnDisk,
-                    onSelect = {
-                        if (!isSelected) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectPack(pack.id)
-                        }
-                    },
-                    onMoreClick = { menuPack = pack }
-                )
+            if (packs.size >= 5) {
+                item {
+                    OutlinedTextField(
+                        value = packSearchQuery,
+                        onValueChange = { packSearchQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("筛选语音包名称或备注...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (packSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { packSearchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "清空")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField
+                    )
+                }
+            }
+
+            if (filteredPacks.isEmpty()) {
+                item {
+                    GlassCard {
+                        Text(
+                            text = "未找到匹配「$packSearchQuery」的语音包。",
+                            modifier = Modifier.padding(18.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary
+                        )
+                    }
+                }
+            } else {
+                items(filteredPacks, key = { it.id }) { pack ->
+                    val isSelected = selectedPack?.id == pack.id
+                    val isActiveOnDisk = activePack?.id == pack.id
+                    SelectableVoicePackRow(
+                        pack = pack,
+                        isSelected = isSelected,
+                        isActiveOnDisk = isActiveOnDisk,
+                        onSelect = {
+                            if (!isSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectPack(pack.id)
+                            }
+                        },
+                        onMoreClick = { menuPack = pack }
+                    )
+                }
             }
         }
     }

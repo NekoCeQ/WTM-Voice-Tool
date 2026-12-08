@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -353,34 +355,43 @@ fun VoiceStudioScreen(
             }
 
             if (block != null && block.samples.isNotEmpty()) {
-                HorizontalDivider(color = WtmColors.BorderSubtle)
-                Row(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    shape = ObsidianShapes.CardMedium,
+                    color = WtmColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, WtmColors.BorderGlass),
+                    shadowElevation = 8.dp
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = studioState.outputMode == Fsb5Mode.FADPCM,
-                            onClick = { onSetOutputMode(Fsb5Mode.FADPCM) },
-                            shape = ObsidianShapes.Pill,
-                            label = { Text("FADPCM", fontSize = 11.5.sp) }
-                        )
-                        FilterChip(
-                            selected = studioState.outputMode == Fsb5Mode.PCM16,
-                            onClick = { onSetOutputMode(Fsb5Mode.PCM16) },
-                            shape = ObsidianShapes.Pill,
-                            label = { Text("PCM16", fontSize = 11.5.sp) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = studioState.outputMode == Fsb5Mode.FADPCM,
+                                onClick = { onSetOutputMode(Fsb5Mode.FADPCM) },
+                                shape = ObsidianShapes.Pill,
+                                label = { Text("FADPCM", fontSize = 11.5.sp) }
+                            )
+                            FilterChip(
+                                selected = studioState.outputMode == Fsb5Mode.PCM16,
+                                onClick = { onSetOutputMode(Fsb5Mode.PCM16) },
+                                shape = ObsidianShapes.Pill,
+                                label = { Text("PCM16", fontSize = 11.5.sp) }
+                            )
+                        }
+                        ObsidianGradientButton(
+                            text = "重打包 (${studioState.replacements.size})",
+                            onClick = { showRepackSheet = true },
+                            enabled = studioState.replacements.isNotEmpty(),
+                            height = 40.dp
                         )
                     }
-                    ObsidianGradientButton(
-                        text = "重打包 (${studioState.replacements.size})",
-                        onClick = { showRepackSheet = true },
-                        enabled = studioState.replacements.isNotEmpty(),
-                        height = 42.dp
-                    )
                 }
             }
         }

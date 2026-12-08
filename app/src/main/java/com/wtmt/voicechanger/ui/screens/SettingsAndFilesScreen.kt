@@ -1,6 +1,9 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,9 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -46,6 +53,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.BuildConfig
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
+import com.wtmt.voicechanger.data.ThemeAccent
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.ProviderState
 import com.wtmt.voicechanger.storage.ProviderStatus
@@ -65,6 +77,7 @@ import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import com.wtmt.voicechanger.ui.theme.paletteForAccent
 import com.wtmt.voicechanger.update.UpdateChecker
 
 @Composable
@@ -86,6 +99,7 @@ fun SettingsScreen(
     onToggleAutoRestoreOnExit: (Boolean) -> Unit,
     onToggleLiquidGlass: (Boolean) -> Unit,
     onToggleFloatingBottomBar: (Boolean) -> Unit,
+    onSelectThemeAccent: (ThemeAccent) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
     onOpenUpdateSheet: () -> Unit,
@@ -101,7 +115,9 @@ fun SettingsScreen(
     var customOverrideText by remember(config.customSoundRootOverride) {
         mutableStateOf(config.customSoundRootOverride.orEmpty())
     }
+    var showPathEditor by remember { mutableStateOf(false) }
     var confirmClearBackup by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -240,12 +256,12 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Appearance & Liquid Glass Switches
+        // 3. Appearance, Theme Accent & Liquid Glass Switches
         item {
             Spacer(Modifier.size(2.dp))
             SectionHeader(
                 title = "外观与显示",
-                subtitle = "液态玻璃实时模糊与悬浮底栏均支持即时开关"
+                subtitle = "自定义主题强调色、液态玻璃与悬浮底栏，即时生效"
             )
         }
 
@@ -255,6 +271,83 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "主题强调色",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = WtmColors.TextPrimary
+                            )
+                            StatusPill(
+                                text = config.themeAccent.label,
+                                color = WtmColors.TechYellow
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ThemeAccent.entries.forEach { preset ->
+                                val presetPalette = paletteForAccent(preset)
+                                val selected = config.themeAccent == preset
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .clip(ObsidianShapes.ButtonCompact)
+                                        .clickable {
+                                            if (!selected) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectThemeAccent(preset)
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(presetPalette.gradientStart, presetPalette.gradientEnd)
+                                                )
+                                            )
+                                            .border(
+                                                width = if (selected) 2.dp else 1.dp,
+                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.2f),
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = preset.label,
+                                                tint = Color(0xFF090A0E),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (selected) WtmColors.TextPrimary else WtmColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+
                     SettingsSwitchRow(
                         title = "液态玻璃效果",
                         subtitle = "开启实时背景折射模糊、动态呼吸流光与斜向高光描边；关闭切换纯净低功耗深色",
@@ -287,38 +380,49 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedTextField(
-                        value = pkgText,
-                        onValueChange = { pkgText = it },
-                        label = { Text("游戏包名") },
-                        singleLine = true,
-                        shape = ObsidianShapes.InputField,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = subPathText,
-                        onValueChange = { subPathText = it },
-                        label = { Text("音频相对路径") },
-                        singleLine = true,
-                        shape = ObsidianShapes.InputField,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = customOverrideText,
-                        onValueChange = { customOverrideText = it },
-                        label = { Text("自定义完整路径覆盖（留空则按上方拼接）") },
-                        placeholder = { Text(AppConfig.DEFAULT_SOUND_DIR) },
-                        singleLine = true,
-                        shape = ObsidianShapes.InputField,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "当前目标音频目录",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = "默认无需修改，仅测试服或特殊包名时自定义",
+                                fontSize = 11.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                        TextButton(
+                            onClick = { showPathEditor = !showPathEditor },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (showPathEditor) "收起" else "修改路径",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TechYellow
+                            )
+                            Icon(
+                                imageVector = if (showPathEditor) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = WtmColors.TechYellow,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(ObsidianShapes.ButtonCompact)
                             .background(WtmColors.BgDark)
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
                     ) {
                         Text(
                             text = config.resolvedSoundDir,
@@ -328,20 +432,56 @@ fun SettingsScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ObsidianGradientButton(
-                            text = "保存路径",
-                            onClick = { onSaveGamePath(pkgText, subPathText, customOverrideText) },
-                            height = 44.dp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(
-                            onClick = onResetGamePath,
-                            shape = ObsidianShapes.ButtonCompact
-                        ) {
-                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("默认")
+                    AnimatedVisibility(visible = showPathEditor) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = pkgText,
+                                onValueChange = { pkgText = it },
+                                label = { Text("游戏包名") },
+                                singleLine = true,
+                                shape = ObsidianShapes.InputField,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = subPathText,
+                                onValueChange = { subPathText = it },
+                                label = { Text("音频相对路径") },
+                                singleLine = true,
+                                shape = ObsidianShapes.InputField,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = customOverrideText,
+                                onValueChange = { customOverrideText = it },
+                                label = { Text("自定义完整路径覆盖（留空则按上方拼接）") },
+                                placeholder = { Text(AppConfig.DEFAULT_SOUND_DIR) },
+                                singleLine = true,
+                                shape = ObsidianShapes.InputField,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ObsidianGradientButton(
+                                    text = "保存路径",
+                                    onClick = {
+                                        onSaveGamePath(pkgText, subPathText, customOverrideText)
+                                        showPathEditor = false
+                                    },
+                                    height = 44.dp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        onResetGamePath()
+                                        showPathEditor = false
+                                    },
+                                    shape = ObsidianShapes.ButtonCompact
+                                ) {
+                                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("默认")
+                                }
+                            }
                         }
                     }
 

@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -568,14 +569,63 @@ fun SheetActionRow(
 }
 
 @Composable
+fun ObsidianSnackbar(
+    snackbarData: SnackbarData,
+    modifier: Modifier = Modifier
+) {
+    val msg = snackbarData.visuals.message
+    val dotColor = when {
+        msg.contains("失败") || msg.contains("错误") || msg.contains("无法") -> WtmColors.AlertCrimson
+        msg.contains("成功") || msg.contains("完成") || msg.contains("已导入") ||
+            msg.contains("已获取") || msg.contains("已保存") || msg.contains("已生成") ||
+            msg.contains("已应用") || msg.contains("已恢复") -> WtmColors.SignalGreen
+        else -> WtmColors.TechYellow
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = ObsidianShapes.CardMedium,
+        color = WtmColors.SurfaceElevated,
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.45f)),
+        shadowElevation = 12.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = WtmColors.TextPrimary,
+                lineHeight = 18.sp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
 fun BusyOverlayDialog(task: BusyTask) {
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
     ) {
-        GlassCard(
-            borderColor = WtmColors.TechYellow,
-            containerColor = WtmColors.SurfaceGlassElevated
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = ObsidianShapes.CardLarge,
+            color = WtmColors.SurfaceElevated,
+            border = BorderStroke(1.dp, WtmColors.TechYellow.copy(alpha = 0.55f)),
+            shadowElevation = 16.dp
         ) {
             Column(
                 modifier = Modifier.padding(22.dp),

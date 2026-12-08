@@ -15,9 +15,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -100,6 +102,7 @@ import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
 import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
+import com.wtmt.voicechanger.ui.components.ObsidianSnackbar
 import com.wtmt.voicechanger.ui.components.PulsingStatusDot
 import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.StatusPill
@@ -208,8 +211,8 @@ class MainActivity : ComponentActivity() {
         hasOverlayPermission = Settings.canDrawOverlays(this)
 
         setContent {
-            WtmTheme {
-                val config by viewModel.config.collectAsStateWithLifecycle()
+            val config by viewModel.config.collectAsStateWithLifecycle()
+            WtmTheme(accent = config.themeAccent) {
                 val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
                 val packs by viewModel.packs.collectAsStateWithLifecycle()
                 val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
@@ -261,134 +264,147 @@ class MainActivity : ComponentActivity() {
                         ) {
                             ObsidianAmbientBackground()
 
-                            when (selectedTab) {
-                                AppTab.HOME -> PacksScreen(
-                                    config = config,
-                                    storageOverview = storageOverview,
-                                    packs = packs,
-                                    backupManifest = backupManifest,
-                                    hotSwapStatus = hotSwapStatus,
-                                    hasOverlayPermission = hasOverlayPermission,
-                                    pendingSmartZip = pendingSmartZip,
-                                    contentPadding = screenInsets,
-                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                    onOpenGuide = { showGuideSheet = true },
-                                    onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
-                                    onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                                    onSelectPack = { viewModel.selectVoicePack(it) },
-                                    onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
-                                    onImportBanks = { importBanksLauncher.launch(arrayOf("*/*")) },
-                                    onImportFolder = { importFolderLauncher.launch(null) },
-                                    onAcceptSmartZipAsPc = { viewModel.acceptSmartZipAsPcAdapter() },
-                                    onAcceptSmartZipAsMobile = { viewModel.acceptSmartZipAsMobilePack() },
-                                    onDismissSmartZip = { viewModel.dismissSmartZipPrompt() },
-                                    onApplyPack = { viewModel.applyVoicePack(it) },
-                                    onStartHotSwap = { packId, launchGame ->
-                                        ensureNotificationPermission()
-                                        viewModel.startSafeLaunchHotSwap(packId, launchGame)
-                                    },
-                                    onTriggerHotSwapReplace = { viewModel.triggerHotSwapReplaceNow() },
-                                    onTriggerHotSwapRestore = { viewModel.triggerHotSwapRestoreNow() },
-                                    onStopHotSwap = { viewModel.stopHotSwapSession() },
-                                    onRestoreOriginal = { viewModel.restoreOriginalVoice() },
-                                    onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
-                                    onDeletePack = { viewModel.deletePack(it) },
-                                    onExportPack = { viewModel.exportPackZip(it) },
-                                    onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) }
-                                )
-
-                                AppTab.WORKSHOP -> Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(top = topContentInset, bottom = bottomContentInset)
-                                ) {
-                                    ObsidianSegmentedBar(
-                                        items = WorkshopSubTab.entries,
-                                        selected = workshopSubTab,
-                                        labelOf = { it.label },
-                                        onSelect = { viewModel.selectWorkshopSubTab(it) },
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            Crossfade(
+                                targetState = selectedTab,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "main_tab_crossfade"
+                            ) { currentTab ->
+                                when (currentTab) {
+                                    AppTab.HOME -> PacksScreen(
+                                        config = config,
+                                        storageOverview = storageOverview,
+                                        packs = packs,
+                                        backupManifest = backupManifest,
+                                        hotSwapStatus = hotSwapStatus,
+                                        hasOverlayPermission = hasOverlayPermission,
+                                        pendingSmartZip = pendingSmartZip,
+                                        contentPadding = screenInsets,
+                                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                        onOpenGuide = { showGuideSheet = true },
+                                        onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
+                                        onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                                        onSelectPack = { viewModel.selectVoicePack(it) },
+                                        onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                                        onImportBanks = { importBanksLauncher.launch(arrayOf("*/*")) },
+                                        onImportFolder = { importFolderLauncher.launch(null) },
+                                        onAcceptSmartZipAsPc = { viewModel.acceptSmartZipAsPcAdapter() },
+                                        onAcceptSmartZipAsMobile = { viewModel.acceptSmartZipAsMobilePack() },
+                                        onDismissSmartZip = { viewModel.dismissSmartZipPrompt() },
+                                        onApplyPack = { viewModel.applyVoicePack(it) },
+                                        onStartHotSwap = { packId, launchGame ->
+                                            ensureNotificationPermission()
+                                            viewModel.startSafeLaunchHotSwap(packId, launchGame)
+                                        },
+                                        onTriggerHotSwapReplace = { viewModel.triggerHotSwapReplaceNow() },
+                                        onTriggerHotSwapRestore = { viewModel.triggerHotSwapRestoreNow() },
+                                        onStopHotSwap = { viewModel.stopHotSwapSession() },
+                                        onRestoreOriginal = { viewModel.restoreOriginalVoice() },
+                                        onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
+                                        onDeletePack = { viewModel.deletePack(it) },
+                                        onExportPack = { viewModel.exportPackZip(it) },
+                                        onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) }
                                     )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        when (workshopSubTab) {
-                                            WorkshopSubTab.PC_ADAPTER -> PcAdapterScreen(
-                                                session = pcSession,
-                                                isStorageReady = storageOverview.isReady,
-                                                onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                                onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
-                                                onPickPcFolder = { pcFolderLauncher.launch(null) },
-                                                onChangeLanguageTarget = { viewModel.changePcLanguageTarget(it) },
-                                                onToggleEnabled = { id, en -> viewModel.togglePcMappingEnabled(id, en) },
-                                                onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
-                                                onClearSession = { viewModel.clearPcSession() },
-                                                onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) }
-                                            )
 
-                                            WorkshopSubTab.STUDIO -> VoiceStudioScreen(
-                                                studioState = studioState,
-                                                gameFiles = gameFiles,
-                                                onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                                onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
-                                                onOpenGameBank = { viewModel.openGameFileInStudio(it) },
-                                                onSelectBlock = { viewModel.selectStudioBlock(it) },
-                                                onSetOutputMode = { viewModel.setStudioOutputMode(it) },
-                                                onSearchChange = { viewModel.setStudioSearchQuery(it) },
-                                                onPlayOrStopSlot = { viewModel.togglePlayStudioSlot(it) },
-                                                onReplaceSlotRequest = { slotIdx ->
-                                                    pendingStudioSlotIndex = slotIdx
-                                                    studioSlotAudioLauncher.launch(arrayOf("audio/*", "*/*"))
-                                                },
-                                                onRemoveSlotReplacement = { viewModel.removeStudioSlotReplacement(it) },
-                                                onExportSlotWav = { viewModel.exportStudioSlotWav(it) },
-                                                onBatchReplaceFolder = { studioBatchFolderLauncher.launch(null) },
-                                                onClearReplacements = { viewModel.clearStudioReplacements() },
-                                                onCloseBank = { viewModel.closeStudioBank() },
-                                                onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) }
-                                            )
+                                    AppTab.WORKSHOP -> Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = topContentInset, bottom = bottomContentInset)
+                                    ) {
+                                        ObsidianSegmentedBar(
+                                            items = WorkshopSubTab.entries,
+                                            selected = workshopSubTab,
+                                            labelOf = { it.label },
+                                            onSelect = { viewModel.selectWorkshopSubTab(it) },
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            Crossfade(
+                                                targetState = workshopSubTab,
+                                                animationSpec = tween(durationMillis = 160),
+                                                label = "workshop_subtab_crossfade"
+                                            ) { currentSubTab ->
+                                                when (currentSubTab) {
+                                                    WorkshopSubTab.PC_ADAPTER -> PcAdapterScreen(
+                                                        session = pcSession,
+                                                        isStorageReady = storageOverview.isReady,
+                                                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                                        onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                                                        onPickPcFolder = { pcFolderLauncher.launch(null) },
+                                                        onChangeLanguageTarget = { viewModel.changePcLanguageTarget(it) },
+                                                        onToggleEnabled = { id, en -> viewModel.togglePcMappingEnabled(id, en) },
+                                                        onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
+                                                        onClearSession = { viewModel.clearPcSession() },
+                                                        onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) }
+                                                    )
+
+                                                    WorkshopSubTab.STUDIO -> VoiceStudioScreen(
+                                                        studioState = studioState,
+                                                        gameFiles = gameFiles,
+                                                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                                        onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
+                                                        onOpenGameBank = { viewModel.openGameFileInStudio(it) },
+                                                        onSelectBlock = { viewModel.selectStudioBlock(it) },
+                                                        onSetOutputMode = { viewModel.setStudioOutputMode(it) },
+                                                        onSearchChange = { viewModel.setStudioSearchQuery(it) },
+                                                        onPlayOrStopSlot = { viewModel.togglePlayStudioSlot(it) },
+                                                        onReplaceSlotRequest = { slotIdx ->
+                                                            pendingStudioSlotIndex = slotIdx
+                                                            studioSlotAudioLauncher.launch(arrayOf("audio/*", "*/*"))
+                                                        },
+                                                        onRemoveSlotReplacement = { viewModel.removeStudioSlotReplacement(it) },
+                                                        onExportSlotWav = { viewModel.exportStudioSlotWav(it) },
+                                                        onBatchReplaceFolder = { studioBatchFolderLauncher.launch(null) },
+                                                        onClearReplacements = { viewModel.clearStudioReplacements() },
+                                                        onCloseBank = { viewModel.closeStudioBank() },
+                                                        onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
+
+                                    AppTab.FILES -> GameFilesScreen(
+                                        config = config,
+                                        storageOverview = storageOverview,
+                                        gameFiles = gameFiles,
+                                        isScanning = isScanning,
+                                        contentPadding = screenInsets,
+                                        onRefresh = { viewModel.refreshStorageAndGameDir() },
+                                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                        onOpenInStudio = { viewModel.openGameFileInStudio(it) },
+                                        onExportFile = { viewModel.exportGameFile(it) }
+                                    )
+
+                                    AppTab.SETTINGS -> SettingsScreen(
+                                        config = config,
+                                        storageOverview = storageOverview,
+                                        backupManifest = backupManifest,
+                                        hasOverlayPermission = hasOverlayPermission,
+                                        updateState = updateState,
+                                        contentPadding = screenInsets,
+                                        onRefreshAll = { viewModel.refreshStorageAndGameDir() },
+                                        onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
+                                        onRequestRoot = { viewModel.requestRootAccess() },
+                                        onRequestShizuku = { viewModel.requestShizukuPermission() },
+                                        onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
+                                        onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                                        onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
+                                        onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },
+                                        onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
+                                        onToggleLiquidGlass = { viewModel.setEnableLiquidGlass(it) },
+                                        onToggleFloatingBottomBar = { viewModel.setEnableFloatingBottomBar(it) },
+                                        onSelectThemeAccent = { viewModel.setThemeAccent(it) },
+                                        onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                                        onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                                        onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
+                                        onOpenGuide = { showGuideSheet = true },
+                                        onOpenUrl = { openExternalUrl(it) },
+                                        onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
+                                        onResetGamePath = { viewModel.resetGamePathToDefault() },
+                                        onToggleAutoBackup = { viewModel.setAutoBackup(it) },
+                                        onClearBackupVault = { viewModel.clearBackupVault() }
+                                    )
                                 }
-
-                                AppTab.FILES -> GameFilesScreen(
-                                    config = config,
-                                    storageOverview = storageOverview,
-                                    gameFiles = gameFiles,
-                                    isScanning = isScanning,
-                                    contentPadding = screenInsets,
-                                    onRefresh = { viewModel.refreshStorageAndGameDir() },
-                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                    onOpenInStudio = { viewModel.openGameFileInStudio(it) },
-                                    onExportFile = { viewModel.exportGameFile(it) }
-                                )
-
-                                AppTab.SETTINGS -> SettingsScreen(
-                                    config = config,
-                                    storageOverview = storageOverview,
-                                    backupManifest = backupManifest,
-                                    hasOverlayPermission = hasOverlayPermission,
-                                    updateState = updateState,
-                                    contentPadding = screenInsets,
-                                    onRefreshAll = { viewModel.refreshStorageAndGameDir() },
-                                    onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
-                                    onRequestRoot = { viewModel.requestRootAccess() },
-                                    onRequestShizuku = { viewModel.requestShizukuPermission() },
-                                    onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
-                                    onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                                    onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
-                                    onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },
-                                    onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
-                                    onToggleLiquidGlass = { viewModel.setEnableLiquidGlass(it) },
-                                    onToggleFloatingBottomBar = { viewModel.setEnableFloatingBottomBar(it) },
-                                    onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
-                                    onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
-                                    onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
-                                    onOpenGuide = { showGuideSheet = true },
-                                    onOpenUrl = { openExternalUrl(it) },
-                                    onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
-                                    onResetGamePath = { viewModel.resetGamePathToDefault() },
-                                    onToggleAutoBackup = { viewModel.setAutoBackup(it) },
-                                    onClearBackupVault = { viewModel.clearBackupVault() }
-                                )
                             }
                         }
 
@@ -417,7 +433,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
 
-                        // Layer 4: Snackbar safely hovering above bottom bar
+                        // Layer 4: Custom Obsidian Snackbar safely hovering above bottom bar
                         SnackbarHost(
                             hostState = snackbarHostState,
                             modifier = Modifier
@@ -428,7 +444,9 @@ class MainActivity : ComponentActivity() {
                                     end = 16.dp,
                                     bottom = if (config.enableFloatingBottomBar) 92.dp else 72.dp
                                 )
-                        )
+                        ) { data ->
+                            ObsidianSnackbar(snackbarData = data)
+                        }
                     }
                 }
 
@@ -566,18 +584,29 @@ private fun LiquidTopBar(
                 state = hazeState,
                 style = HazeStyle(
                     backgroundColor = WtmColors.BgDark,
-                    tint = HazeTint(Color(0xFF0E111B).copy(alpha = 0.56f)),
-                    blurRadius = 22.dp,
-                    noiseFactor = 0.05f
+                    tint = HazeTint(Color(0xFF0C101B).copy(alpha = 0.28f)),
+                    blurRadius = 24.dp,
+                    noiseFactor = 0.04f
                 )
             )
             .background(
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)
+                    listOf(
+                        Color(0xFF0B0E17).copy(alpha = 0.42f),
+                        Color.White.copy(alpha = 0.05f),
+                        Color.Transparent
+                    )
                 )
             )
     } else {
-        Modifier.background(WtmColors.BgDark.copy(alpha = 0.94f))
+        Modifier.background(
+            Brush.verticalGradient(
+                listOf(
+                    WtmColors.BgDark.copy(alpha = 0.90f),
+                    WtmColors.BgDark.copy(alpha = 0.78f)
+                )
+            )
+        )
     }
 
     Column(
@@ -589,24 +618,36 @@ private fun LiquidTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(60.dp)
                 .padding(horizontal = 18.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
                     text = "WTMVoiceTool",
-                    fontSize = 20.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.3).sp,
                     color = WtmColors.TextPrimary
                 )
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    fontSize = 11.sp,
-                    color = WtmColors.TextMuted
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(ObsidianShapes.Pill)
+                        .background(WtmColors.TechYellow.copy(alpha = 0.14f))
+                        .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.32f), ObsidianShapes.Pill)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WtmColors.TechYellow
+                    )
+                }
             }
 
             Row(
@@ -617,30 +658,37 @@ private fun LiquidTopBar(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .background(Color.White.copy(alpha = if (liquidEnabled) 0.10f else 0.07f))
+                        .border(
+                            width = 0.75.dp,
+                            brush = if (liquidEnabled) liquidGlassRimBrush() else Brush.linearGradient(
+                                listOf(WtmColors.BorderGlass, WtmColors.BorderSubtle)
+                            ),
+                            shape = CircleShape
+                        )
                         .clickable(onClick = onHelpClick),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.HelpOutline,
                         contentDescription = "使用指引",
-                        tint = WtmColors.TextSecondary,
+                        tint = WtmColors.TextPrimary.copy(alpha = 0.85f),
                         modifier = Modifier.size(17.dp)
                     )
                 }
 
                 Row(
                     modifier = Modifier
+                        .height(32.dp)
                         .clip(ObsidianShapes.Pill)
-                        .background(statusColor.copy(alpha = 0.14f))
-                        .border(0.75.dp, statusColor.copy(alpha = 0.35f), ObsidianShapes.Pill)
+                        .background(statusColor.copy(alpha = 0.16f))
+                        .border(0.75.dp, statusColor.copy(alpha = 0.40f), ObsidianShapes.Pill)
                         .clickable(onClick = onStatusClick)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    PulsingStatusDot(color = statusColor, isPulsing = storageOverview.isReady)
+                    PulsingStatusDot(color = statusColor, isPulsing = true)
                     Text(
                         text = statusText,
                         fontSize = 12.sp,
@@ -650,7 +698,21 @@ private fun LiquidTopBar(
                 }
             }
         }
-        HorizontalDivider(color = Color.White.copy(alpha = if (liquidEnabled) 0.10f else 0.06f))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.8.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            WtmColors.TechYellow.copy(alpha = if (liquidEnabled) 0.24f else 0.12f),
+                            Color.White.copy(alpha = if (liquidEnabled) 0.14f else 0.08f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
     }
 }
 

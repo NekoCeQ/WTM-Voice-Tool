@@ -10,6 +10,16 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
+enum class ThemeAccent(val label: String) {
+    AMBER_GOLD("琥珀金"),
+    ELECTRIC_CYAN("极光蓝"),
+    EMERALD_SIGNAL("战术绿"),
+    NEBULA_VIOLET("星云紫"),
+    CRIMSON_FLARE("绯红焰"),
+    SILVER_FROST("钛银白")
+}
+
+@Serializable
 data class AppConfig(
     val packageName: String = DEFAULT_PACKAGE_NAME,
     val soundSubPath: String = DEFAULT_SOUND_SUB_PATH,
@@ -24,6 +34,7 @@ data class AppConfig(
     val autoRestoreOnGameExit: Boolean = true,
     val enableLiquidGlass: Boolean = true,
     val enableFloatingBottomBar: Boolean = true,
+    val themeAccent: ThemeAccent = ThemeAccent.AMBER_GOLD,
     val autoCheckUpdates: Boolean = true,
     val onboardingDismissed: Boolean = false,
     val disclaimerAccepted: Boolean = false

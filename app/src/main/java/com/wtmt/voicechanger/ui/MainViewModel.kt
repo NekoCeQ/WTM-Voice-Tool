@@ -16,6 +16,7 @@ import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.GameSoundItem
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.PcPackHint
+import com.wtmt.voicechanger.data.ThemeAccent
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.fmod.AudioDecoder
 import com.wtmt.voicechanger.fmod.AudioPreviewPlayer
@@ -294,6 +295,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEnableFloatingBottomBar(enabled: Boolean) {
         configStore.update { it.copy(enableFloatingBottomBar = enabled) }
+    }
+
+    fun setThemeAccent(accent: ThemeAccent) {
+        configStore.update { it.copy(themeAccent = accent) }
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) {

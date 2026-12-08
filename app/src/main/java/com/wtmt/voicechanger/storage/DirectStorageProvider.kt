@@ -73,6 +73,7 @@ class DirectStorageProvider : StorageProvider {
                         input.copyTo(output, 64 * 1024)
                     }
                 }
+                Unit
             }
         }
 
@@ -85,6 +86,7 @@ class DirectStorageProvider : StorageProvider {
                         input.copyTo(output, 64 * 1024)
                     }
                 }
+                Unit
             }
         }
 
@@ -95,6 +97,7 @@ class DirectStorageProvider : StorageProvider {
                 if (f.exists()) {
                     if (f.isDirectory) f.deleteRecursively() else f.delete()
                 }
+                Unit
             }
         }
 

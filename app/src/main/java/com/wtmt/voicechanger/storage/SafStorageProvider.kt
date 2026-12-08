@@ -132,6 +132,7 @@ class SafStorageProvider(
                         input.copyTo(out, 64 * 1024)
                     }
                 }
+                Unit
             }
         }
 
@@ -147,6 +148,7 @@ class SafStorageProvider(
                         ins.copyTo(out, 64 * 1024)
                     }
                 }
+                Unit
             }
         }
 

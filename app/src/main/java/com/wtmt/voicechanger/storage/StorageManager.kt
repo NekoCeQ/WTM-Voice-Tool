@@ -101,7 +101,13 @@ class StorageManager(
     }
 
     suspend fun requestRootAndRefresh(): StorageOverview {
-        rootProvider.requestRootAccess()
+        val granted = rootProvider.requestRootAccess()
+        if (granted) {
+            val pref = configStore.current.preferredAccessMode
+            if (pref != AccessMode.AUTO && pref != AccessMode.ROOT) {
+                configStore.update { it.copy(preferredAccessMode = AccessMode.ROOT) }
+            }
+        }
         return refreshStatuses()
     }
 
@@ -123,7 +129,16 @@ class StorageManager(
     ): Result<String> {
         val res = adbProvider.activateDaemon(manualHost, manualConnectPort)
         if (res.isSuccess) {
-            refreshStatuses()
+            // If user previously locked another unavailable mode (e.g. Shizuku), switch to WIRELESS_ADB automatically
+            val pref = configStore.current.preferredAccessMode
+            if (pref != AccessMode.AUTO && pref != AccessMode.WIRELESS_ADB) {
+                configStore.update { it.copy(preferredAccessMode = AccessMode.WIRELESS_ADB) }
+            }
+            val overview = refreshStatuses()
+            if (overview.activeProviderMode == null) {
+                configStore.update { it.copy(preferredAccessMode = AccessMode.WIRELESS_ADB) }
+                refreshStatuses()
+            }
         }
         return res
     }

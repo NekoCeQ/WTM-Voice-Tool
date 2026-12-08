@@ -104,34 +104,29 @@ class WtmAdbConnectionManager private constructor(
                 error("未检测到本机无线调试服务，请确认已开启「无线调试」并已完成配对")
             }
 
-            var daemonLogTail = ""
+            val logPath = "/data/local/tmp/wtmt_daemon.log"
             try {
                 val apkPath = appContext.applicationInfo.sourceDir
                     ?: error("无法定位应用 APK 路径")
                 val safeApk = "'" + apkPath.replace("'", "'\\''") + "'"
                 val safeToken = "'" + daemonToken.replace("'", "'\\''") + "'"
-                val logPath = "/data/local/tmp/wtmt_daemon.log"
+                val appProcCmd =
+                    "app_process -Djava.class.path=$safeApk /system/bin --nice-name=wtmt_adb_daemon ${AdbDaemonMain::class.java.name} $daemonPort $safeToken"
 
-                // Use interactive "shell:" stream to avoid libadb-android one-shot stream close issues
-                // and gracefully handle remote CLSE ("Stream closed") as normal EOF.
+                // Ignore SIGHUP and double-fork / setsid so the daemon survives PTY & ADB disconnect
                 val startCmd = buildString {
+                    append("trap '' HUP\n")
                     append("pkill -f wtmt_adb_daemon 2>/dev/null || true\n")
                     append("sleep 0.2\n")
                     append("export CLASSPATH=").append(safeApk).append("\n")
-                    append("(if command -v setsid >/dev/null 2>&1; then ")
-                    append("setsid app_process -Djava.class.path=").append(safeApk)
-                    append(" /system/bin --nice-name=wtmt_adb_daemon ")
-                    append(AdbDaemonMain::class.java.name).append(" ").append(daemonPort).append(" ").append(safeToken)
-                    append("; elif command -v nohup >/dev/null 2>&1; then ")
-                    append("nohup app_process -Djava.class.path=").append(safeApk)
-                    append(" /system/bin --nice-name=wtmt_adb_daemon ")
-                    append(AdbDaemonMain::class.java.name).append(" ").append(daemonPort).append(" ").append(safeToken)
+                    append("((if command -v setsid >/dev/null 2>&1; then setsid ")
+                    append(appProcCmd)
+                    append("; elif command -v nohup >/dev/null 2>&1; then nohup ")
+                    append(appProcCmd)
                     append("; else ")
-                    append("app_process -Djava.class.path=").append(safeApk)
-                    append(" /system/bin --nice-name=wtmt_adb_daemon ")
-                    append(AdbDaemonMain::class.java.name).append(" ").append(daemonPort).append(" ").append(safeToken)
-                    append("; fi) >").append(logPath).append(" 2>&1 </dev/null &\n")
-                    append("sleep 0.4\n")
+                    append(appProcCmd)
+                    append("; fi) >").append(logPath).append(" 2>&1 </dev/null &)\n")
+                    append("sleep 0.45\n")
                     append("echo WTMT_LAUNCHED\n")
                     append("exit\n")
                 }
@@ -151,7 +146,6 @@ class WtmAdbConnectionManager private constructor(
                         val readCount = try {
                             ins.read(buf)
                         } catch (_: Throwable) {
-                            // Remote adbd closed stream after exit — normal completion
                             -1
                         }
                         if (readCount <= 0) break
@@ -161,51 +155,28 @@ class WtmAdbConnectionManager private constructor(
                 } finally {
                     runCatching { stream.close() }
                 }
-
-                // Wait up to 4 seconds for the detached daemon to bind 127.0.0.1:daemonPort
-                var pingInfo: DaemonPingInfo? = null
-                repeat(20) {
-                    delay(200L)
-                    val p = client.ping(timeoutMs = 500)
-                    if (p != null) {
-                        pingInfo = p
-                        return@repeat
-                    }
-                }
-
-                if (pingInfo != null) {
-                    return@runCatching pingInfo!!
-                }
-
-                // If daemon did not respond, capture diagnostic log before disconnecting ADB
-                daemonLogTail = runCatching {
-                    val diagStream = openStream("shell:")
-                    try {
-                        diagStream.openOutputStream().apply {
-                            write("cat $logPath 2>/dev/null; echo ''; exit\n".toByteArray(Charsets.UTF_8))
-                            flush()
-                        }
-                        val out = StringBuilder()
-                        val ins = diagStream.openInputStream()
-                        val b = ByteArray(2048)
-                        val tEnd = System.currentTimeMillis() + 1_200L
-                        while (System.currentTimeMillis() < tEnd) {
-                            val r = try { ins.read(b) } catch (_: Throwable) { -1 }
-                            if (r <= 0) break
-                            out.append(String(b, 0, r, Charsets.UTF_8))
-                        }
-                        out.toString().trim().take(240)
-                    } finally {
-                        runCatching { diagStream.close() }
-                    }
-                }.getOrDefault("")
             } finally {
-                // Always release ADB TLS session once activation finishes
+                // Disconnect ADB FIRST so the subsequent ping verifies true post-disconnect offline survival
                 runCatching { disconnect() }
             }
 
-            val logHint = if (daemonLogTail.isNotBlank()) "（日志：$daemonLogTail）" else ""
-            error("守护进程未能响应，请检查是否已关闭系统省电限制后重试$logHint")
+            // Wait briefly after ADB disconnect, then verify the detached daemon is genuinely alive
+            delay(250L)
+            var pingInfo: DaemonPingInfo? = null
+            repeat(20) {
+                val p = client.ping(timeoutMs = 500)
+                if (p != null) {
+                    pingInfo = p
+                    return@repeat
+                }
+                delay(200L)
+            }
+
+            if (pingInfo != null) {
+                return@runCatching pingInfo!!
+            }
+
+            error("守护进程在断开无线调试后未能保活，请确认系统未限制后台进程并重试")
         }
     }
 

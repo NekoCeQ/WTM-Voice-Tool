@@ -201,11 +201,15 @@ class AdbDaemonServer(
                 }
 
                 AdbDaemonProtocol.CMD_DELETE -> {
-                    val target = args.getOrNull(0).orEmpty()
-                    val ok = runCatching {
-                        val f = File(target)
-                        if (!f.exists()) true else if (f.isDirectory) f.deleteRecursively() else f.delete()
-                    }.getOrDefault(false)
+                    val target = args.getOrNull(0).orEmpty().trim()
+                    val f = if (target.length > 4 && !target.contains("..")) File(target) else null
+                    val ok = if (f != null && f.isAbsolute) {
+                        runCatching {
+                            if (!f.exists()) true else if (f.isFile) f.delete() else false
+                        }.getOrDefault(false)
+                    } else {
+                        false
+                    }
                     out.writeBoolean(ok)
                     AdbDaemonProtocol.writeString(out, if (ok) "ok" else "delete failed")
                     out.flush()

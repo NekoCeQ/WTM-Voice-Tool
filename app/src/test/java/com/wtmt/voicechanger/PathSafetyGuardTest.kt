@@ -1,8 +1,11 @@
 package com.wtmt.voicechanger
 
+import com.wtmt.voicechanger.data.BackupEntry
+import com.wtmt.voicechanger.data.VoicePackRepository
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -105,5 +108,76 @@ class PathSafetyGuardTest {
         assertTrue(PathSafetyGuard.checkImportFileQuota(300, 10_000L, 1000L, "overflow.bank").isFailure)
         assertTrue(PathSafetyGuard.checkImportFileQuota(1, 0L, 600L * 1024 * 1024, "huge.bank").isFailure)
         assertTrue(PathSafetyGuard.checkImportFileQuota(5, 1500L * 1024 * 1024, 100L * 1024 * 1024, "too_much.bank").isFailure)
+    }
+
+    @Test
+    fun `prevents backup vault pollution across consecutive pack switches and added files`() {
+        val origEntry = BackupEntry(
+            relativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+            originalSha256 = "hash_orig_v1",
+            originalSize = 12_000_000L,
+            backedUpAt = 1000L
+        )
+        val knownMods = setOf("hash_pack_a", "hash_pack_b", "hash_pack_a_added")
+
+        // 1. First-time backup of a genuine original file -> MUST back up
+        assertTrue(
+            VoicePackRepository.shouldBackupGameFile(
+                relativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                existingBackup = null,
+                existingBackupFileExists = false,
+                currentGameFileHash = "hash_orig_v1",
+                addedFiles = emptySet(),
+                knownModHashes = knownMods
+            )
+        )
+
+        // 2. Switching Pack A -> Pack B while game is in background -> MUST NOT overwrite original backup
+        assertFalse(
+            VoicePackRepository.shouldBackupGameFile(
+                relativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                existingBackup = origEntry,
+                existingBackupFileExists = true,
+                currentGameFileHash = "hash_pack_a",
+                addedFiles = emptySet(),
+                knownModHashes = knownMods
+            )
+        )
+
+        // 3. Added file Z from Pack A also present in Pack B -> MUST NOT back up Pack A's added file as original
+        assertFalse(
+            VoicePackRepository.shouldBackupGameFile(
+                relativePath = "extra_custom_voice.assets.bank",
+                existingBackup = null,
+                existingBackupFileExists = false,
+                currentGameFileHash = "hash_pack_a_added",
+                addedFiles = setOf("extra_custom_voice.assets.bank"),
+                knownModHashes = knownMods
+            )
+        )
+
+        // 4. Backup vault cleared while Pack A is still active in game -> MUST NOT back up Pack A as original
+        assertFalse(
+            VoicePackRepository.shouldBackupGameFile(
+                relativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                existingBackup = null,
+                existingBackupFileExists = false,
+                currentGameFileHash = "hash_pack_a",
+                addedFiles = emptySet(),
+                knownModHashes = knownMods
+            )
+        )
+
+        // 5. Official game update replaces original file with a brand new hash -> SHOULD refresh backup
+        assertTrue(
+            VoicePackRepository.shouldBackupGameFile(
+                relativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                existingBackup = origEntry,
+                existingBackupFileExists = true,
+                currentGameFileHash = "hash_orig_v2_official_update",
+                addedFiles = emptySet(),
+                knownModHashes = knownMods
+            )
+        )
     }
 }

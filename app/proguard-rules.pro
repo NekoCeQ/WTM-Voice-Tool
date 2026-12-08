@@ -2,6 +2,11 @@
 -keep class com.wtmt.voicechanger.shizuku.** { *; }
 -keep class rikka.shizuku.** { *; }
 
+# Keep standalone Wireless ADB offline daemon entrypoints invoked via app_process
+-keep class com.wtmt.voicechanger.adb.AdbDaemonMain { *; }
+-keep class com.wtmt.voicechanger.adb.AdbDaemonServer { *; }
+-keep class com.wtmt.voicechanger.adb.AdbDaemonProtocol { *; }
+
 # Keep libsu
 -keep class com.topjohnwu.superuser.** { *; }
 

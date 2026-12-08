@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -46,6 +48,9 @@ class VoicePackRepository(
 
     private val _backupManifest = MutableStateFlow(BackupManifest())
     val backupManifest: StateFlow<BackupManifest> = _backupManifest.asStateFlow()
+
+    // Serializes all apply / restore / clear operations against concurrent HotSwap exit watcher calls
+    private val gameDirMutex = Mutex()
 
     suspend fun reloadAll() = withContext(Dispatchers.IO) {
         _packs.value = readPacksFromDisk()
@@ -503,170 +508,223 @@ class VoicePackRepository(
         packId: String,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<ApplyPackResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val pack = _packs.value.firstOrNull { it.id == packId }
-                ?: error("找不到目标语音包")
-            val provider = storageManager.requireActiveProvider().getOrThrow()
-            val cfg = configStore.current
-            val targetRoot = PathSafetyGuard.validateGameSoundPath(cfg.resolvedSoundDir).getOrThrow()
+        gameDirMutex.withLock {
+            runCatching {
+                val pack = _packs.value.firstOrNull { it.id == packId }
+                    ?: error("找不到目标语音包")
+                val provider = storageManager.requireActiveProvider().getOrThrow()
+                val cfg = configStore.current
+                val targetRoot = PathSafetyGuard.validateGameSoundPath(cfg.resolvedSoundDir).getOrThrow()
 
-            provider.ensureDirectory(targetRoot).getOrThrow()
+                provider.ensureDirectory(targetRoot).getOrThrow()
 
-            // Guard against misconfigured / wrong directory before backing up or writing anything
-            val existingTopEntries = provider.listFiles(targetRoot, recursive = false).getOrDefault(emptyList())
-            PathSafetyGuard.validateTargetSoundDirBeforeWrite(targetRoot, existingTopEntries).getOrThrow()
+                // Guard against misconfigured / wrong directory before backing up or writing anything
+                val existingTopEntries = provider.listFiles(targetRoot, recursive = false).getOrDefault(emptyList())
+                PathSafetyGuard.validateTargetSoundDirBeforeWrite(targetRoot, existingTopEntries).getOrThrow()
 
-            val currentManifest = readBackupManifest()
-            val updatedEntries = currentManifest.entries.toMutableMap()
-            val updatedAdded = currentManifest.addedFiles.toMutableSet()
-            val updatedInstalled = currentManifest.installedFileHashes.toMutableMap()
+                val currentManifest = readBackupManifest()
+                val updatedEntries = currentManifest.entries.toMutableMap()
+                val updatedAdded = currentManifest.addedFiles.toMutableSet()
+                val updatedInstalled = currentManifest.installedFileHashes.toMutableMap()
 
-            val newPackRelPaths = pack.files.map { it.relativePath }.toSet()
-            var cleanedOldCount = 0
-
-            // 1. Clean/restore any previously installed pack files that are NOT in the new pack
-            val staleRelPaths = updatedInstalled.keys.filter { it !in newPackRelPaths }
-            staleRelPaths.forEachIndexed { idx, rel ->
-                onProgress(0.05f + 0.15f * (idx.toFloat() / maxOf(1, staleRelPaths.size)), "清理旧语音包残留: $rel")
-                val gamePath = "$targetRoot/$rel"
-                val backupEntry = updatedEntries[rel]
-                val backupFile = File(backupRoot, rel)
-                if (backupEntry != null && backupFile.exists()) {
-                    provider.copyToGame(backupFile, gamePath).getOrThrow()
-                    cleanedOldCount++
-                } else if (rel in updatedAdded) {
-                    provider.deleteGameFile(gamePath)
-                    updatedAdded.remove(rel)
-                    cleanedOldCount++
-                }
-                updatedInstalled.remove(rel)
-            }
-
-            // 2. Backup original files & copy new pack files
-            var backedUpCount = 0
-            var replacedCount = 0
-
-            pack.files.forEachIndexed { idx, pf ->
-                val safeRel = PathSafetyGuard.sanitizeRelativePath(pf.relativePath)
-                    ?: error("安全拦截：语音包条目路径非法 (${pf.relativePath})")
-                val baseP = 0.20f + 0.75f * (idx.toFloat() / maxOf(1, pack.files.size))
-                val gamePath = "$targetRoot/$safeRel"
-                val localPackFile = getPackFile(pack.id, safeRel)
-                require(localPackFile.exists()) { "本地语音包文件缺失: $safeRel" }
-
-                val existsInGame = provider.exists(gamePath)
-                if (cfg.autoBackupBeforeApply && existsInGame) {
-                    val existingBackup = updatedEntries[safeRel]
-                    val existingBackupFile = File(backupRoot, safeRel)
-                    val shouldBackup = if (existingBackup == null || !existingBackupFile.exists()) {
-                        true
-                    } else {
-                        // Detect if game updated the file since our last install
-                        val currentGameHash = provider.computeSha256(gamePath).getOrNull()
-                        val knownModHash = updatedInstalled[safeRel]
-                        currentGameHash != null &&
-                            currentGameHash != existingBackup.originalSha256 &&
-                            currentGameHash != knownModHash
-                    }
-
-                    if (shouldBackup) {
-                        onProgress(baseP, "备份原版: $safeRel")
-                        val backupDest = File(backupRoot, safeRel)
-                        provider.copyFromGame(gamePath, backupDest).getOrThrow()
-                        if (backupDest.length() > PathSafetyGuard.MAX_BACKUP_SINGLE_FILE_BYTES) {
-                            backupDest.delete()
-                            error("安全熔断：待备份文件「$safeRel」体积异常超过 512 MB，已中止替换")
+                // Collect every SHA-256 across all imported voice packs + currently installed mod files
+                // so a voice pack file is NEVER mistakenly backed up into the original backup vault.
+                val allKnownModHashes = HashSet<String>().apply {
+                    addAll(updatedInstalled.values)
+                    _packs.value.forEach { p ->
+                        p.files.forEach { f ->
+                            if (f.sha256.isNotBlank()) add(f.sha256)
                         }
-                        val origHash = computeFileSha256(backupDest)
-                        updatedEntries[safeRel] = BackupEntry(
-                            relativePath = safeRel,
-                            originalSha256 = origHash,
-                            originalSize = backupDest.length(),
-                            backedUpAt = System.currentTimeMillis()
-                        )
-                        updatedAdded.remove(safeRel)
-                        backedUpCount++
                     }
-                } else if (!existsInGame && safeRel !in updatedEntries) {
-                    updatedAdded.add(safeRel)
                 }
 
-                onProgress(baseP + 0.02f, "写入语音: $safeRel")
-                provider.copyToGame(localPackFile, gamePath).getOrThrow()
-                updatedInstalled[safeRel] = pf.sha256
-                replacedCount++
-            }
+                val newPackRelPaths = pack.files.map { it.relativePath }.toSet()
+                var cleanedOldCount = 0
+                var backedUpCount = 0
+                var replacedCount = 0
+                var manifestDirty = false
 
-            saveBackupManifest(
-                BackupManifest(
-                    entries = updatedEntries,
-                    addedFiles = updatedAdded,
-                    installedFileHashes = updatedInstalled
+                try {
+                    // 1. Clean/restore any previously installed pack files that are NOT in the new pack
+                    val staleRelPaths = updatedInstalled.keys.filter { it !in newPackRelPaths }
+                    staleRelPaths.forEachIndexed { idx, rel ->
+                        val safeStaleRel = PathSafetyGuard.sanitizeRelativePath(rel) ?: return@forEachIndexed
+                        onProgress(
+                            0.05f + 0.15f * (idx.toFloat() / maxOf(1, staleRelPaths.size)),
+                            "清理旧语音包残留: $safeStaleRel"
+                        )
+                        val gamePath = "$targetRoot/$safeStaleRel"
+                        val backupEntry = updatedEntries[safeStaleRel]
+                        val backupFile = File(backupRoot, safeStaleRel)
+                        if (backupEntry != null && backupFile.exists()) {
+                            provider.copyToGame(backupFile, gamePath).getOrThrow()
+                            cleanedOldCount++
+                        } else if (safeStaleRel in updatedAdded) {
+                            provider.deleteGameFile(gamePath)
+                            updatedAdded.remove(safeStaleRel)
+                            cleanedOldCount++
+                        }
+                        updatedInstalled.remove(rel)
+                        manifestDirty = true
+                    }
+
+                    // 2. Backup genuine original files & copy new pack files
+                    pack.files.forEachIndexed { idx, pf ->
+                        val safeRel = PathSafetyGuard.sanitizeRelativePath(pf.relativePath)
+                            ?: error("安全拦截：语音包条目路径非法 (${pf.relativePath})")
+                        val baseP = 0.20f + 0.75f * (idx.toFloat() / maxOf(1, pack.files.size))
+                        val gamePath = "$targetRoot/$safeRel"
+                        val localPackFile = getPackFile(pack.id, safeRel)
+                        require(localPackFile.exists()) { "本地语音包文件缺失: $safeRel" }
+
+                        val existsInGame = provider.exists(gamePath)
+                        if (cfg.autoBackupBeforeApply && existsInGame) {
+                            val existingBackup = updatedEntries[safeRel]
+                            val existingBackupFile = File(backupRoot, safeRel)
+                            val currentGameHash = provider.computeSha256(gamePath).getOrNull()
+                            val shouldBackup = shouldBackupGameFile(
+                                relativePath = safeRel,
+                                existingBackup = existingBackup,
+                                existingBackupFileExists = existingBackupFile.exists(),
+                                currentGameFileHash = currentGameHash,
+                                addedFiles = updatedAdded,
+                                knownModHashes = allKnownModHashes
+                            )
+
+                            if (shouldBackup) {
+                                onProgress(baseP, "备份原版: $safeRel")
+                                val backupDest = File(backupRoot, safeRel)
+                                provider.copyFromGame(gamePath, backupDest).getOrThrow()
+                                if (backupDest.length() > PathSafetyGuard.MAX_BACKUP_SINGLE_FILE_BYTES) {
+                                    backupDest.delete()
+                                    error("安全熔断：待备份文件「$safeRel」体积异常超过 512 MB，已中止替换")
+                                }
+                                val origHash = computeFileSha256(backupDest)
+                                // Double-check downloaded hash against known mod hashes before committing to original vault
+                                if (origHash in allKnownModHashes) {
+                                    backupDest.delete()
+                                } else {
+                                    updatedEntries[safeRel] = BackupEntry(
+                                        relativePath = safeRel,
+                                        originalSha256 = origHash,
+                                        originalSize = backupDest.length(),
+                                        backedUpAt = System.currentTimeMillis()
+                                    )
+                                    updatedAdded.remove(safeRel)
+                                    backedUpCount++
+                                    manifestDirty = true
+                                }
+                            }
+                        } else if (!existsInGame && safeRel !in updatedEntries) {
+                            updatedAdded.add(safeRel)
+                            manifestDirty = true
+                        }
+
+                        onProgress(baseP + 0.02f, "写入语音: $safeRel")
+                        provider.copyToGame(localPackFile, gamePath).getOrThrow()
+                        updatedInstalled[safeRel] = pf.sha256
+                        allKnownModHashes.add(pf.sha256)
+                        replacedCount++
+                        manifestDirty = true
+                    }
+                } finally {
+                    if (manifestDirty) {
+                        saveBackupManifest(
+                            BackupManifest(
+                                entries = updatedEntries,
+                                addedFiles = updatedAdded,
+                                installedFileHashes = updatedInstalled
+                            )
+                        )
+                    }
+                }
+
+                configStore.update { it.copy(activePackId = pack.id) }
+                onProgress(1f, "语音包应用完成")
+
+                ApplyPackResult(
+                    packName = pack.name,
+                    replacedCount = replacedCount,
+                    backedUpCount = backedUpCount,
+                    cleanedOldCount = cleanedOldCount
                 )
-            )
-            configStore.update { it.copy(activePackId = pack.id) }
-            onProgress(1f, "语音包应用完成")
-
-            ApplyPackResult(
-                packName = pack.name,
-                replacedCount = replacedCount,
-                backedUpCount = backedUpCount,
-                cleanedOldCount = cleanedOldCount
-            )
+            }
         }
     }
 
     suspend fun restoreOriginal(
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<RestoreOriginalResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val provider = storageManager.requireActiveProvider().getOrThrow()
-            val targetRoot = PathSafetyGuard.validateGameSoundPath(configStore.current.resolvedSoundDir).getOrThrow()
-            val manifest = readBackupManifest()
+        gameDirMutex.withLock {
+            runCatching {
+                val provider = storageManager.requireActiveProvider().getOrThrow()
+                val targetRoot = PathSafetyGuard.validateGameSoundPath(configStore.current.resolvedSoundDir).getOrThrow()
+                val manifest = readBackupManifest()
 
-            val entriesToRestore = manifest.entries.values.toList()
-            val addedToDelete = manifest.addedFiles.toList()
-            val totalOps = maxOf(1, entriesToRestore.size + addedToDelete.size)
-            var done = 0
-            var restoredCount = 0
-            var deletedAddedCount = 0
+                val entriesToRestore = manifest.entries.values.toList()
+                val addedToDelete = manifest.addedFiles.toList()
+                val totalOps = maxOf(1, entriesToRestore.size + addedToDelete.size)
+                var done = 0
+                var restoredCount = 0
+                var deletedAddedCount = 0
 
-            for (entry in entriesToRestore) {
-                val safeRel = PathSafetyGuard.sanitizeRelativePath(entry.relativePath) ?: continue
-                onProgress(done.toFloat() / totalOps, "还原原版: $safeRel")
-                val backupFile = File(backupRoot, safeRel)
-                if (backupFile.exists()) {
-                    provider.copyToGame(backupFile, "$targetRoot/$safeRel").getOrThrow()
-                    restoredCount++
+                val remainingAdded = manifest.addedFiles.toMutableSet()
+                val remainingInstalled = manifest.installedFileHashes.toMutableMap()
+                var manifestDirty = false
+
+                try {
+                    for (entry in entriesToRestore) {
+                        val safeRel = PathSafetyGuard.sanitizeRelativePath(entry.relativePath) ?: continue
+                        onProgress(done.toFloat() / totalOps, "还原原版: $safeRel")
+                        val backupFile = File(backupRoot, safeRel)
+                        if (backupFile.exists()) {
+                            provider.copyToGame(backupFile, "$targetRoot/$safeRel").getOrThrow()
+                            restoredCount++
+                            remainingInstalled.remove(safeRel)
+                            manifestDirty = true
+                        }
+                        done++
+                    }
+
+                    for (rel in addedToDelete) {
+                        val safeRel = PathSafetyGuard.sanitizeRelativePath(rel) ?: continue
+                        onProgress(done.toFloat() / totalOps, "清理新增文件: $safeRel")
+                        val gamePath = "$targetRoot/$safeRel"
+                        if (provider.exists(gamePath)) {
+                            provider.deleteGameFile(gamePath).getOrThrow()
+                            deletedAddedCount++
+                        }
+                        remainingAdded.remove(rel)
+                        remainingInstalled.remove(safeRel)
+                        manifestDirty = true
+                        done++
+                    }
+                } finally {
+                    if (manifestDirty) {
+                        saveBackupManifest(
+                            manifest.copy(
+                                addedFiles = remainingAdded,
+                                installedFileHashes = remainingInstalled
+                            )
+                        )
+                    }
                 }
-                done++
-            }
 
-            for (rel in addedToDelete) {
-                val safeRel = PathSafetyGuard.sanitizeRelativePath(rel) ?: continue
-                onProgress(done.toFloat() / totalOps, "清理新增文件: $safeRel")
-                val gamePath = "$targetRoot/$safeRel"
-                if (provider.exists(gamePath)) {
-                    provider.deleteGameFile(gamePath).getOrThrow()
-                    deletedAddedCount++
-                }
-                done++
-            }
-
-            // Preserve backup files on disk so user stays protected, clear active mod tracking
-            saveBackupManifest(
-                manifest.copy(
-                    addedFiles = emptySet(),
-                    installedFileHashes = emptyMap()
+                // Preserve backup files on disk so user stays protected, clear active mod tracking
+                saveBackupManifest(
+                    manifest.copy(
+                        addedFiles = emptySet(),
+                        installedFileHashes = emptyMap()
+                    )
                 )
-            )
-            configStore.update { it.copy(activePackId = null) }
-            onProgress(1f, "已还原为原版语音")
+                configStore.update { it.copy(activePackId = null) }
+                onProgress(1f, "已还原为原版语音")
 
-            RestoreOriginalResult(
-                restoredCount = restoredCount,
-                deletedAddedCount = deletedAddedCount
-            )
+                RestoreOriginalResult(
+                    restoredCount = restoredCount,
+                    deletedAddedCount = deletedAddedCount
+                )
+            }
         }
     }
 
@@ -689,11 +747,13 @@ class VoicePackRepository(
     }
 
     suspend fun clearBackupVault(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (backupRoot.exists()) backupRoot.deleteRecursively()
-            backupRoot.mkdirs()
-            saveBackupManifest(BackupManifest())
-            configStore.update { it.copy(activePackId = null) }
+        gameDirMutex.withLock {
+            runCatching {
+                if (backupRoot.exists()) backupRoot.deleteRecursively()
+                backupRoot.mkdirs()
+                saveBackupManifest(BackupManifest())
+                configStore.update { it.copy(activePackId = null) }
+            }
         }
     }
 
@@ -737,6 +797,39 @@ class VoicePackRepository(
     }
 
     companion object {
+        /**
+         * Determines whether a file currently present in the game directory should be backed up
+         * as a genuine original game asset before overwriting it with a voice pack file.
+         *
+         * Prevents backup vault pollution across consecutive pack switches (Pack A -> Pack B without
+         * restoring), added non-original files, or after clearing the backup vault while a pack is active.
+         */
+        fun shouldBackupGameFile(
+            relativePath: String,
+            existingBackup: BackupEntry?,
+            existingBackupFileExists: Boolean,
+            currentGameFileHash: String?,
+            addedFiles: Set<String>,
+            knownModHashes: Set<String>
+        ): Boolean {
+            // Rule 1: Never back up a file we know was added by a voice pack and didn't exist originally
+            if (relativePath in addedFiles) return false
+
+            // Rule 2: Never back up any file whose hash matches an installed or imported voice pack file
+            if (!currentGameFileHash.isNullOrBlank() && currentGameFileHash in knownModHashes) {
+                return false
+            }
+
+            // Rule 3: No backup yet (or backup file missing on disk) -> back up this genuine original file
+            if (existingBackup == null || !existingBackupFileExists) {
+                return true
+            }
+
+            // Rule 4: Backup exists -> refresh only if game officially updated the original file
+            return !currentGameFileHash.isNullOrBlank() &&
+                currentGameFileHash != existingBackup.originalSha256
+        }
+
         fun computeFileSha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
             FileInputStream(file).use { input ->

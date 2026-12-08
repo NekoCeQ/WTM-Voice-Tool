@@ -546,14 +546,18 @@ class ShizukuStorageProvider(
     override suspend fun deleteGameFile(gamePath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val trimmed = gamePath.trim()
+                require(trimmed.startsWith("/") && trimmed.length > 4 && !trimmed.contains("..")) {
+                    "安全拦截：拒绝删除非法路径 $gamePath"
+                }
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
-                    val ok = svc.deletePath(gamePath)
-                    if (!ok) error("Shizuku 删除失败: $gamePath")
+                    val ok = svc.deletePath(trimmed)
+                    if (!ok) error("Shizuku 删除失败: $trimmed")
                     return@runCatching
                 }
 
-                val res = execShell("rm -rf ${quote(gamePath)}")
+                val res = execShell("rm -f ${quote(trimmed)}")
                 if (res.exitCode != 0) {
                     error("Shizuku 删除失败 (code=${res.exitCode}): ${res.stderr.trim()}")
                 }

@@ -73,7 +73,7 @@ class AdbPairingService : Service() {
             }
 
             ACTION_SUBMIT_CODE -> {
-                val inputBundle = RemoteInput.getResultsFromIntent(intent)
+                val inputBundle = intent?.let { RemoteInput.getResultsFromIntent(it) }
                 val code = inputBundle?.getCharSequence(KEY_PAIRING_CODE)?.toString().orEmpty().trim()
                 val host = discoveredHost ?: "127.0.0.1"
                 val port = discoveredPort

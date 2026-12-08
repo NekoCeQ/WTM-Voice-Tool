@@ -31,8 +31,8 @@ class WtmAdbConnectionManager private constructor(
     private val appContext: Context
 ) : AbsAdbConnectionManager() {
 
-    private val privateKey: PrivateKey
-    private val certificate: Certificate
+    private val rsaPrivateKey: PrivateKey
+    private val x509Certificate: Certificate
 
     init {
         setApi(Build.VERSION.SDK_INT)
@@ -41,13 +41,13 @@ class WtmAdbConnectionManager private constructor(
         setThrowOnUnauthorised(true)
 
         val (key, cert) = loadOrCreateKeyPair(appContext)
-        privateKey = key
-        certificate = cert
+        rsaPrivateKey = key
+        x509Certificate = cert
     }
 
-    override fun getPrivateKey(): PrivateKey = privateKey
+    override fun getPrivateKey(): PrivateKey = rsaPrivateKey
 
-    override fun getCertificate(): Certificate = certificate
+    override fun getCertificate(): Certificate = x509Certificate
 
     override fun getDeviceName(): String = "WTMVoiceTool"
 
@@ -100,7 +100,7 @@ class WtmAdbConnectionManager private constructor(
                 }
             }
 
-            if (!connected && !isConnected) {
+            if (!connected && !isConnected()) {
                 error("未检测到本机无线调试服务，请确认已开启「无线调试」并已完成配对")
             }
 

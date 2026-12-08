@@ -31,15 +31,50 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Decode Release Keystore (if configured)
+      - name: Decode & Normalize Release Keystore (if configured)
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${{ runner.temp }}/release.keystore"
-            ls -lh "${{ runner.temp }}/release.keystore"
-            echo "KEYSTORE_PATH=${{ runner.temp }}/release.keystore" >> "$GITHUB_ENV"
+            KS_PASS=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            K_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            K_PASS=$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -z "$K_PASS" ] && K_PASS="$KS_PASS"
+            [ -z "$K_ALIAS" ] && K_ALIAS="wtm_release"
+            echo "::add-mask::$KS_PASS"
+            echo "::add-mask::$K_PASS"
+
+            RAW_KS="${{ runner.temp }}/raw.p12"
+            FINAL_KS="${{ runner.temp }}/release.p12"
+            PEM_TMP="${{ runner.temp }}/bundle.pem"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RAW_KS"
+
+            if openssl pkcs12 -in "$RAW_KS" -nodes -passin "pass:$KS_PASS" -out "$PEM_TMP" 2>/dev/null; then
+              openssl pkcs12 -export -in "$PEM_TMP" -inkey "$PEM_TMP" \
+                -name "$K_ALIAS" -out "$FINAL_KS" -passout "pass:$KS_PASS" \
+                -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
+              rm -f "$PEM_TMP"
+              K_PASS="$KS_PASS"
+            elif openssl pkcs12 -in "$RAW_KS" -nodes -passin "pass:$K_PASS" -out "$PEM_TMP" 2>/dev/null; then
+              openssl pkcs12 -export -in "$PEM_TMP" -inkey "$PEM_TMP" \
+                -name "$K_ALIAS" -out "$FINAL_KS" -passout "pass:$K_PASS" \
+                -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
+              rm -f "$PEM_TMP"
+              KS_PASS="$K_PASS"
+            else
+              cp "$RAW_KS" "$FINAL_KS"
+            fi
+
+            keytool -list -keystore "$FINAL_KS" -storetype PKCS12 -storepass "$KS_PASS" -alias "$K_ALIAS" >/dev/null
+            echo "Keystore verified cleanly with JDK 17 keytool."
+            echo "KEYSTORE_PATH=$FINAL_KS" >> "$GITHUB_ENV"
+            echo "CLEAN_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "CLEAN_KEY_ALIAS=$K_ALIAS" >> "$GITHUB_ENV"
+            echo "CLEAN_KEY_PASSWORD=$K_PASS" >> "$GITHUB_ENV"
           fi
 
       - name: Run Unit Tests

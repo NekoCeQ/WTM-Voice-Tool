@@ -23,12 +23,13 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("KEYSTORE_PATH")
+            val keystorePath = System.getenv("KEYSTORE_PATH")?.trim()
             if (!keystorePath.isNullOrBlank() && File(keystorePath).exists()) {
                 storeFile = File(keystorePath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storeType = "PKCS12"
+                storePassword = (System.getenv("CLEAN_KEYSTORE_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD"))?.trim()
+                keyAlias = (System.getenv("CLEAN_KEY_ALIAS") ?: System.getenv("KEY_ALIAS"))?.trim()
+                keyPassword = (System.getenv("CLEAN_KEY_PASSWORD") ?: System.getenv("KEY_PASSWORD") ?: storePassword)?.trim()
             }
         }
     }

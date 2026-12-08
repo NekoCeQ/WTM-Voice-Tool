@@ -1,0 +1,236 @@
+package com.wtmt.voicechanger.storage
+
+import java.net.URLDecoder
+
+/**
+ * Central safety guard protecting against wrong directory selection, accidental mass-copy/backup,
+ * path traversal in voice packs, and runaway recursive folder scans.
+ */
+object PathSafetyGuard {
+
+    const val MAX_SCAN_DEPTH = 6
+    const val MAX_VISITED_ENTRIES = 1500
+    const val MAX_IMPORT_FILES = 300
+    const val MAX_SINGLE_FILE_BYTES = 512L * 1024L * 1024L       // 512 MB
+    const val MAX_IMPORT_TOTAL_BYTES = 1536L * 1024L * 1024L     // 1.5 GB
+    const val MAX_BACKUP_SINGLE_FILE_BYTES = 512L * 1024L * 1024L // 512 MB
+
+    private val VOICE_PACK_EXTENSIONS = setOf("bank", "fsb")
+    private val STUDIO_AUDIO_EXTENSIONS = setOf("wav", "mp3", "ogg", "m4a", "flac", "aac", "opus")
+
+    private val FORBIDDEN_EXACT_PATHS = setOf(
+        "/",
+        "/system",
+        "/vendor",
+        "/product",
+        "/odm",
+        "/data",
+        "/proc",
+        "/sys",
+        "/dev",
+        "/etc",
+        "/mnt",
+        "/storage",
+        "/storage/emulated",
+        "/storage/emulated/0",
+        "/storage/self",
+        "/storage/self/primary",
+        "/sdcard",
+        "/storage/emulated/0/android",
+        "/storage/emulated/0/android/data",
+        "/storage/emulated/0/android/obb",
+        "/storage/emulated/0/android/media",
+        "/sdcard/android",
+        "/sdcard/android/data",
+        "/sdcard/android/obb",
+        "/sdcard/android/media",
+        "/storage/emulated/0/download",
+        "/storage/emulated/0/downloads",
+        "/storage/emulated/0/dcim",
+        "/storage/emulated/0/pictures",
+        "/storage/emulated/0/movies",
+        "/storage/emulated/0/music",
+        "/storage/emulated/0/documents",
+        "/storage/emulated/0/alarms",
+        "/storage/emulated/0/notifications",
+        "/storage/emulated/0/ringtones",
+        "/storage/emulated/0/podcasts",
+        "/sdcard/download",
+        "/sdcard/downloads",
+        "/sdcard/dcim",
+        "/sdcard/pictures",
+        "/sdcard/movies",
+        "/sdcard/music",
+        "/sdcard/documents"
+    )
+
+    private val FORBIDDEN_PREFIXES = listOf(
+        "/system/",
+        "/vendor/",
+        "/product/",
+        "/odm/",
+        "/proc/",
+        "/sys/",
+        "/dev/",
+        "/etc/",
+        "/storage/emulated/0/dcim/",
+        "/storage/emulated/0/pictures/",
+        "/storage/emulated/0/movies/",
+        "/sdcard/dcim/",
+        "/sdcard/pictures/",
+        "/sdcard/movies/"
+    )
+
+    fun isVoicePackAudioFile(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return ext in VOICE_PACK_EXTENSIONS
+    }
+
+    fun isStudioAudioFile(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return ext in STUDIO_AUDIO_EXTENSIONS
+    }
+
+    /**
+     * Validates a relative file path inside a voice pack or ZIP/folder import.
+     * Blocks absolute paths, drive prefixes, control characters, and '..' traversal segments.
+     */
+    fun sanitizeRelativePath(rawRelPath: String): String? {
+        if (rawRelPath.isBlank()) return null
+        if (rawRelPath.any { it.code < 32 }) return null
+        val replaced = rawRelPath.replace('\\', '/').trim()
+        if (replaced.startsWith("/") || replaced.contains(':')) return null
+        val segments = replaced.split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return null
+        for (seg in segments) {
+            if (seg == "." || seg == ".." || seg.contains('\u0000')) return null
+        }
+        return segments.joinToString("/")
+    }
+
+    /**
+     * Validates that a configured game sound directory path is not a dangerous system,
+     * storage root, personal media, or top-level Android/data path.
+     */
+    fun validateGameSoundPath(rawPath: String): Result<String> = runCatching {
+        val trimmed = rawPath.trim()
+        require(trimmed.startsWith("/")) { "安全拦截：目标游戏路径必须是以 / 开头的绝对路径" }
+        require(trimmed.none { it.code < 32 }) { "安全拦截：目标路径包含非法控制字符" }
+
+        val segments = trimmed.split('/').filter { it.isNotEmpty() }
+        require(segments.isNotEmpty()) { "安全拦截：禁止选择系统根目录 /" }
+        require(segments.none { it == "." || it == ".." }) { "安全拦截：目标路径不允许包含 .. 上级目录跳转" }
+
+        val normalized = "/" + segments.joinToString("/")
+        val lower = normalized.lowercase()
+
+        require(lower !in FORBIDDEN_EXACT_PATHS) {
+            "安全拦截：禁止将「$normalized」设为游戏语音目录，请指向游戏的 files/sound 目录"
+        }
+        for (prefix in FORBIDDEN_PREFIXES) {
+            require(!lower.startsWith(prefix)) {
+                "安全拦截：禁止将系统或个人媒体目录「$normalized」设为游戏语音目录"
+            }
+        }
+
+        // Prevent targeting /storage/emulated/0/Android/data/<pkg> directly without a subdirectory (e.g. files/sound)
+        val androidDataMatch = Regex("^/(?:storage/emulated/0|sdcard)/android/data/([^/]+)$").find(lower)
+        require(androidDataMatch == null) {
+            "安全拦截：不能直接指向应用数据根目录，请具体到 files/sound 子目录"
+        }
+
+        normalized
+    }
+
+    /**
+     * Extracts a normalized /storage/emulated/0/... path from a SAF tree URI when it points to primary storage.
+     */
+    fun extractPrimaryPathFromSafUri(uriString: String): String? {
+        val treePart = uriString.substringAfter("/tree/", missingDelimiterValue = "")
+            .substringBefore("/document/")
+            .substringBefore("?")
+            .ifBlank { return null }
+        val decoded = runCatching { URLDecoder.decode(treePart, "UTF-8") }.getOrDefault(treePart)
+        if (!decoded.startsWith("primary:", ignoreCase = true)) return null
+        val sub = decoded.substringAfter(":").trim('/')
+        return if (sub.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$sub"
+    }
+
+    /**
+     * Validates a SAF tree directory before accepting or writing to it.
+     */
+    fun validateSafDirectory(
+        uriString: String,
+        docName: String?,
+        topLevelChildNames: List<String>,
+        expectedPackageName: String
+    ): Result<Unit> = runCatching {
+        val primaryPath = extractPrimaryPathFromSafUri(uriString)
+        if (primaryPath != null) {
+            validateGameSoundPath(primaryPath).getOrThrow()
+        }
+
+        val hasBank = topLevelChildNames.any { isVoicePackAudioFile(it) }
+        if (hasBank) return@runCatching
+
+        val label = docName?.takeIf { it.isNotBlank() } ?: primaryPath ?: "所选目录"
+        val lowerPath = (primaryPath ?: uriString).lowercase()
+        val lowerName = docName.orEmpty().lowercase()
+        val looksLikeSoundDir = lowerName == "sound" ||
+            lowerPath.endsWith("/sound") ||
+            (expectedPackageName.isNotBlank() && lowerPath.contains(expectedPackageName.lowercase()))
+
+        if (topLevelChildNames.isNotEmpty()) {
+            // Even inside a named directory, warn/block if it has files/folders but zero .bank/.fsb
+            // Allow if it looks like a sound folder that only contains language/mod subfolders (e.g. "mod")
+            val hasSubdirSoundHint = looksLikeSoundDir && topLevelChildNames.all { !it.contains('.') }
+            if (!hasSubdirSoundHint) {
+                error(
+                    "疑似选错目录：「$label」内未发现任何 .bank / .fsb 游戏音频文件（检测到 ${topLevelChildNames.size} 个其他项目）。请选择游戏的 Android/data/$expectedPackageName/files/sound 目录"
+                )
+            }
+        } else if (!looksLikeSoundDir) {
+            error(
+                "疑似选错目录：「$label」为空且名称不是 sound 目录，请选择游戏的 Android/data/$expectedPackageName/files/sound 目录"
+            )
+        }
+    }
+
+    /**
+     * Pre-write safety check before backing up originals or applying a voice pack into targetDir.
+     */
+    fun validateTargetSoundDirBeforeWrite(
+        targetDir: String,
+        existingEntries: List<GameFileEntry>
+    ): Result<Unit> = runCatching {
+        val normalized = validateGameSoundPath(targetDir).getOrThrow()
+        val fileEntries = existingEntries.filter { !it.isDirectory }
+        if (fileEntries.isEmpty()) return@runCatching
+
+        val hasAudioBank = fileEntries.any { isVoicePackAudioFile(it.name) }
+        if (!hasAudioBank) {
+            error(
+                "安全拦截：目标目录「$normalized」中未检测到任何 .bank / .fsb 游戏音频文件（发现 ${fileEntries.size} 个其他文件），疑似选错目录，已阻止备份与写入"
+            )
+        }
+    }
+
+    fun checkImportFileQuota(
+        currentFileCount: Int,
+        currentTotalBytes: Long,
+        nextFileBytes: Long,
+        fileName: String
+    ): Result<Unit> = runCatching {
+        require(currentFileCount < MAX_IMPORT_FILES) {
+            "安全熔断：单次导入文件数超过上限（最多 $MAX_IMPORT_FILES 个），请确认没有误选整个系统或下载目录"
+        }
+        if (nextFileBytes > 0L) {
+            require(nextFileBytes <= MAX_SINGLE_FILE_BYTES) {
+                "安全熔断：文件「$fileName」体积超过单文件上限（512 MB），已停止导入"
+            }
+            require(currentTotalBytes + nextFileBytes <= MAX_IMPORT_TOTAL_BYTES) {
+                "安全熔断：单次导入总大小超过上限（1.5 GB），请确认没有误选大目录"
+            }
+        }
+    }
+}

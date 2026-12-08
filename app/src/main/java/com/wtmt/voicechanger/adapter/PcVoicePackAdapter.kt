@@ -11,6 +11,7 @@ import com.wtmt.voicechanger.data.VoicePackRepository
 import com.wtmt.voicechanger.fmod.FmodBankInfo
 import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.fmod.FmodBankRepacker
+import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,30 +81,49 @@ class PcVoicePackAdapter(
                 ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
                     val canonicalRoot = stagingDir.canonicalPath + File.separator
                     val buf = ByteArray(64 * 1024)
+                    var totalBytes = 0L
                     while (true) {
                         val entry = zis.nextEntry ?: break
                         if (entry.isDirectory) {
                             zis.closeEntry()
                             continue
                         }
-                        val norm = entry.name.replace('\\', '/').trimStart('/')
-                        if (norm.contains("__MACOSX/") || !norm.lowercase().endsWith(".bank")) {
+                        val rawNorm = entry.name.replace('\\', '/').trimStart('/')
+                        if (rawNorm.contains("__MACOSX/") || !rawNorm.lowercase().endsWith(".bank")) {
                             skipped++
                             zis.closeEntry()
                             continue
                         }
+                        val norm = PathSafetyGuard.sanitizeRelativePath(rawNorm)
+                            ?: error("非法 ZIP 路径: $rawNorm")
+                        PathSafetyGuard.checkImportFileQuota(
+                            currentFileCount = extracted.size,
+                            currentTotalBytes = totalBytes,
+                            nextFileBytes = entry.size.coerceAtLeast(0L),
+                            fileName = norm
+                        ).getOrThrow()
+
                         val outFile = File(stagingDir, norm)
                         if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
                             error("非法 ZIP 路径: $norm")
                         }
                         outFile.parentFile?.mkdirs()
+                        var written = 0L
                         FileOutputStream(outFile).use { fos ->
                             while (true) {
                                 val r = zis.read(buf)
                                 if (r <= 0) break
+                                written += r
+                                if (written > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
+                                    error("安全熔断：压缩包文件「$norm」体积超过 512 MB 上限")
+                                }
+                                if (totalBytes + written > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                    error("安全熔断：端游语音包解压总大小超过 1.5 GB 上限")
+                                }
                                 fos.write(buf, 0, r)
                             }
                         }
+                        totalBytes += written
                         extracted.add(norm to outFile)
                         zis.closeEntry()
                     }
@@ -130,30 +150,59 @@ class PcVoicePackAdapter(
             val stagingDir = File(context.cacheDir, "pc_adapt_${System.nanoTime()}").apply { mkdirs() }
             val extracted = mutableListOf<Pair<String, File>>()
             var skipped = 0
+            var visitedEntries = 0
+            var totalBytes = 0L
+            val canonicalRoot = stagingDir.canonicalPath + File.separator
 
-            fun walk(doc: DocumentFile, prefix: String) {
+            fun walk(doc: DocumentFile, prefix: String, depth: Int) {
+                if (depth > PathSafetyGuard.MAX_SCAN_DEPTH) return
                 for (child in doc.listFiles()) {
+                    visitedEntries++
+                    if (visitedEntries > PathSafetyGuard.MAX_VISITED_ENTRIES) {
+                        stagingDir.deleteRecursively()
+                        error(
+                            "安全熔断：所选文件夹包含超过 ${PathSafetyGuard.MAX_VISITED_ENTRIES} 个项目，疑似误选大目录，请直接选择端游语音包所在子目录"
+                        )
+                    }
                     val name = child.name ?: continue
-                    val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                    val rawRel = if (prefix.isEmpty()) name else "$prefix/$name"
                     if (child.isDirectory) {
-                        walk(child, rel)
+                        walk(child, rawRel, depth + 1)
                     } else if (child.isFile) {
                         if (!name.lowercase().endsWith(".bank")) {
                             skipped++
                             continue
                         }
+                        val rel = PathSafetyGuard.sanitizeRelativePath(rawRel) ?: continue
+                        PathSafetyGuard.checkImportFileQuota(
+                            currentFileCount = extracted.size,
+                            currentTotalBytes = totalBytes,
+                            nextFileBytes = child.length().coerceAtLeast(0L),
+                            fileName = name
+                        ).getOrThrow()
+
                         val outFile = File(stagingDir, rel)
+                        if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
+                            error("非法路径: $rel")
+                        }
                         outFile.parentFile?.mkdirs()
                         context.contentResolver.openInputStream(child.uri)?.use { input ->
                             FileOutputStream(outFile).use { output ->
                                 input.copyTo(output, 64 * 1024)
                             }
                         }
-                        if (outFile.exists()) extracted.add(rel to outFile)
+                        if (outFile.exists()) {
+                            totalBytes += outFile.length()
+                            if (totalBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                stagingDir.deleteRecursively()
+                                error("安全熔断：端游语音包总大小超过 1.5 GB 上限")
+                            }
+                            extracted.add(rel to outFile)
+                        }
                     }
                 }
             }
-            walk(rootDoc, "")
+            walk(rootDoc, "", 0)
 
             if (extracted.isEmpty()) {
                 stagingDir.deleteRecursively()

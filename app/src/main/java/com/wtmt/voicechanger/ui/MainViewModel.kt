@@ -35,6 +35,7 @@ import com.wtmt.voicechanger.service.HotSwapService
 import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.GameFileEntry
+import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.update.AppReleaseInfo
 import com.wtmt.voicechanger.update.UpdateCheckOutcome
@@ -298,14 +299,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onSafTreeGranted(uri: Uri) {
-        runCatching {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            app.contentResolver.takePersistableUriPermission(uri, flags)
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("校验 SAF 目录", "正在检查所选目录是否为游戏语音目录...")
+            val checkRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val doc = DocumentFile.fromTreeUri(app, uri)
+                        ?: error("无法读取所选目录")
+                    require(doc.canWrite()) { "所选目录不可写，请重新授权" }
+                    val children = doc.listFiles().mapNotNull { it.name }
+                    PathSafetyGuard.validateSafDirectory(
+                        uriString = uri.toString(),
+                        docName = doc.name,
+                        topLevelChildNames = children,
+                        expectedPackageName = configStore.current.packageName
+                    ).getOrThrow()
+                }
+            }
+            _busyTask.value = null
+
+            checkRes.onFailure { e ->
+                toast(e.message ?: "所选 SAF 目录未通过安全校验，请重新选择游戏 files/sound 目录")
+                return@launch
+            }
+
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                app.contentResolver.takePersistableUriPermission(uri, flags)
+            }
+            configStore.update { it.copy(safTreeUri = uri.toString()) }
+            storageManager.selectExplicitMode(AccessMode.SAF)
+            refreshStorageAndGameDir()
+            toast("SAF 目录安全校验通过，已切换为 SAF 引擎")
         }
-        configStore.update { it.copy(safTreeUri = uri.toString()) }
-        storageManager.selectExplicitMode(AccessMode.SAF)
-        refreshStorageAndGameDir()
-        toast("已保存 SAF 目录授权并切换为 SAF 引擎")
     }
 
     fun setPreferredAccessMode(mode: AccessMode) {
@@ -315,15 +340,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateGamePathConfig(packageName: String, soundSubPath: String, customOverride: String) {
-        configStore.update {
-            it.copy(
-                packageName = packageName.trim().ifEmpty { AppConfig.DEFAULT_PACKAGE_NAME },
-                soundSubPath = soundSubPath.trim().trim('/'),
-                customSoundRootOverride = customOverride.trim().ifEmpty { null }
-            )
+        val candidate = configStore.current.copy(
+            packageName = packageName.trim().ifEmpty { AppConfig.DEFAULT_PACKAGE_NAME },
+            soundSubPath = soundSubPath.trim().trim('/'),
+            customSoundRootOverride = customOverride.trim().ifEmpty { null }
+        )
+        val validation = PathSafetyGuard.validateGameSoundPath(candidate.resolvedSoundDir)
+        if (validation.isFailure) {
+            toast(validation.exceptionOrNull()?.message ?: "目标游戏路径未通过安全校验")
+            return
         }
+        configStore.update { candidate }
         refreshStorageAndGameDir()
-        toast("目标路径已更新")
+        toast("目标路径已通过校验并更新")
     }
 
     fun resetGamePathToDefault() {
@@ -831,9 +860,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val rootDoc = DocumentFile.fromTreeUri(app, treeUri) ?: error("无法访问文件夹")
-                    val audioExts = setOf("wav", "mp3", "ogg", "m4a", "flac", "aac")
-                    val audioDocs = rootDoc.listFiles().filter { doc ->
-                        doc.isFile && (doc.name?.substringAfterLast('.', "")?.lowercase() in audioExts)
+                    val allChildren = rootDoc.listFiles()
+                    if (allChildren.size > PathSafetyGuard.MAX_VISITED_ENTRIES) {
+                        error("安全熔断：文件夹内项目超过 ${PathSafetyGuard.MAX_VISITED_ENTRIES} 个，疑似误选大目录")
+                    }
+                    val audioDocs = allChildren.filter { doc ->
+                        doc.isFile &&
+                            PathSafetyGuard.isStudioAudioFile(doc.name.orEmpty()) &&
+                            doc.length() <= PathSafetyGuard.MAX_SINGLE_FILE_BYTES
                     }
                     if (audioDocs.isEmpty()) error("文件夹中没有找到支持的音频文件 (wav/mp3/ogg/m4a/flac)")
 

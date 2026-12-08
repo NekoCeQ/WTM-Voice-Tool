@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.storage.GameFileEntry
+import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -108,44 +109,68 @@ class VoicePackRepository(
                     ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
                         val canonicalRoot = stagingDir.canonicalPath + File.separator
                         val buf = ByteArray(64 * 1024)
+                        var totalBytes = 0L
+                        var skippedNonAudio = 0
                         while (true) {
                             val entry = zis.nextEntry ?: break
                             if (entry.isDirectory) {
                                 zis.closeEntry()
                                 continue
                             }
-                            val normName = entry.name.replace('\\', '/').trimStart('/')
-                            if (normName.isBlank() || normName.contains("__MACOSX/") || normName.endsWith(".DS_Store")) {
+                            val rawName = entry.name.replace('\\', '/').trimStart('/')
+                            if (rawName.isBlank() || rawName.contains("__MACOSX/") || rawName.endsWith(".DS_Store")) {
                                 zis.closeEntry()
                                 continue
                             }
+                            val normName = PathSafetyGuard.sanitizeRelativePath(rawName)
+                                ?: error("ZIP 中存在非法路径穿越条目: $rawName")
+                            if (!PathSafetyGuard.isVoicePackAudioFile(normName)) {
+                                skippedNonAudio++
+                                zis.closeEntry()
+                                continue
+                            }
+                            PathSafetyGuard.checkImportFileQuota(
+                                currentFileCount = extracted.size,
+                                currentTotalBytes = totalBytes,
+                                nextFileBytes = entry.size.coerceAtLeast(0L),
+                                fileName = normName
+                            ).getOrThrow()
+
                             val outFile = File(stagingDir, normName)
                             if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
                                 error("ZIP 中存在非法路径穿越条目: $normName")
                             }
                             outFile.parentFile?.mkdirs()
+                            var writtenForFile = 0L
                             FileOutputStream(outFile).use { fos ->
                                 while (true) {
                                     val r = zis.read(buf)
                                     if (r <= 0) break
+                                    writtenForFile += r
+                                    if (writtenForFile > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
+                                        error("安全熔断：压缩包内文件「$normName」解压体积超过 512 MB 上限")
+                                    }
+                                    if (totalBytes + writtenForFile > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                        error("安全熔断：压缩包解压总大小超过 1.5 GB 上限")
+                                    }
                                     fos.write(buf, 0, r)
                                 }
                             }
+                            totalBytes += writtenForFile
                             extracted.add(normName to outFile)
                             zis.closeEntry()
+                        }
+                        if (extracted.isEmpty()) {
+                            if (skippedNonAudio > 0) {
+                                error("压缩包内未找到任何 .bank / .fsb 语音文件（已自动跳过 $skippedNonAudio 个非语音文件）")
+                            } else {
+                                error("ZIP 压缩包内没有可用文件")
+                            }
                         }
                     }
                 }
 
-                if (extracted.isEmpty()) error("ZIP 压缩包内没有可用文件")
-
-                // Prefer .bank / .fsb files if present, otherwise include all files
-                val bankOnly = extracted.filter { (path, _) ->
-                    val lower = path.lowercase()
-                    lower.endsWith(".bank") || lower.endsWith(".fsb")
-                }
-                val selected = bankOnly.ifEmpty { extracted }
-                val normalizedMap = normalizeRelativePaths(selected)
+                val normalizedMap = normalizeRelativePaths(extracted)
 
                 onProgress(0.55f, "正在校验与写入语音包库...")
                 createPackFromStagedFiles(
@@ -214,33 +239,70 @@ class VoicePackRepository(
             val stagingDir = File(context.cacheDir, "folder_import_${System.nanoTime()}").apply { mkdirs() }
             try {
                 val collected = mutableListOf<Pair<String, File>>()
-                fun walk(doc: DocumentFile, prefix: String) {
+                var visitedEntries = 0
+                var skippedNonAudio = 0
+                var totalBytes = 0L
+                val canonicalRoot = stagingDir.canonicalPath + File.separator
+
+                fun walk(doc: DocumentFile, prefix: String, depth: Int) {
+                    if (depth > PathSafetyGuard.MAX_SCAN_DEPTH) return
                     for (child in doc.listFiles()) {
+                        visitedEntries++
+                        if (visitedEntries > PathSafetyGuard.MAX_VISITED_ENTRIES) {
+                            error(
+                                "安全熔断：所选文件夹包含超过 ${PathSafetyGuard.MAX_VISITED_ENTRIES} 个项目，疑似误选了系统或下载总目录，请直接进入语音包所在子文件夹"
+                            )
+                        }
                         val name = child.name ?: continue
-                        val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                        val rawRel = if (prefix.isEmpty()) name else "$prefix/$name"
                         if (child.isDirectory) {
-                            walk(child, rel)
+                            walk(child, rawRel, depth + 1)
                         } else if (child.isFile) {
-                            val outFile = File(stagingDir, rel)
+                            // Filter BEFORE copying so selecting Download/DCIM never copies unrelated media
+                            if (!PathSafetyGuard.isVoicePackAudioFile(name)) {
+                                skippedNonAudio++
+                                continue
+                            }
+                            val safeRel = PathSafetyGuard.sanitizeRelativePath(rawRel) ?: continue
+                            val fileLen = child.length().coerceAtLeast(0L)
+                            PathSafetyGuard.checkImportFileQuota(
+                                currentFileCount = collected.size,
+                                currentTotalBytes = totalBytes,
+                                nextFileBytes = fileLen,
+                                fileName = name
+                            ).getOrThrow()
+
+                            val outFile = File(stagingDir, safeRel)
+                            if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
+                                error("非法文件路径: $safeRel")
+                            }
                             outFile.parentFile?.mkdirs()
                             context.contentResolver.openInputStream(child.uri)?.use { input ->
                                 FileOutputStream(outFile).use { output ->
                                     input.copyTo(output, 64 * 1024)
                                 }
                             }
-                            if (outFile.exists()) collected.add(rel to outFile)
+                            if (outFile.exists()) {
+                                totalBytes += outFile.length()
+                                if (totalBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                    error("安全熔断：导入总大小超过 1.5 GB 上限，已终止操作")
+                                }
+                                collected.add(safeRel to outFile)
+                            }
                         }
                     }
                 }
-                onProgress(0.15f, "正在扫描并复制文件夹...")
-                walk(rootDoc, "")
-                if (collected.isEmpty()) error("文件夹内没有找到文件")
-
-                val bankOnly = collected.filter { (p, _) ->
-                    val l = p.lowercase()
-                    l.endsWith(".bank") || l.endsWith(".fsb")
+                onProgress(0.15f, "正在安全扫描语音包文件夹...")
+                walk(rootDoc, "", 0)
+                if (collected.isEmpty()) {
+                    if (skippedNonAudio > 0) {
+                        error("所选文件夹内未找到任何 .bank / .fsb 语音文件（已自动忽略 $skippedNonAudio 个非语音文件，避免误拷贝无关文件）")
+                    } else {
+                        error("文件夹内没有找到语音包文件")
+                    }
                 }
-                val normalized = normalizeRelativePaths(bankOnly.ifEmpty { collected })
+
+                val normalized = normalizeRelativePaths(collected)
 
                 createPackFromStagedFiles(
                     name = packName,
@@ -276,7 +338,8 @@ class VoicePackRepository(
             val entries = stagedMap.entries.toList()
 
             entries.forEachIndexed { idx, (rawRel, srcFile) ->
-                val rel = rawRel.replace('\\', '/').trimStart('/')
+                val rel = PathSafetyGuard.sanitizeRelativePath(rawRel)
+                    ?: error("安全拦截：语音包包含非法相对路径 $rawRel")
                 onProgress(idx.toFloat() / entries.size, "处理 ${rel.substringAfterLast('/')}...")
                 val dest = File(filesDir, rel)
                 dest.parentFile?.mkdirs()
@@ -445,9 +508,13 @@ class VoicePackRepository(
                 ?: error("找不到目标语音包")
             val provider = storageManager.requireActiveProvider().getOrThrow()
             val cfg = configStore.current
-            val targetRoot = cfg.resolvedSoundDir.trimEnd('/')
+            val targetRoot = PathSafetyGuard.validateGameSoundPath(cfg.resolvedSoundDir).getOrThrow()
 
             provider.ensureDirectory(targetRoot).getOrThrow()
+
+            // Guard against misconfigured / wrong directory before backing up or writing anything
+            val existingTopEntries = provider.listFiles(targetRoot, recursive = false).getOrDefault(emptyList())
+            PathSafetyGuard.validateTargetSoundDirBeforeWrite(targetRoot, existingTopEntries).getOrThrow()
 
             val currentManifest = readBackupManifest()
             val updatedEntries = currentManifest.entries.toMutableMap()
@@ -480,47 +547,53 @@ class VoicePackRepository(
             var replacedCount = 0
 
             pack.files.forEachIndexed { idx, pf ->
+                val safeRel = PathSafetyGuard.sanitizeRelativePath(pf.relativePath)
+                    ?: error("安全拦截：语音包条目路径非法 (${pf.relativePath})")
                 val baseP = 0.20f + 0.75f * (idx.toFloat() / maxOf(1, pack.files.size))
-                val gamePath = "$targetRoot/${pf.relativePath}"
-                val localPackFile = getPackFile(pack.id, pf.relativePath)
-                require(localPackFile.exists()) { "本地语音包文件缺失: ${pf.relativePath}" }
+                val gamePath = "$targetRoot/$safeRel"
+                val localPackFile = getPackFile(pack.id, safeRel)
+                require(localPackFile.exists()) { "本地语音包文件缺失: $safeRel" }
 
                 val existsInGame = provider.exists(gamePath)
                 if (cfg.autoBackupBeforeApply && existsInGame) {
-                    val existingBackup = updatedEntries[pf.relativePath]
-                    val existingBackupFile = File(backupRoot, pf.relativePath)
+                    val existingBackup = updatedEntries[safeRel]
+                    val existingBackupFile = File(backupRoot, safeRel)
                     val shouldBackup = if (existingBackup == null || !existingBackupFile.exists()) {
                         true
                     } else {
                         // Detect if game updated the file since our last install
                         val currentGameHash = provider.computeSha256(gamePath).getOrNull()
-                        val knownModHash = updatedInstalled[pf.relativePath]
+                        val knownModHash = updatedInstalled[safeRel]
                         currentGameHash != null &&
                             currentGameHash != existingBackup.originalSha256 &&
                             currentGameHash != knownModHash
                     }
 
                     if (shouldBackup) {
-                        onProgress(baseP, "备份原版: ${pf.relativePath}")
-                        val backupDest = File(backupRoot, pf.relativePath)
+                        onProgress(baseP, "备份原版: $safeRel")
+                        val backupDest = File(backupRoot, safeRel)
                         provider.copyFromGame(gamePath, backupDest).getOrThrow()
+                        if (backupDest.length() > PathSafetyGuard.MAX_BACKUP_SINGLE_FILE_BYTES) {
+                            backupDest.delete()
+                            error("安全熔断：待备份文件「$safeRel」体积异常超过 512 MB，已中止替换")
+                        }
                         val origHash = computeFileSha256(backupDest)
-                        updatedEntries[pf.relativePath] = BackupEntry(
-                            relativePath = pf.relativePath,
+                        updatedEntries[safeRel] = BackupEntry(
+                            relativePath = safeRel,
                             originalSha256 = origHash,
                             originalSize = backupDest.length(),
                             backedUpAt = System.currentTimeMillis()
                         )
-                        updatedAdded.remove(pf.relativePath)
+                        updatedAdded.remove(safeRel)
                         backedUpCount++
                     }
-                } else if (!existsInGame && pf.relativePath !in updatedEntries) {
-                    updatedAdded.add(pf.relativePath)
+                } else if (!existsInGame && safeRel !in updatedEntries) {
+                    updatedAdded.add(safeRel)
                 }
 
-                onProgress(baseP + 0.02f, "写入语音: ${pf.relativePath}")
+                onProgress(baseP + 0.02f, "写入语音: $safeRel")
                 provider.copyToGame(localPackFile, gamePath).getOrThrow()
-                updatedInstalled[pf.relativePath] = pf.sha256
+                updatedInstalled[safeRel] = pf.sha256
                 replacedCount++
             }
 
@@ -548,7 +621,7 @@ class VoicePackRepository(
     ): Result<RestoreOriginalResult> = withContext(Dispatchers.IO) {
         runCatching {
             val provider = storageManager.requireActiveProvider().getOrThrow()
-            val targetRoot = configStore.current.resolvedSoundDir.trimEnd('/')
+            val targetRoot = PathSafetyGuard.validateGameSoundPath(configStore.current.resolvedSoundDir).getOrThrow()
             val manifest = readBackupManifest()
 
             val entriesToRestore = manifest.entries.values.toList()
@@ -559,18 +632,20 @@ class VoicePackRepository(
             var deletedAddedCount = 0
 
             for (entry in entriesToRestore) {
-                onProgress(done.toFloat() / totalOps, "还原原版: ${entry.relativePath}")
-                val backupFile = File(backupRoot, entry.relativePath)
+                val safeRel = PathSafetyGuard.sanitizeRelativePath(entry.relativePath) ?: continue
+                onProgress(done.toFloat() / totalOps, "还原原版: $safeRel")
+                val backupFile = File(backupRoot, safeRel)
                 if (backupFile.exists()) {
-                    provider.copyToGame(backupFile, "$targetRoot/${entry.relativePath}").getOrThrow()
+                    provider.copyToGame(backupFile, "$targetRoot/$safeRel").getOrThrow()
                     restoredCount++
                 }
                 done++
             }
 
             for (rel in addedToDelete) {
-                onProgress(done.toFloat() / totalOps, "清理新增文件: $rel")
-                val gamePath = "$targetRoot/$rel"
+                val safeRel = PathSafetyGuard.sanitizeRelativePath(rel) ?: continue
+                onProgress(done.toFloat() / totalOps, "清理新增文件: $safeRel")
+                val gamePath = "$targetRoot/$safeRel"
                 if (provider.exists(gamePath)) {
                     provider.deleteGameFile(gamePath).getOrThrow()
                     deletedAddedCount++

@@ -53,12 +53,13 @@ class SafStorageProvider(
 
     override suspend fun checkAvailability(targetDir: String): ProviderStatus =
         withContext(Dispatchers.IO) {
+            val uriStr = treeUriProvider()
             val doc = getRootDoc()
-            if (doc == null) {
+            if (uriStr == null || doc == null) {
                 ProviderStatus(
                     mode = mode,
                     state = ProviderState.PERMISSION_REQUIRED,
-                    message = "尚未授权 SAF 目录（Android 13+ 部分系统限制 Android/data，建议使用 Root 或 Shizuku）"
+                    message = "尚未授权 SAF 目录（Android 13+ 部分系统限制 Android/data，建议使用 Root 或内置无线 ADB）"
                 )
             } else if (!doc.canWrite()) {
                 ProviderStatus(
@@ -67,11 +68,29 @@ class SafStorageProvider(
                     message = "SAF 目录仅可读不可写，请重新授权"
                 )
             } else {
-                ProviderStatus(
-                    mode = mode,
-                    state = ProviderState.READY,
-                    message = "SAF 目录已授权 (${doc.name ?: "sound"})"
+                val expectedPkg = Regex("/android/data/([^/]+)", RegexOption.IGNORE_CASE)
+                    .find(targetDir)?.groupValues?.getOrNull(1)
+                    ?: "com.gaijingames.wtm"
+                val childNames = runCatching { doc.listFiles().mapNotNull { it.name } }.getOrDefault(emptyList())
+                val safetyCheck = PathSafetyGuard.validateSafDirectory(
+                    uriString = uriStr,
+                    docName = doc.name,
+                    topLevelChildNames = childNames,
+                    expectedPackageName = expectedPkg
                 )
+                if (safetyCheck.isFailure) {
+                    ProviderStatus(
+                        mode = mode,
+                        state = ProviderState.PERMISSION_REQUIRED,
+                        message = safetyCheck.exceptionOrNull()?.message ?: "所选 SAF 目录未通过安全校验，请重新选择游戏 sound 目录"
+                    )
+                } else {
+                    ProviderStatus(
+                        mode = mode,
+                        state = ProviderState.READY,
+                        message = "SAF 目录已授权 (${doc.name ?: "sound"})"
+                    )
+                }
             }
         }
 

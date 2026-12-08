@@ -718,39 +718,21 @@ private fun LauncherHeroCard(
                 // Top telemetry strip
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    StatusPill(
+                        text = if (storageOverview.isReady) {
+                            "${storageOverview.activeProviderMode?.shortLabel} 已就绪"
+                        } else {
+                            "未授权目录权限"
+                        },
+                        color = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
+                    )
+                    if (backupManifest.entries.isNotEmpty()) {
                         StatusPill(
-                            text = if (storageOverview.isReady) {
-                                "${storageOverview.activeProviderMode?.shortLabel} 已就绪"
-                            } else {
-                                "未授权目录权限"
-                            },
-                            color = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
-                        )
-                        if (backupManifest.entries.isNotEmpty()) {
-                            StatusPill(
-                                text = "已备份 ${backupManifest.entries.size} 原版",
-                                color = WtmColors.ElectricCyan
-                            )
-                        }
-                    }
-
-                    if (storageOverview.isReady && backupManifest.hasBackupOrChanges) {
-                        Text(
-                            text = "还原原版",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = WtmColors.AlertCrimson,
-                            modifier = Modifier
-                                .clip(ObsidianShapes.Pill)
-                                .clickable(onClick = onRequestRestore)
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                            text = "已备份 ${backupManifest.entries.size} 原版",
+                            color = WtmColors.ElectricCyan
                         )
                     }
                 }
@@ -806,10 +788,24 @@ private fun LauncherHeroCard(
                             onClick = onOpenImport,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (backupManifest.hasBackupOrChanges) {
+                            OutlinedButton(
+                                onClick = onRequestRestore,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp),
+                                shape = ObsidianShapes.ButtonCompact,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson)
+                            ) {
+                                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("还原原版语音", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            }
+                        }
                     }
                     else -> {
                         ObsidianGradientButton(
-                            text = "安全启动战争雷霆",
+                            text = "安全启动 War Thunder Mobile",
                             icon = Icons.Rounded.RocketLaunch,
                             onClick = { onSafeLaunch(selectedPack) },
                             modifier = Modifier.fillMaxWidth()
@@ -828,7 +824,13 @@ private fun LauncherHeroCard(
                             ) {
                                 Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("游戏已开？仅挂悬浮按钮", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "游戏已开？仅挂悬浮按钮",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             if (backupManifest.hasBackupOrChanges) {
                                 OutlinedButton(
@@ -840,7 +842,7 @@ private fun LauncherHeroCard(
                                 ) {
                                     Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("还原", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("还原原版", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }

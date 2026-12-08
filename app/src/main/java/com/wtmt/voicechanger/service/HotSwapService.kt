@@ -183,7 +183,7 @@ class HotSwapService : Service() {
                         runCatching { startActivity(launchIntent) }
                         updateState(
                             HotSwapStage.WAITING_FOR_LOBBY,
-                            "已启动游戏，进入主界面后点击边缘按钮替换"
+                            "已启动 War Thunder Mobile，进入主界面后点击边缘按钮替换"
                         )
                     } else {
                         updateState(
@@ -603,7 +603,7 @@ class HotSwapService : Service() {
             "游戏大厅语音热替换控制",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "进入战争雷霆手游主界面后快捷替换语音包，退出游戏自动还原原版"
+            description = "进入 War Thunder Mobile 主界面后快捷替换语音包，退出游戏自动还原原版"
         }
         notificationManager.createNotificationChannel(ch)
     }

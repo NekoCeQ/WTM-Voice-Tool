@@ -5,6 +5,8 @@ import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.VoicePackRepository
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -93,6 +95,40 @@ class PcAdapterAndPathTest {
         assertEquals(
             setOf("crew_dialogs_ground_zh.assets.bank", "crew_dialogs_naval_zh.assets.bank"),
             normalized.keys
+        )
+    }
+
+    @Test
+    fun autoSkipsUnmatchedPcBanksWhenGameDirectoryIsScanned() {
+        // When mobile sound directory was scanned, PC-only unmatched banks default to skipped
+        assertFalse(
+            PcVoicePackAdapter.shouldAutoEnableMapping(
+                sourceFileName = "_crew_dialogs_aircraft_zh.assets.bank",
+                isValidFmodFile = true,
+                isMetadataOnlyStub = false,
+                confidence = MatchConfidence.UNMATCHED,
+                hasScannedGameDir = true
+            )
+        )
+        // Matched banks remain auto-enabled
+        assertTrue(
+            PcVoicePackAdapter.shouldAutoEnableMapping(
+                sourceFileName = "_crew_dialogs_ground_zh.assets.bank",
+                isValidFmodFile = true,
+                isMetadataOnlyStub = false,
+                confidence = MatchConfidence.NORMALIZED,
+                hasScannedGameDir = true
+            )
+        )
+        // If user hasn't connected game dir yet (offline conversion), valid audio banks stay enabled
+        assertTrue(
+            PcVoicePackAdapter.shouldAutoEnableMapping(
+                sourceFileName = "_crew_dialogs_ground_zh.assets.bank",
+                isValidFmodFile = true,
+                isMetadataOnlyStub = false,
+                confidence = MatchConfidence.UNMATCHED,
+                hasScannedGameDir = false
+            )
         )
     }
 }

@@ -12,6 +12,7 @@ import com.wtmt.voicechanger.WtmVoiceApp
 import com.wtmt.voicechanger.adb.AdbPairingService
 import com.wtmt.voicechanger.adb.AdbPairingUiState
 import com.wtmt.voicechanger.adapter.LanguageTarget
+import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcAdaptSession
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
@@ -689,9 +690,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updatePcMappingTarget(itemId: String, newTargetRelativePath: String) {
         val current = _pcSession.value ?: return
+        val cleaned = newTargetRelativePath.trim()
+        val matchedExisting = current.detectedGameBanks.any { it.equals(cleaned, ignoreCase = true) }
         _pcSession.value = current.copy(
-            items = current.items.map {
-                if (it.id == itemId) it.copy(targetRelativePath = newTargetRelativePath.trim()) else it
+            items = current.items.map { item ->
+                if (item.id == itemId) {
+                    if (matchedExisting) {
+                        item.copy(
+                            targetRelativePath = cleaned,
+                            confidence = MatchConfidence.EXACT,
+                            enabled = true,
+                            note = "已手动映射到手游目标文件 · 将以手游原版为模板无损移植音轨"
+                        )
+                    } else {
+                        item.copy(targetRelativePath = cleaned)
+                    }
+                } else {
+                    item
+                }
             }
         )
     }

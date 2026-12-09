@@ -35,7 +35,7 @@ enum class MatchConfidence(val label: String) {
     EXACT("精确匹配"),
     NORMALIZED("命名规范化匹配"),
     LANGUAGE_REMAPPED("语言槽位重映射"),
-    UNMATCHED("未在游戏目录找到（将直接复制）")
+    UNMATCHED("手游目录无此文件（默认跳过）")
 }
 
 data class BankMappingItem(
@@ -223,41 +223,17 @@ class PcVoicePackAdapter(
         val gameBanks = fetchInstalledGameBankNames()
         val items = extracted.map { (srcRel, file) ->
             val bankInfo = FmodBankParser.parse(file).getOrNull()
-            val match = matchPcBankFilename(file.name, gameBanks, languageTarget)
-            val isMasterBank = file.name.lowercase().startsWith("masterbank")
-            val isMetadataOnlyStub = bankInfo != null &&
-                bankInfo.isRiffFev &&
-                bankInfo.totalSubsounds == 0 &&
-                !file.name.lowercase().endsWith(".assets.bank")
-
-            val warningNote = buildString {
-                if (bankInfo == null || !bankInfo.isValidFmodFile) {
-                    append("警告: 不是标准 FMOD Bank 头; ")
-                }
-                if (isMasterBank) {
-                    append("端游 masterbank 与手游事件图不兼容，已自动取消勾选; ")
-                } else if (isMetadataOnlyStub) {
-                    append("仅 PC 事件元数据（无音轨），手游须保留原版 .bank 索引，已自动取消勾选; ")
-                }
-                if (match.note.isNotBlank()) append(match.note)
-                if (!isMasterBank && !isMetadataOnlyStub && (bankInfo?.totalSubsounds ?: 0) > 0 &&
-                    match.confidence != MatchConfidence.UNMATCHED
-                ) {
-                    if (isNotEmpty()) append(" · ")
-                    append("将以手游原版为模板无损移植音轨")
-                }
-            }.trim()
-
-            BankMappingItem(
-                sourceRelativePath = srcRel,
-                sourceFile = file,
-                targetRelativePath = match.targetRelativePath,
-                confidence = match.confidence,
+            buildMappingItem(
+                srcRel = srcRel,
+                file = file,
                 bankInfo = bankInfo,
-                enabled = !isMasterBank && !isMetadataOnlyStub && (bankInfo?.isValidFmodFile != false),
-                note = warningNote
+                gameBanks = gameBanks,
+                languageTarget = languageTarget
             )
-        }.sortedBy { it.sourceRelativePath.lowercase() }
+        }.sortedWith(
+            compareByDescending<BankMappingItem> { it.enabled }
+                .thenBy { it.sourceRelativePath.lowercase() }
+        )
 
         return PcAdaptSession(
             sourceName = sourceName.substringBeforeLast('.'),
@@ -271,13 +247,76 @@ class PcVoicePackAdapter(
 
     fun rematchSession(session: PcAdaptSession, newTarget: LanguageTarget): PcAdaptSession {
         val rematched = session.items.map { item ->
-            val match = matchPcBankFilename(item.sourceFile.name, session.detectedGameBanks, newTarget)
-            item.copy(
-                targetRelativePath = match.targetRelativePath,
-                confidence = match.confidence
+            buildMappingItem(
+                srcRel = item.sourceRelativePath,
+                file = item.sourceFile,
+                bankInfo = item.bankInfo,
+                gameBanks = session.detectedGameBanks,
+                languageTarget = newTarget,
+                existingId = item.id
             )
-        }
+        }.sortedWith(
+            compareByDescending<BankMappingItem> { it.enabled }
+                .thenBy { it.sourceRelativePath.lowercase() }
+        )
         return session.copy(items = rematched, languageTarget = newTarget)
+    }
+
+    private fun buildMappingItem(
+        srcRel: String,
+        file: File,
+        bankInfo: FmodBankInfo?,
+        gameBanks: List<String>,
+        languageTarget: LanguageTarget,
+        existingId: String? = null
+    ): BankMappingItem {
+        val match = matchPcBankFilename(file.name, gameBanks, languageTarget)
+        val isMasterBank = file.name.lowercase().startsWith("masterbank")
+        val isMetadataOnlyStub = bankInfo != null &&
+            bankInfo.isRiffFev &&
+            bankInfo.totalSubsounds == 0 &&
+            !file.name.lowercase().endsWith(".assets.bank")
+        val isUnmatchedInKnownGameDir = gameBanks.isNotEmpty() && match.confidence == MatchConfidence.UNMATCHED
+        val autoEnabled = shouldAutoEnableMapping(
+            sourceFileName = file.name,
+            isValidFmodFile = bankInfo?.isValidFmodFile != false,
+            isMetadataOnlyStub = isMetadataOnlyStub,
+            confidence = match.confidence,
+            hasScannedGameDir = gameBanks.isNotEmpty()
+        )
+
+        val warningNote = buildString {
+            if (bankInfo == null || !bankInfo.isValidFmodFile) {
+                append("警告: 不是标准 FMOD Bank 头; ")
+            }
+            if (isMasterBank) {
+                append("端游 masterbank 与手游事件图不兼容，已自动取消勾选; ")
+            } else if (isMetadataOnlyStub) {
+                append("仅 PC 事件元数据（无音轨），手游须保留原版 .bank 索引，已自动取消勾选; ")
+            } else if (isUnmatchedInKnownGameDir) {
+                append("手游 sound 目录无对应文件，已自动跳过（如需强行保留或改名映射可手动勾选）")
+            }
+            if (!isUnmatchedInKnownGameDir && match.note.isNotBlank()) {
+                append(match.note)
+            }
+            if (!isMasterBank && !isMetadataOnlyStub && (bankInfo?.totalSubsounds ?: 0) > 0 &&
+                match.confidence != MatchConfidence.UNMATCHED
+            ) {
+                if (isNotEmpty()) append(" · ")
+                append("将以手游原版为模板无损移植音轨")
+            }
+        }.trim()
+
+        return BankMappingItem(
+            id = existingId ?: UUID.randomUUID().toString().take(8),
+            sourceRelativePath = srcRel,
+            sourceFile = file,
+            targetRelativePath = match.targetRelativePath,
+            confidence = match.confidence,
+            bankInfo = bankInfo,
+            enabled = autoEnabled,
+            note = warningNote
+        )
     }
 
     suspend fun buildMobilePack(
@@ -424,6 +463,20 @@ class PcVoicePackAdapter(
     )
 
     companion object {
+        fun shouldAutoEnableMapping(
+            sourceFileName: String,
+            isValidFmodFile: Boolean,
+            isMetadataOnlyStub: Boolean,
+            confidence: MatchConfidence,
+            hasScannedGameDir: Boolean
+        ): Boolean {
+            if (!isValidFmodFile) return false
+            if (sourceFileName.lowercase().startsWith("masterbank")) return false
+            if (isMetadataOnlyStub) return false
+            if (hasScannedGameDir && confidence == MatchConfidence.UNMATCHED) return false
+            return true
+        }
+
         private val LANG_ALIASES = mapOf(
             "en_us" to "en",
             "en_gb" to "en",

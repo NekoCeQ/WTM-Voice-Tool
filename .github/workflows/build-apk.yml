@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Extract App Version & Release Eligibility
         id: meta
@@ -149,28 +151,77 @@ jobs:
           RELEASE_SIZE=$(du -h "dist/${RELEASE_APK}" | cut -f1)
           DEBUG_SIZE=$(du -h "dist/${DEBUG_APK}" | cut -f1)
 
-          cat <<EOF > dist/release-body.md
-          ## WTMVoiceTool ${RELEASE_TAG} (Build ${APP_CODE})
+          export RELEASE_APK DEBUG_APK RELEASE_SHA DEBUG_SHA RELEASE_SIZE DEBUG_SIZE
+          python3 - <<'PYEOF'
+          import os, pathlib, re, subprocess
 
-          > 推荐使用正式版 \`${RELEASE_APK}\`（正式签名，可直接覆盖升级）。
+          tag = os.environ["RELEASE_TAG"]
+          code = os.environ["APP_CODE"]
+          rel_apk = os.environ["RELEASE_APK"]
+          dbg_apk = os.environ["DEBUG_APK"]
+          rel_sha = os.environ["RELEASE_SHA"]
+          dbg_sha = os.environ["DEBUG_SHA"]
+          rel_sz = os.environ["RELEASE_SIZE"]
+          dbg_sz = os.environ["DEBUG_SIZE"]
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
 
-          ### 文件校验 (SHA-256)
+          # 1. Try extracting the matching version section from CHANGELOG.md
+          notes = ""
+          cl_path = pathlib.Path("CHANGELOG.md")
+          if cl_path.exists():
+              text = cl_path.read_text(encoding="utf-8")
+              pattern = rf"(?ms)^##\s+\[?{re.escape(tag)}\]?[^\n]*\n(.*?)(?=^##\s+|\Z)"
+              m = re.search(pattern, text)
+              if m:
+                  notes = m.group(1).strip()
+                  notes = re.sub(r"\n---\s*$", "", notes).strip()
 
-          | 文件名 | 大小 | SHA-256 |
-          | :--- | :--- | :--- |
-          | \`${RELEASE_APK}\` | ${RELEASE_SIZE} | \`${RELEASE_SHA}\` |
-          | \`${DEBUG_APK}\` | ${DEBUG_SIZE} | \`${DEBUG_SHA}\` |
+          # 2. Fallback to git commit messages since previous v* tag if CHANGELOG section is missing
+          prev_tag = ""
+          tags = subprocess.check_output(
+              ["git", "tag", "--list", "v*", "--sort=-v:refname"], text=True
+          ).splitlines()
+          for t in tags:
+              if t and t != tag:
+                  prev_tag = t
+                  break
 
-          可使用附件中的 \`SHA256SUMS.txt\` 校验安装包完整性：
-          \`\`\`bash
-          sha256sum -c SHA256SUMS.txt
-          \`\`\`
+          if not notes:
+              rev_range = f"{prev_tag}..HEAD" if prev_tag else "-n 15"
+              cmd = ["git", "log", "--no-merges", "--pretty=format:- %s (%h)"]
+              cmd.extend(rev_range.split())
+              commits = subprocess.check_output(cmd, text=True).strip()
+              notes = commits if commits else "- 常规功能优化与问题修复。"
 
-          ---
-          EOF
+          lines = [
+              f"## WTMVoiceTool {tag} (Build {code})",
+              "",
+              f"> 推荐使用正式版 `{rel_apk}`（正式签名，可直接覆盖升级）。",
+              "",
+              "### 更新日志",
+              "",
+              notes,
+              "",
+              "### 文件校验 (SHA-256)",
+              "",
+              "| 文件名 | 大小 | SHA-256 |",
+              "| :--- | :--- | :--- |",
+              f"| `{rel_apk}` | {rel_sz} | `{rel_sha}` |",
+              f"| `{dbg_apk}` | {dbg_sz} | `{dbg_sha}` |",
+              "",
+              "可使用附件中的 `SHA256SUMS.txt` 校验安装包完整性：",
+              "```bash",
+              "sha256sum -c SHA256SUMS.txt",
+              "```",
+          ]
+          if prev_tag and repo:
+              lines.extend(["", f"**完整提交对比**：https://github.com/{repo}/compare/{prev_tag}...{tag}"])
+
+          pathlib.Path("dist/release-body.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PYEOF
 
           ls -lh dist/
-          cat dist/SHA256SUMS.txt
+          cat dist/release-body.md
 
       - name: Upload APK & Checksum Artifacts
         uses: actions/upload-artifact@v4
@@ -181,14 +232,14 @@ jobs:
             dist/SHA256SUMS.txt
           retention-days: 30
 
-      - name: Publish GitHub Release with SHA-256
+      - name: Publish GitHub Release with Changelog & SHA-256
         if: steps.meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: WTMVoiceTool ${{ env.RELEASE_TAG }}
           body_path: dist/release-body.md
-          generate_release_notes: true
+          generate_release_notes: false
           make_latest: true
           files: |
             dist/*.apk

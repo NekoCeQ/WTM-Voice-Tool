@@ -310,6 +310,9 @@ class MainActivity : ComponentActivity() {
                                         onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
                                         onDeletePack = { viewModel.deletePack(it) },
                                         onExportPack = { viewModel.exportPackZip(it) },
+                                        onBoostPackVolume = { id, preset, overwrite, newName ->
+                                            viewModel.boostVoicePackVolume(id, preset, overwrite, newName)
+                                        },
                                         onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) }
                                     )
 
@@ -339,6 +342,7 @@ class MainActivity : ComponentActivity() {
                                                         onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
                                                         onPickPcFolder = { pcFolderLauncher.launch(null) },
                                                         onChangeLanguageTarget = { viewModel.changePcLanguageTarget(it) },
+                                                        onChangeVolumeBoost = { viewModel.setPcVolumeBoost(it) },
                                                         onToggleEnabled = { id, en -> viewModel.togglePcMappingEnabled(id, en) },
                                                         onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
                                                         onClearSession = { viewModel.clearPcSession() },
@@ -353,6 +357,7 @@ class MainActivity : ComponentActivity() {
                                                         onOpenGameBank = { viewModel.openGameFileInStudio(it) },
                                                         onSelectBlock = { viewModel.selectStudioBlock(it) },
                                                         onSetOutputMode = { viewModel.setStudioOutputMode(it) },
+                                                        onSetVolumeBoost = { viewModel.setStudioVolumeBoost(it) },
                                                         onSearchChange = { viewModel.setStudioSearchQuery(it) },
                                                         onPlayOrStopSlot = { viewModel.togglePlayStudioSlot(it) },
                                                         onReplaceSlotRequest = { slotIdx ->

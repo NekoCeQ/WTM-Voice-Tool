@@ -32,6 +32,7 @@ import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.FsbAudioCodec
 import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
+import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.service.HotSwapService
 import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.AccessMode
@@ -96,6 +97,7 @@ data class StudioState(
     val selectedBlockIndex: Int = 0,
     val replacements: Map<Int, ReplacedSlotAudio> = emptyMap(),
     val outputMode: Fsb5Mode = Fsb5Mode.FADPCM,
+    val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
     val playingSlotIndex: Int? = null,
     val searchQuery: String = ""
 ) {
@@ -629,6 +631,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun boostVoicePackVolume(
+        packId: String,
+        preset: VolumeBoostPreset,
+        overwriteExisting: Boolean,
+        newPackName: String? = null
+    ) {
+        if (!preset.isActive) {
+            toast("请选择需要增强的音量档位")
+            return
+        }
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f)
+            val res = withContext(Dispatchers.IO) {
+                FsbVorbisRebuilder.ensureLoaded(app)
+                val tmpOgg = File(app.cacheDir, "boost_vorbis_${System.nanoTime()}.ogg")
+                val vorbisDecoder: (Fsb5SampleInfo, ByteArray) -> DecodedAudio? = { sampleInfo, rawBytes ->
+                    runCatching {
+                        val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sampleInfo, rawBytes).getOrThrow()
+                        tmpOgg.writeBytes(ogg)
+                        AudioDecoder.decodeFile(tmpOgg).getOrThrow()
+                    }.also {
+                        tmpOgg.delete()
+                    }.getOrNull()
+                }
+                repository.boostVoicePackVolume(
+                    packId = packId,
+                    preset = preset,
+                    overwriteExisting = overwriteExisting,
+                    newPackName = newPackName,
+                    externalSampleDecoder = vorbisDecoder,
+                    onProgress = { p, msg ->
+                        _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", msg, p)
+                    }
+                )
+            }
+            _busyTask.value = null
+            res.onSuccess { boostedPack ->
+                configStore.update { it.copy(selectedPackId = boostedPack.id) }
+                val modeTip = if (overwriteExisting) "已覆盖原语音包" else "已另存为新语音包并设为当前选中"
+                toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
+            }.onFailure { e ->
+                toast("音量增强失败: ${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
     fun exportGameFile(entry: GameFileEntry) {
         viewModelScope.launch {
             _busyTask.value = BusyTask("提取游戏音频", "正在提取 ${entry.name}...")
@@ -679,6 +727,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun changePcLanguageTarget(target: LanguageTarget) {
         val current = _pcSession.value ?: return
         _pcSession.value = pcAdapter.rematchSession(current, target)
+    }
+
+    fun setPcVolumeBoost(preset: VolumeBoostPreset) {
+        val current = _pcSession.value ?: return
+        _pcSession.value = current.copy(volumeBoost = preset)
     }
 
     fun togglePcMappingEnabled(itemId: String, enabled: Boolean) {
@@ -835,6 +888,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setStudioOutputMode(mode: Fsb5Mode) {
         _studioState.value = _studioState.value.copy(outputMode = mode)
+    }
+
+    fun setStudioVolumeBoost(preset: VolumeBoostPreset) {
+        _studioState.value = _studioState.value.copy(volumeBoost = preset)
     }
 
     fun setStudioSearchQuery(q: String) {
@@ -1074,8 +1131,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _studioState.value
         val srcFile = state.sourceFile ?: return
         val bankInfo = state.bankInfo ?: return
-        if (state.replacements.isEmpty()) {
-            toast("请至少替换 1 条语音后再打包")
+        if (state.replacements.isEmpty() && !state.volumeBoost.isActive) {
+            toast("请至少替换 1 条语音或选择音量增强后再打包")
             return
         }
 
@@ -1111,6 +1168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     replacements = replacementAudioMap,
                     outputMode = state.outputMode,
                     outputFile = outTmp,
+                    volumeBoost = state.volumeBoost,
                     externalSampleDecoder = vorbisDecoder,
                     onProgress = { p, msg ->
                         _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f)
@@ -1120,10 +1178,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             repackRes.onSuccess { result ->
                 val cleanTarget = targetRelPath.trim().ifEmpty { srcFile.name }
+                val boostNote = if (state.volumeBoost.isActive) " · 音量增强: ${state.volumeBoost.shortLabel}" else ""
                 val saveRes = repository.createPackFromStagedFiles(
                     name = packName.trim().ifEmpty { "自制_${cleanTarget.substringBeforeLast('.')}" },
                     author = "自制工坊",
-                    description = "基于 ${srcFile.name} 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条，保留 ${result.preservedCount} 条）",
+                    description = "基于 ${srcFile.name} 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条，保留 ${result.preservedCount} 条）$boostNote",
                     sourceType = PackSourceType.CUSTOM_STUDIO,
                     stagedMap = mapOf(cleanTarget to result.outputFile),
                     onProgress = { p, msg ->

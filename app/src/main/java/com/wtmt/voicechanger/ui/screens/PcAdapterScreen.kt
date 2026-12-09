@@ -55,6 +55,7 @@ import com.wtmt.voicechanger.adapter.BankMappingItem
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcAdaptSession
+import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.StatusPill
@@ -71,6 +72,7 @@ fun PcAdapterScreen(
     onPickPcZip: () -> Unit,
     onPickPcFolder: () -> Unit,
     onChangeLanguageTarget: (LanguageTarget) -> Unit,
+    onChangeVolumeBoost: (VolumeBoostPreset) -> Unit,
     onToggleEnabled: (String, Boolean) -> Unit,
     onUpdateTargetPath: (String, String) -> Unit,
     onClearSession: () -> Unit,
@@ -272,6 +274,34 @@ fun PcAdapterScreen(
                                         onClick = { onChangeLanguageTarget(target) },
                                         shape = ObsidianShapes.Pill,
                                         label = { Text(target.label, fontSize = 11.5.sp) }
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "音量增益（原音量秒级无损移植；选增强档位则重编码为 FADPCM 并防破音）",
+                                fontSize = 11.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VolumeBoostPreset.entries.forEach { preset ->
+                                    FilterChip(
+                                        selected = session.volumeBoost == preset,
+                                        onClick = { onChangeVolumeBoost(preset) },
+                                        shape = ObsidianShapes.Pill,
+                                        label = {
+                                            Text(
+                                                text = if (preset == VolumeBoostPreset.ORIGINAL) "原音量 (最快)" else preset.shortLabel,
+                                                fontSize = 11.5.sp
+                                            )
+                                        }
                                     )
                                 }
                             }

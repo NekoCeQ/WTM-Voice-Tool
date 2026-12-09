@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -45,11 +47,13 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +84,7 @@ import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
+import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.service.HotSwapStage
 import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.StorageOverview
@@ -126,6 +131,7 @@ fun PacksScreen(
     onUpdatePackMeta: (String, String, String, String, String) -> Unit,
     onDeletePack: (String) -> Unit,
     onExportPack: (String) -> Unit,
+    onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?) -> Unit,
     onOpenPackFileInStudio: (String, String) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -133,6 +139,7 @@ fun PacksScreen(
     var menuPack by remember { mutableStateOf<VoicePack?>(null) }
     var inspectingPack by remember { mutableStateOf<VoicePack?>(null) }
     var editingPack by remember { mutableStateOf<VoicePack?>(null) }
+    var boostingPack by remember { mutableStateOf<VoicePack?>(null) }
     var deletingPack by remember { mutableStateOf<VoicePack?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
     var confirmDirectApplyPack by remember { mutableStateOf<VoicePack?>(null) }
@@ -611,6 +618,16 @@ fun PacksScreen(
                     }
                 )
                 SheetActionRow(
+                    icon = Icons.Rounded.VolumeUp,
+                    title = "音量增强 / 智能响度均衡",
+                    subtitle = "放大偏小人声并防破音，可选另存为新包或覆盖当前包",
+                    tint = WtmColors.TechYellow,
+                    onClick = {
+                        menuPack = null
+                        boostingPack = pack
+                    }
+                )
+                SheetActionRow(
                     icon = Icons.Rounded.Tune,
                     title = "查看包含文件 / 送入自制工坊",
                     subtitle = "预览 Bank 信息或二次编辑语音槽位",
@@ -784,6 +801,17 @@ fun PacksScreen(
             onSave = { name, author, ver, desc ->
                 editingPack = null
                 onUpdatePackMeta(pack.id, name, author, ver, desc)
+            }
+        )
+    }
+
+    boostingPack?.let { pack ->
+        VolumeBoostBottomSheet(
+            pack = pack,
+            onDismiss = { boostingPack = null },
+            onConfirm = { preset, overwrite, newName ->
+                boostingPack = null
+                onBoostPackVolume(pack.id, preset, overwrite, newName)
             }
         )
     }
@@ -1180,6 +1208,213 @@ private fun EditPackDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VolumeBoostBottomSheet(
+    pack: VoicePack,
+    onDismiss: () -> Unit,
+    onConfirm: (preset: VolumeBoostPreset, overwriteExisting: Boolean, newPackName: String?) -> Unit
+) {
+    val presets = remember {
+        listOf(
+            VolumeBoostPreset.AUTO_BALANCE,
+            VolumeBoostPreset.BOOST_3DB,
+            VolumeBoostPreset.BOOST_6DB,
+            VolumeBoostPreset.BOOST_9DB,
+            VolumeBoostPreset.BOOST_12DB
+        )
+    }
+    var selectedPreset by remember { mutableStateOf(VolumeBoostPreset.AUTO_BALANCE) }
+    var overwriteExisting by remember { mutableStateOf(false) }
+    var customNewName by remember(pack.id, selectedPreset) {
+        mutableStateOf("${pack.name} (${selectedPreset.shortLabel})")
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = WtmColors.SurfaceElevated,
+        shape = ObsidianShapes.SheetTop
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VolumeUp,
+                    contentDescription = null,
+                    tint = WtmColors.TechYellow,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "语音包音量增强",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = WtmColors.TextPrimary
+                    )
+                    Text(
+                        text = pack.name,
+                        fontSize = 12.sp,
+                        color = WtmColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "选择增强档位",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WtmColors.TextPrimary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = selectedPreset == preset,
+                            onClick = { selectedPreset = preset },
+                            shape = ObsidianShapes.Pill,
+                            label = {
+                                Text(
+                                    text = if (preset == VolumeBoostPreset.AUTO_BALANCE) "智能均衡 (推荐)" else preset.shortLabel,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ObsidianShapes.ButtonCompact)
+                        .background(WtmColors.BgDark)
+                        .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = selectedPreset.description,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.5.sp,
+                        color = WtmColors.TextSecondary
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "保存方式",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WtmColors.TextPrimary
+                )
+                SaveModeOptionRow(
+                    selected = !overwriteExisting,
+                    title = "另存为新语音包（推荐）",
+                    subtitle = "保留原始语音包，生成一份增强后的新包方便对比试听",
+                    onClick = { overwriteExisting = false }
+                )
+                SaveModeOptionRow(
+                    selected = overwriteExisting,
+                    title = "直接覆盖当前语音包",
+                    subtitle = "原地替换当前语音包内的音频文件，节省存储空间",
+                    onClick = { overwriteExisting = true }
+                )
+            }
+
+            AnimatedVisibility(visible = !overwriteExisting) {
+                OutlinedTextField(
+                    value = customNewName,
+                    onValueChange = { customNewName = it },
+                    label = { Text("新语音包名称") },
+                    singleLine = true,
+                    shape = ObsidianShapes.InputField,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Text(
+                text = "说明：将自动解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音；处理 600+ 条语音约需 15–30 秒。",
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = WtmColors.TextMuted
+            )
+
+            ObsidianGradientButton(
+                text = if (overwriteExisting) "开始增强并覆盖原包" else "开始增强并另存为新包",
+                icon = Icons.Rounded.VolumeUp,
+                onClick = {
+                    onConfirm(
+                        selectedPreset,
+                        overwriteExisting,
+                        if (overwriteExisting) null else customNewName.trim()
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun SaveModeOptionRow(
+    selected: Boolean,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ObsidianShapes.ButtonCompact)
+            .background(if (selected) WtmColors.TechYellow.copy(alpha = 0.12f) else WtmColors.BgDark)
+            .border(
+                width = if (selected) 1.dp else 0.75.dp,
+                color = if (selected) WtmColors.TechYellow.copy(alpha = 0.55f) else WtmColors.BorderSubtle,
+                shape = ObsidianShapes.ButtonCompact
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (selected) WtmColors.TechYellow else WtmColors.TextMuted,
+            modifier = Modifier.size(19.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = WtmColors.TextPrimary
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                lineHeight = 15.5.sp,
+                color = WtmColors.TextSecondary
+            )
+        }
+    }
 }
 
 @Composable

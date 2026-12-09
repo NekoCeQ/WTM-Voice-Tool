@@ -8,9 +8,15 @@ import com.wtmt.voicechanger.data.ConfigStore
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackRepository
+import com.wtmt.voicechanger.fmod.AudioDecoder
+import com.wtmt.voicechanger.fmod.DecodedAudio
 import com.wtmt.voicechanger.fmod.FmodBankInfo
 import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.fmod.FmodBankRepacker
+import com.wtmt.voicechanger.fmod.Fsb5Mode
+import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
+import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +61,8 @@ data class PcAdaptSession(
     val items: List<BankMappingItem>,
     val detectedGameBanks: List<String>,
     val skippedFilesCount: Int,
-    val languageTarget: LanguageTarget
+    val languageTarget: LanguageTarget,
+    val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL
 )
 
 class PcVoicePackAdapter(
@@ -334,16 +341,37 @@ class PcVoicePackAdapter(
             val provider = storageManager.requireActiveProvider().getOrNull()
             val soundRoot = configStore.current.resolvedSoundDir.trimEnd('/')
 
+            val boostedDir = File(session.stagingDir, "boosted").apply { mkdirs() }
+            val boostActive = session.volumeBoost.isActive
+            val vorbisDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = if (boostActive) {
+                FsbVorbisRebuilder.ensureLoaded(context)
+                val tmpOgg = File(session.stagingDir, "pc_boost_${System.nanoTime()}.ogg")
+                val dec: (Fsb5SampleInfo, ByteArray) -> DecodedAudio? = { sampleInfo, rawBytes ->
+                    runCatching {
+                        val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sampleInfo, rawBytes).getOrThrow()
+                        tmpOgg.writeBytes(ogg)
+                        AudioDecoder.decodeFile(tmpOgg).getOrThrow()
+                    }.also {
+                        tmpOgg.delete()
+                    }.getOrNull()
+                }
+                dec
+            } else {
+                null
+            }
+
             val stagedMap = linkedMapOf<String, File>()
             var transplantedBanks = 0
             var totalMatchedTracks = 0
             var totalMobileSlots = 0
             var rawCopiedBanks = 0
+            var boostedTracksCount = 0
 
             enabledItems.forEachIndexed { idx, item ->
                 val target = item.targetRelativePath.replace('\\', '/').trimStart('/')
                 val baseP = 0.05f + 0.70f * (idx.toFloat() / enabledItems.size)
                 val stepSpan = 0.70f / enabledItems.size
+                val transplantSpan = if (boostActive) stepSpan * 0.35f else stepSpan
 
                 val hasAudioTracks = (item.bankInfo?.totalSubsounds ?: 0) > 0
                 val templateFile: File? = if (hasAudioTracks) {
@@ -357,6 +385,7 @@ class PcVoicePackAdapter(
                     null
                 }
 
+                var producedFile: File = item.sourceFile
                 if (templateFile != null && hasAudioTracks) {
                     onProgress(baseP, "正在无损移植 ${target.substringAfterLast('/')}...")
                     val outBank = File(transplantedDir, target)
@@ -365,40 +394,68 @@ class PcVoicePackAdapter(
                         pcSourceFile = item.sourceFile,
                         outputFile = outBank,
                         onProgress = { subP, subMsg ->
-                            onProgress(baseP + stepSpan * subP, subMsg)
+                            onProgress(baseP + transplantSpan * subP, subMsg)
                         }
                     )
 
                     if (transplantRes.isSuccess) {
                         val tr = transplantRes.getOrThrow()
                         if (tr.matchedCount > 0) {
-                            stagedMap[target] = outBank
+                            producedFile = outBank
                             transplantedBanks++
                             totalMatchedTracks += tr.matchedCount
                             totalMobileSlots += tr.totalMobileSlots
                         } else {
                             // No matching track names found in target template; fallback to source file
-                            stagedMap[target] = item.sourceFile
                             rawCopiedBanks++
                         }
                     } else {
                         // Fallback if template cannot be parsed as FMOD FSB5
-                        stagedMap[target] = item.sourceFile
                         rawCopiedBanks++
                     }
                 } else {
-                    stagedMap[target] = item.sourceFile
                     rawCopiedBanks++
                 }
+
+                if (boostActive && hasAudioTracks) {
+                    val boostOut = File(boostedDir, target)
+                    boostOut.parentFile?.mkdirs()
+                    val boostStart = baseP + transplantSpan
+                    val boostSpan = stepSpan - transplantSpan
+                    val boostedCount = FmodBankRepacker.repackAllAudioBlocks(
+                        sourceBankFile = producedFile,
+                        outputMode = Fsb5Mode.FADPCM,
+                        outputFile = boostOut,
+                        volumeBoost = session.volumeBoost,
+                        externalSampleDecoder = vorbisDecoder,
+                        onProgress = { subP, subMsg ->
+                            onProgress(
+                                boostStart + boostSpan * subP,
+                                "音量增强 (${session.volumeBoost.shortLabel}): $subMsg"
+                            )
+                        }
+                    ).getOrThrow()
+                    if (boostedCount > 0 && boostOut.exists()) {
+                        producedFile = boostOut
+                        boostedTracksCount += boostedCount
+                    }
+                }
+
+                stagedMap[target] = producedFile
             }
 
-            val desc = when {
+            val baseDesc = when {
                 transplantedBanks > 0 && rawCopiedBanks == 0 ->
                     "PC 端游无损音轨移植 · 匹配 $totalMatchedTracks/$totalMobileSlots 条语音（保留手游原版 Bank GUID 与索引）"
                 transplantedBanks > 0 ->
                     "无损移植 $transplantedBanks 个 Bank（$totalMatchedTracks/$totalMobileSlots 条音轨），另直接映射 $rawCopiedBanks 个"
                 else ->
                     "由 PC 端游语音包转换，共 ${stagedMap.size} 个 Bank（未读取到手游原版模板，仅做文件名映射）"
+            }
+            val desc = if (boostActive && boostedTracksCount > 0) {
+                "$baseDesc · 音量增强: ${session.volumeBoost.shortLabel}"
+            } else {
+                baseDesc
             }
 
             repository.createPackFromStagedFiles(

@@ -4,7 +4,12 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import com.wtmt.voicechanger.fmod.DecodedAudio
 import com.wtmt.voicechanger.fmod.FmodBankParser
+import com.wtmt.voicechanger.fmod.FmodBankRepacker
+import com.wtmt.voicechanger.fmod.Fsb5Mode
+import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.StorageManager
@@ -383,6 +388,135 @@ class VoicePackRepository(
             _packs.value = readPacksFromDisk()
             onProgress(1f, "导入完成")
             pack
+        }
+    }
+
+    suspend fun boostVoicePackVolume(
+        packId: String,
+        preset: VolumeBoostPreset,
+        overwriteExisting: Boolean,
+        newPackName: String? = null,
+        externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<VoicePack> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(preset.isActive) { "请选择一个音量增强档位" }
+            val pack = _packs.value.firstOrNull { it.id == packId }
+                ?: error("找不到目标语音包")
+            require(pack.files.isNotEmpty()) { "该语音包没有任何音频文件" }
+
+            val stagingDir = File(context.cacheDir, "vol_boost_${System.nanoTime()}").apply { mkdirs() }
+            try {
+                val stagedMap = linkedMapOf<String, File>()
+                var totalBoostedTracks = 0
+                var boostedBanks = 0
+
+                pack.files.forEachIndexed { idx, pf ->
+                    val safeRel = PathSafetyGuard.sanitizeRelativePath(pf.relativePath)
+                        ?: error("安全拦截：语音包条目路径非法 (${pf.relativePath})")
+                    val srcFile = getPackFile(pack.id, safeRel)
+                    require(srcFile.exists()) { "本地语音包文件缺失: $safeRel" }
+
+                    val outFile = File(stagingDir, safeRel)
+                    outFile.parentFile?.mkdirs()
+
+                    val baseP = idx.toFloat() / maxOf(1, pack.files.size)
+                    val span = 0.85f / maxOf(1, pack.files.size)
+
+                    val parsed = FmodBankParser.parse(srcFile).getOrNull()
+                    if (parsed != null && parsed.totalSubsounds > 0) {
+                        val tracks = FmodBankRepacker.repackAllAudioBlocks(
+                            sourceBankFile = srcFile,
+                            outputMode = Fsb5Mode.FADPCM,
+                            outputFile = outFile,
+                            volumeBoost = preset,
+                            externalSampleDecoder = externalSampleDecoder,
+                            onProgress = { subP, subMsg ->
+                                onProgress(
+                                    baseP * 0.85f + span * subP,
+                                    "[${idx + 1}/${pack.files.size}] ${srcFile.name}: $subMsg"
+                                )
+                            }
+                        ).getOrThrow()
+                        totalBoostedTracks += tracks
+                        boostedBanks++
+                    } else {
+                        srcFile.copyTo(outFile, overwrite = true)
+                    }
+                    stagedMap[safeRel] = outFile
+                }
+
+                require(totalBoostedTracks > 0) {
+                    "该语音包中没有可增强的 FMOD 音频轨道"
+                }
+
+                val boostTag = "音量增强: ${preset.shortLabel} ($totalBoostedTracks 条语音 · FADPCM)"
+                val baseDesc = pack.description
+                    .replace(Regex("\\s*·?\\s*音量增强:[^·]+"), "")
+                    .trim()
+                val updatedDesc = if (baseDesc.isBlank()) boostTag else "$baseDesc · $boostTag"
+
+                if (overwriteExisting) {
+                    onProgress(0.90f, "正在覆盖更新语音包库...")
+                    val packDir = File(packsRoot, pack.id)
+                    val newFilesDir = File(packDir, "files_boost_${System.nanoTime()}").apply { mkdirs() }
+                    val updatedPackFiles = mutableListOf<VoicePackFile>()
+                    var totalSize = 0L
+
+                    for ((rel, stagedFile) in stagedMap) {
+                        val dest = File(newFilesDir, rel)
+                        dest.parentFile?.mkdirs()
+                        stagedFile.copyTo(dest, overwrite = true)
+                        val sha = computeFileSha256(dest)
+                        val parsed = FmodBankParser.parse(dest).getOrNull()
+                        updatedPackFiles.add(
+                            VoicePackFile(
+                                relativePath = rel,
+                                size = dest.length(),
+                                sha256 = sha,
+                                fmodSummary = parsed?.summaryLine() ?: "普通文件",
+                                isFmodValid = parsed?.isValidFmodFile == true
+                            )
+                        )
+                        totalSize += dest.length()
+                    }
+
+                    val oldFilesDir = File(packDir, "files")
+                    val backupOldDir = File(packDir, "files_old_${System.nanoTime()}")
+                    if (oldFilesDir.exists() && !oldFilesDir.renameTo(backupOldDir)) {
+                        oldFilesDir.deleteRecursively()
+                    }
+                    if (!newFilesDir.renameTo(oldFilesDir)) {
+                        newFilesDir.copyRecursively(oldFilesDir, overwrite = true)
+                        newFilesDir.deleteRecursively()
+                    }
+                    if (backupOldDir.exists()) backupOldDir.deleteRecursively()
+
+                    val updatedPack = pack.copy(
+                        description = updatedDesc,
+                        totalSize = totalSize,
+                        files = updatedPackFiles.sortedBy { it.relativePath.lowercase() }
+                    )
+                    File(packDir, "manifest.json").writeText(json.encodeToString(updatedPack))
+                    _packs.value = readPacksFromDisk()
+                    onProgress(1f, "音量增强完成（已覆盖原语音包）")
+                    updatedPack
+                } else {
+                    val targetName = newPackName?.trim().takeUnless { it.isNullOrEmpty() }
+                        ?: "${pack.name} (${preset.shortLabel})"
+                    createPackFromStagedFiles(
+                        name = targetName,
+                        author = pack.author,
+                        description = updatedDesc,
+                        sourceType = pack.sourceType,
+                        stagedMap = stagedMap,
+                        version = pack.version,
+                        onProgress = { p, msg -> onProgress(0.85f + p * 0.15f, msg) }
+                    ).getOrThrow()
+                }
+            } finally {
+                stagingDir.deleteRecursively()
+            }
         }
     }
 

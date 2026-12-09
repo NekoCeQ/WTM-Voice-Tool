@@ -36,6 +36,7 @@ object FmodBankRepacker {
         replacements: Map<Int, DecodedAudio>,
         outputMode: Fsb5Mode,
         outputFile: File,
+        volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankRepackResult> = runCatching {
@@ -66,7 +67,8 @@ object FmodBankRepacker {
                     targetSampleRate = sampleInfo.sampleRate,
                     targetChannels = sampleInfo.channels
                 )
-                val encoded = FsbAudioCodec.encodeFromPcm16(converted.pcm, converted.channels, outputMode)
+                val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
+                val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
                 builtSamples.add(
                     BuiltSample(
                         name = sampleInfo.name,
@@ -80,8 +82,8 @@ object FmodBankRepacker {
                 )
                 replacedCount++
             } else {
-                // Keep original audio when possible
-                if (targetBlock.mode == outputMode && sampleInfo.dataSize > 0) {
+                // Keep original audio when possible (skip raw passthrough when volume boost is active)
+                if (!volumeBoost.isActive && targetBlock.mode == outputMode && sampleInfo.dataSize > 0) {
                     val raw = FmodBankParser.extractSampleRawBytes(sourceBankFile, targetBlock, sampleInfo)
                         .getOrThrow()
                     builtSamples.add(
@@ -105,13 +107,14 @@ object FmodBankRepacker {
                         channels = sampleInfo.channels,
                         numFrames = sampleInfo.numSamples.toInt()
                     ).getOrThrow()
-                    val encoded = FsbAudioCodec.encodeFromPcm16(pcm, sampleInfo.channels, outputMode)
+                    val finalPcm = AudioLoudnessProcessor.processPcm16(pcm, volumeBoost)
+                    val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, sampleInfo.channels, outputMode)
                     builtSamples.add(
                         BuiltSample(
                             name = sampleInfo.name,
                             sampleRate = sampleInfo.sampleRate,
                             channels = sampleInfo.channels,
-                            numFrames = (pcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
+                            numFrames = (finalPcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
                             loopStart = sampleInfo.loopStart,
                             loopEnd = sampleInfo.loopEnd,
                             encodedBytes = encoded
@@ -133,7 +136,8 @@ object FmodBankRepacker {
                             targetSampleRate = sampleInfo.sampleRate,
                             targetChannels = sampleInfo.channels
                         )
-                        val encoded = FsbAudioCodec.encodeFromPcm16(converted.pcm, converted.channels, outputMode)
+                        val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
+                        val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
                         builtSamples.add(
                             BuiltSample(
                                 name = sampleInfo.name,
@@ -202,6 +206,72 @@ object FmodBankRepacker {
             silenceFallbackCount = silenceFallbackCount,
             outputMode = outputMode
         )
+    }
+
+    /**
+     * Re-encodes every audio FSB5 block inside [sourceBankFile] with [volumeBoost] applied,
+     * preserving non-audio RIFF/FEV chunks and SNDH indices. Returns total boosted audio tracks.
+     */
+    fun repackAllAudioBlocks(
+        sourceBankFile: File,
+        outputMode: Fsb5Mode,
+        outputFile: File,
+        volumeBoost: VolumeBoostPreset,
+        externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<Int> = runCatching {
+        val initialInfo = FmodBankParser.parse(sourceBankFile).getOrThrow()
+        val blockIndices = initialInfo.fsb5Blocks.indices.filter {
+            initialInfo.fsb5Blocks[it].samples.isNotEmpty()
+        }
+        if (blockIndices.isEmpty()) {
+            outputFile.parentFile?.mkdirs()
+            sourceBankFile.copyTo(outputFile, overwrite = true)
+            return@runCatching 0
+        }
+
+        var currentInput = sourceBankFile
+        var currentInfo = initialInfo
+        var totalTracks = 0
+        val tempFiles = mutableListOf<File>()
+
+        try {
+            blockIndices.forEachIndexed { pos, blkIdx ->
+                val isLast = pos == blockIndices.lastIndex
+                val stepOut = if (isLast) {
+                    outputFile
+                } else {
+                    File(outputFile.parentFile, ".tmp_blk_${pos}_${System.nanoTime()}.bank").also {
+                        tempFiles.add(it)
+                    }
+                }
+                val baseP = pos.toFloat() / blockIndices.size
+                val span = 1f / blockIndices.size
+
+                val res = repackBank(
+                    sourceBankFile = currentInput,
+                    bankInfo = currentInfo,
+                    targetBlockIndex = blkIdx,
+                    replacements = emptyMap(),
+                    outputMode = outputMode,
+                    outputFile = stepOut,
+                    volumeBoost = volumeBoost,
+                    externalSampleDecoder = externalSampleDecoder,
+                    onProgress = { subP, subMsg ->
+                        onProgress(baseP + span * subP, subMsg)
+                    }
+                ).getOrThrow()
+
+                totalTracks += res.preservedCount
+                if (!isLast) {
+                    currentInput = stepOut
+                    currentInfo = FmodBankParser.parse(currentInput).getOrThrow()
+                }
+            }
+        } finally {
+            tempFiles.forEach { runCatching { it.delete() } }
+        }
+        totalTracks
     }
 
     /**

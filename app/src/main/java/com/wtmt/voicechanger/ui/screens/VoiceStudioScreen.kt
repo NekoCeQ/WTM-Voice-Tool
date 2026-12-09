@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.data.GameSoundItem
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.ui.ReplacedSlotAudio
 import com.wtmt.voicechanger.ui.StudioState
@@ -80,6 +81,7 @@ fun VoiceStudioScreen(
     onOpenGameBank: (GameFileEntry) -> Unit,
     onSelectBlock: (Int) -> Unit,
     onSetOutputMode: (Fsb5Mode) -> Unit,
+    onSetVolumeBoost: (VolumeBoostPreset) -> Unit,
     onSearchChange: (String) -> Unit,
     onPlayOrStopSlot: (Fsb5SampleInfo) -> Unit,
     onReplaceSlotRequest: (Int) -> Unit,
@@ -395,9 +397,13 @@ fun VoiceStudioScreen(
                             )
                         }
                         ObsidianGradientButton(
-                            text = "重打包 (${studioState.replacements.size})",
+                            text = if (studioState.replacements.isNotEmpty()) {
+                                "重打包 (${studioState.replacements.size})"
+                            } else {
+                                "重打包 / 增强"
+                            },
                             onClick = { showRepackSheet = true },
-                            enabled = studioState.replacements.isNotEmpty(),
+                            enabled = block.samples.isNotEmpty(),
                             height = 40.dp
                         )
                     }
@@ -489,10 +495,32 @@ fun VoiceStudioScreen(
                     color = WtmColors.TextPrimary
                 )
                 Text(
-                    text = "输出格式：${studioState.outputMode.label} · 替换 ${studioState.replacements.size} 条语音",
+                    text = "输出格式：${studioState.outputMode.label} · 替换 ${studioState.replacements.size} 条语音 · 音量：${studioState.volumeBoost.shortLabel}",
                     fontSize = 12.sp,
                     color = WtmColors.ElectricCyan
                 )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "全局音量增益（可选，自带软限幅防破音）",
+                        fontSize = 11.5.sp,
+                        color = WtmColors.TextSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VolumeBoostPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = studioState.volumeBoost == preset,
+                                onClick = { onSetVolumeBoost(preset) },
+                                shape = ObsidianShapes.Pill,
+                                label = { Text(preset.shortLabel, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = packName,
                     onValueChange = { packName = it },
@@ -511,6 +539,7 @@ fun VoiceStudioScreen(
                 )
                 ObsidianGradientButton(
                     text = "开始打包并存入首页",
+                    enabled = studioState.replacements.isNotEmpty() || studioState.volumeBoost.isActive,
                     onClick = {
                         showRepackSheet = false
                         onRepackAndSave(packName, targetRel)

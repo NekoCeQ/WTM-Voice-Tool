@@ -79,16 +79,17 @@
 ### 环境要求
 
 - **系统版本**：Android 8.0（API 26）及以上（推荐 Android 12+ 以体验硬件加速实时模糊）
-- **文件访问权限**（二选一）：
-  - **免 Root 推荐**：安装并启动 [Shizuku](https://shizuku.rikka.app/)（无线调试即可激活）
+- **文件访问权限**（按需任选其一）：
+  - **免 Root · 内置无线 ADB（推荐，Android 11+）**：无需安装任何第三方工具，应用内通知栏无线配对并一键激活离线保活
+  - **免 Root · Shizuku**：安装并启动 [Shizuku](https://shizuku.rikka.app/) 授权即可
   - **Root 设备**：已安装 Magisk / KernelSU / APatch 并授予超级用户权限
 - **悬浮窗权限**：用于在游戏中显示边缘「替换语音」胶囊（首次启动热替换时会引导开启）
 
 ### 下载安装
 
-1. 前往本仓库的 [Releases](https://github.com/NekoCeQ/WTM-Voice-Tool/releases) 或 [Actions](https://github.com/NekoCeQ/WTM-Voice-Tool/actions) 页面下载最新的 **`WTMVoiceTool-release-*.apk`**。
+1. 前往本仓库的 [Releases](https://github.com/NekoCeQ/WTM-Voice-Tool/releases) 页面下载最新的 **`WTMVoiceTool-v*-release.apk`**（页面同时附带 `SHA256SUMS.txt` 可校验完整性）。
 2. 安装后打开应用，按以下 4 步完成替换：
-   1. 在 **设置** 中确认 **Root** 或 **Shizuku** 已显示「就绪」（Shizuku 首次使用点击授权并在 Shizuku 弹窗中允许）。
+   1. 在 **设置 → 权限引擎** 中点选并就绪任意一种权限（**Root** / **Shizuku** / **内置无线 ADB** / **SAF**）。
    2. 在 **首页** 点击右下角 **「导入」**，导入手游语音包（若是 PC 端游包，按底部提示一键进入 **工坊 → PC 适配** 完成映射保存）。
    3. 轻点选中语音包，点击顶部主控台的 **「安全启动 War Thunder Mobile」**。
    4. 等待游戏加载并进入 **主大厅界面** 后，点击屏幕边缘的 **「替换语音」** 悬浮胶囊，提示「替换成功」后即可开始游戏。
@@ -123,8 +124,8 @@
 <details>
 <summary><strong>4. Release 版与 Debug 版有什么区别？</strong></summary>
 
-- `WTMVoiceTool-release-*.apk`：正式发布包，包名 `com.wtmt.voicechanger`，使用固定签名，后续版本可直接覆盖升级不丢数据。
-- `WTMVoiceTool-debug-*.apk`：调试构建包，包名 `com.wtmt.voicechanger.debug`，可与正式版并存测试。
+- `WTMVoiceTool-v*-release.apk`：正式发布包，包名 `com.wtmt.voicechanger`，使用固定签名，后续版本可直接覆盖升级不丢数据。
+- `WTMVoiceTool-v*-debug.apk`：调试构建包，包名 `com.wtmt.voicechanger.debug`，可与正式版并存测试。
 
 </details>
 
@@ -162,7 +163,8 @@ app/src/main/
     ├── shizuku/
     │   └── ShizukuFileService.kt      # 运行在 Shizuku 特权进程中的流式文件与进程监控服务
     ├── storage/
-    │   ├── StorageManager.kt          # 多引擎调度与自动降级管理器
+    │   ├── StorageManager.kt          # 显式四引擎权限调度与状态管理器
+    │   ├── PathSafetyGuard.kt         # 目录防误选校验、路径防穿越与导入配额熔断
     │   ├── RootStorageProvider.kt     # libsu Root 引擎实现
     │   ├── ShizukuStorageProvider.kt  # Shizuku UserService + 兼容直连双通道实现
     │   ├── AdbStorageProvider.kt      # 内置无线 ADB 离线保活引擎实现
@@ -181,7 +183,8 @@ app/src/main/
             ├── PcAdapterScreen.kt     # 工坊 - PC 端游语音包适配页
             ├── VoiceStudioScreen.kt   # 工坊 - FMOD 自制语音工作台
             ├── GameFilesScreen.kt     # 独立游戏音频目录浏览器
-            └── SettingsAndFilesScreen.kt # 设置页（外观开关、权限引擎、热替换与备份保险箱）
+            ├── SettingsAndFilesScreen.kt # 设置页（权限引擎、热替换、外观与备份保险箱）
+            └── AboutScreen.kt         # 全屏关于与更新页（版本号、更新检查、制作人员与开源致谢）
 ```
 
 ### 核心技术栈
@@ -191,7 +194,7 @@ app/src/main/
 | 语言与编译 | Kotlin / Android Gradle Plugin / JDK 17 | `2.0.21` / `8.7.3` |
 | UI 框架 | Jetpack Compose BOM / Material 3 | `2024.12.01` |
 | 液态玻璃模糊 | [Haze](https://github.com/chrisbanes/haze) | `1.2.0` |
-| 免 Root 特权 | [Shizuku API & Provider](https://github.com/RikkaApps/Shizuku) | `13.1.5` |
+| 免 Root 特权 | [Shizuku API & Provider](https://github.com/RikkaApps/Shizuku) / [libadb-android](https://github.com/MuntashirAkon/libadb-android) | `13.1.5` / `3.1.1` |
 | Root 引擎 | [libsu](https://github.com/topjohnwu/libsu) | `6.0.0` |
 | 异步与序列化 | Kotlinx Coroutines / Kotlinx Serialization JSON | `1.9.0` / `1.7.3` |
 
@@ -220,9 +223,9 @@ cd WTM-Voice-Tool
 
 本仓库内置 [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml)，Fork 本项目后无需本地环境即可云端构建：
 
-1. 推送代码到 `main` 分支，或在 **Actions** 页面手动触发 `Build Android APK`。
-2. 工作流会自动执行单元测试并打包 `Debug` 与 `Release` APK，完成后在 **Artifacts** 区域下载。
-3. 推送 `v*` 格式标签（如 `git tag v2.5.0 && git push origin v2.5.0`）将自动创建 GitHub Release 并附带 APK。
+1. 推送代码到 `main` 分支，或在 **Actions** 页面手动触发 `Build & Release Android APK`。
+2. 工作流会自动执行单元测试并打包 `Debug` 与 `Release` APK，同时生成 `SHA256SUMS.txt` 校验文件并上传至 **Artifacts**。
+3. 当 `app/build.gradle.kts` 中的 `versionName` 升级为新版本（或推送 `v*` 标签 / 手动勾选发布开关）时，工作流会自动创建并发布对应的 **GitHub Release**，附带安装包与 SHA-256 校验表。
 4. **（可选）配置固定正式签名**：在仓库 `Settings -> Secrets and variables -> Actions` 中添加以下 4 个 Secret（未配置时自动使用 Debug 签名构建）：
    - `KEYSTORE_BASE64`：PKCS12 (`.p12` / `.jks`) 签名文件的 Base64 编码
    - `KEYSTORE_PASSWORD`：Keystore 密码

@@ -318,7 +318,6 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
     private var outputChannels: Int = 1
     private var directMode: DirectMode = DirectMode.WITH_TRAILER
     private var scratch = ByteArray(32 * 1024)
-    private val pcmOut = ByteArrayOutputStream(128 * 1024)
     private val bufferInfo = MediaCodec.BufferInfo()
 
     override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio? {
@@ -356,7 +355,8 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
         val key = CodecKey(sampleRate, channels, setupCrc)
 
         val dec = ensureCodec(key, setupPacket)
-        pcmOut.reset()
+        val pcmChunks = ArrayList<ShortArray>(32)
+        var totalShorts = 0
 
         var pktIdx = 0
         var inputDone = false
@@ -401,14 +401,25 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
                 outIdx >= 0 -> {
                     progressed = true
                     val outBuf = dec.getOutputBuffer(outIdx)
-                    if (outBuf != null && bufferInfo.size > 0) {
+                    if (outBuf != null && bufferInfo.size >= 2) {
                         outBuf.position(bufferInfo.offset)
                         outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                        if (scratch.size < bufferInfo.size) {
-                            scratch = ByteArray(bufferInfo.size)
+                        val byteCount = bufferInfo.size and 0x7FFFFFFE
+                        val shortCount = byteCount ushr 1
+                        if (scratch.size < byteCount) {
+                            scratch = ByteArray(byteCount)
                         }
-                        outBuf.get(scratch, 0, bufferInfo.size)
-                        pcmOut.write(scratch, 0, bufferInfo.size)
+                        outBuf.get(scratch, 0, byteCount)
+                        val chunkShorts = ShortArray(shortCount)
+                        var bi = 0
+                        for (si in 0 until shortCount) {
+                            val lo = scratch[bi].toInt() and 0xFF
+                            val hi = scratch[bi + 1].toInt()
+                            chunkShorts[si] = ((hi shl 8) or lo).toShort()
+                            bi += 2
+                        }
+                        pcmChunks.add(chunkShorts)
+                        totalShorts += shortCount
                     }
                     dec.releaseOutputBuffer(outIdx, false)
                     if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -433,10 +444,15 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
         // Flush immediately so the next track starts with clean Vorbis MDCT overlap state
         dec.flush()
 
-        val raw = pcmOut.toByteArray()
-        if (raw.size < 2) return null
-        val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
-        val shorts = ShortArray(raw.size / 2) { bb.short }
+        if (totalShorts <= 0) return null
+        val shorts = ShortArray(totalShorts)
+        var dstOff = 0
+        for (i in pcmChunks.indices) {
+            val c = pcmChunks[i]
+            System.arraycopy(c, 0, shorts, dstOff, c.size)
+            dstOff += c.size
+        }
+        pcmChunks.clear()
         return DecodedAudio(pcm = shorts, sampleRate = outputSampleRate, channels = outputChannels)
     }
 

@@ -1,7 +1,9 @@
 package com.wtmt.voicechanger.fmod
 
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -61,220 +63,252 @@ object FmodBankRepacker {
             ?: error("目标 FSB5 数据块不存在: #$targetBlockIndex")
 
         val totalSamples = targetBlock.samples.size
-        onProgress(0.03f, "正在读取原始音频数据...")
+        onProgress(0.03f, "正在准备流式音频管线...")
 
-        // Pre-read all needed raw sample slices in a single sequential file pass (avoids concurrent file seeks)
-        val rawSlices = arrayOfNulls<ByteArray>(totalSamples)
-        if (totalSamples > 0) {
-            RandomAccessFile(sourceBankFile, "r").use { raf ->
-                for (i in 0 until totalSamples) {
-                    val sampleInfo = targetBlock.samples[i]
-                    if (replacements[sampleInfo.index] == null && sampleInfo.dataSize > 0) {
-                        val absOff = targetBlock.dataFileOffset + sampleInfo.dataOffsetInFsbData
-                        val len = sampleInfo.dataSize.toInt()
-                        if (absOff >= 0 && len > 0 && absOff + len <= raf.length()) {
-                            val buf = ByteArray(len)
-                            raf.seek(absOff)
-                            raf.readFully(buf)
-                            rawSlices[i] = buf
-                        }
-                    }
-                }
-            }
-        }
+        outputFile.parentFile?.mkdirs()
+        val workDir = outputFile.parentFile ?: sourceBankFile.parentFile ?: File(".")
+        val spoolFile = File(workDir, ".tmp_spool_${System.nanoTime()}.bin")
+        val fsb5TmpFile = File(workDir, ".tmp_fsb5_${System.nanoTime()}.fsb")
 
-        val builtArray = arrayOfNulls<BuiltSample>(totalSamples)
+        val spooledArray = arrayOfNulls<SpooledSample>(totalSamples)
         val replacedCount = AtomicInteger(0)
         val preservedCount = AtomicInteger(0)
         val silenceFallbackCount = AtomicInteger(0)
         val completedCount = AtomicInteger(0)
 
-        fun processOne(idx: Int, session: SampleDecoderSession?) {
-            if (isCancelled()) throw CancellationException("操作已终止")
-            val sampleInfo = targetBlock.samples[idx]
-            val customAudio = replacements[sampleInfo.index]
-            val built: BuiltSample = if (customAudio != null) {
-                val converted = AudioDecoder.convertFormat(
-                    audio = customAudio,
-                    targetSampleRate = sampleInfo.sampleRate,
-                    targetChannels = sampleInfo.channels
-                )
-                val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
-                val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
-                replacedCount.incrementAndGet()
-                BuiltSample(
-                    name = sampleInfo.name,
-                    sampleRate = converted.sampleRate,
-                    channels = converted.channels,
-                    numFrames = converted.numFrames.toLong(),
-                    loopStart = sampleInfo.loopStart,
-                    loopEnd = sampleInfo.loopEnd,
-                    encodedBytes = encoded
-                )
-            } else {
-                val raw = rawSlices[idx]
-                if (!volumeBoost.isActive && targetBlock.mode == outputMode && raw != null) {
-                    preservedCount.incrementAndGet()
-                    BuiltSample(
-                        name = sampleInfo.name,
-                        sampleRate = sampleInfo.sampleRate,
-                        channels = sampleInfo.channels,
-                        numFrames = sampleInfo.numSamples,
-                        loopStart = sampleInfo.loopStart,
-                        loopEnd = sampleInfo.loopEnd,
-                        encodedBytes = raw
-                    )
-                } else if (targetBlock.mode.canDecodeToPcm && raw != null) {
-                    val pcm = FsbAudioCodec.decodeToPcm16(
-                        rawBytes = raw,
-                        mode = targetBlock.mode,
-                        channels = sampleInfo.channels,
-                        numFrames = sampleInfo.numSamples.toInt()
-                    ).getOrThrow()
-                    val finalPcm = AudioLoudnessProcessor.processPcm16(pcm, volumeBoost)
-                    val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, sampleInfo.channels, outputMode)
-                    preservedCount.incrementAndGet()
-                    BuiltSample(
-                        name = sampleInfo.name,
-                        sampleRate = sampleInfo.sampleRate,
-                        channels = sampleInfo.channels,
-                        numFrames = (finalPcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
-                        loopStart = sampleInfo.loopStart,
-                        loopEnd = sampleInfo.loopEnd,
-                        encodedBytes = encoded
-                    )
-                } else {
-                    val decodedViaExternal = if (raw != null) {
-                        when {
-                            session != null -> runCatching { session.decode(sampleInfo, raw) }.getOrNull()
-                            externalSampleDecoder != null -> runCatching { externalSampleDecoder(sampleInfo, raw) }.getOrNull()
-                            else -> null
-                        }
-                    } else null
+        try {
+            val spoolLock = Any()
+            var spoolCursor = 0L
 
-                    if (decodedViaExternal != null && decodedViaExternal.pcm.isNotEmpty()) {
+            BufferedOutputStream(FileOutputStream(spoolFile), 64 * 1024).use { spoolOut ->
+                fun appendToSpool(bytes: ByteArray): Pair<Long, Int> = synchronized(spoolLock) {
+                    val off = spoolCursor
+                    spoolOut.write(bytes)
+                    spoolCursor += bytes.size.toLong()
+                    off to bytes.size
+                }
+
+                fun readRawFromRaf(raf: RandomAccessFile, sampleInfo: Fsb5SampleInfo): ByteArray? {
+                    if (sampleInfo.dataSize <= 0L) return null
+                    val absOff = targetBlock.dataFileOffset + sampleInfo.dataOffsetInFsbData
+                    val len = sampleInfo.dataSize.toInt()
+                    if (absOff < 0L || len <= 0 || absOff + len > raf.length()) return null
+                    val buf = ByteArray(len)
+                    raf.seek(absOff)
+                    raf.readFully(buf)
+                    return buf
+                }
+
+                fun processOne(idx: Int, raf: RandomAccessFile, session: SampleDecoderSession?) {
+                    if (isCancelled()) throw CancellationException("操作已终止")
+                    val sampleInfo = targetBlock.samples[idx]
+                    val customAudio = replacements[sampleInfo.index]
+
+                    val spooled: SpooledSample = if (customAudio != null) {
                         val converted = AudioDecoder.convertFormat(
-                            audio = decodedViaExternal,
+                            audio = customAudio,
                             targetSampleRate = sampleInfo.sampleRate,
                             targetChannels = sampleInfo.channels
                         )
                         val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
                         val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
-                        preservedCount.incrementAndGet()
-                        BuiltSample(
+                        val (off, len) = appendToSpool(encoded)
+                        replacedCount.incrementAndGet()
+                        SpooledSample(
                             name = sampleInfo.name,
                             sampleRate = converted.sampleRate,
                             channels = converted.channels,
                             numFrames = converted.numFrames.toLong(),
                             loopStart = sampleInfo.loopStart,
                             loopEnd = sampleInfo.loopEnd,
-                            encodedBytes = encoded
+                            spoolOffset = off,
+                            encodedLength = len
                         )
                     } else {
-                        val ch = sampleInfo.channels.coerceAtLeast(1)
-                        val silenceFrames = 256
-                        val silentPcm = ShortArray(silenceFrames * ch)
-                        val encoded = FsbAudioCodec.encodeFromPcm16(silentPcm, ch, outputMode)
-                        silenceFallbackCount.incrementAndGet()
-                        BuiltSample(
-                            name = sampleInfo.name,
-                            sampleRate = sampleInfo.sampleRate,
-                            channels = ch,
-                            numFrames = silenceFrames.toLong(),
-                            loopStart = null,
-                            loopEnd = null,
-                            encodedBytes = encoded
-                        )
-                    }
-                }
-            }
-            builtArray[idx] = built
-            rawSlices[idx] = null // Free raw bytes immediately to keep RAM usage low
+                        val raw = readRawFromRaf(raf, sampleInfo)
+                        if (!volumeBoost.isActive && targetBlock.mode == outputMode && raw != null) {
+                            val (off, len) = appendToSpool(raw)
+                            preservedCount.incrementAndGet()
+                            SpooledSample(
+                                name = sampleInfo.name,
+                                sampleRate = sampleInfo.sampleRate,
+                                channels = sampleInfo.channels,
+                                numFrames = sampleInfo.numSamples,
+                                loopStart = sampleInfo.loopStart,
+                                loopEnd = sampleInfo.loopEnd,
+                                spoolOffset = off,
+                                encodedLength = len
+                            )
+                        } else if (targetBlock.mode.canDecodeToPcm && raw != null) {
+                            val pcm = FsbAudioCodec.decodeToPcm16(
+                                rawBytes = raw,
+                                mode = targetBlock.mode,
+                                channels = sampleInfo.channels,
+                                numFrames = sampleInfo.numSamples.toInt()
+                            ).getOrThrow()
+                            val finalPcm = AudioLoudnessProcessor.processPcm16(pcm, volumeBoost)
+                            val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, sampleInfo.channels, outputMode)
+                            val (off, len) = appendToSpool(encoded)
+                            preservedCount.incrementAndGet()
+                            SpooledSample(
+                                name = sampleInfo.name,
+                                sampleRate = sampleInfo.sampleRate,
+                                channels = sampleInfo.channels,
+                                numFrames = (finalPcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
+                                loopStart = sampleInfo.loopStart,
+                                loopEnd = sampleInfo.loopEnd,
+                                spoolOffset = off,
+                                encodedLength = len
+                            )
+                        } else {
+                            val decodedViaExternal = if (raw != null) {
+                                when {
+                                    session != null -> runCatching { session.decode(sampleInfo, raw) }.getOrNull()
+                                    externalSampleDecoder != null -> runCatching { externalSampleDecoder(sampleInfo, raw) }.getOrNull()
+                                    else -> null
+                                }
+                            } else null
 
-            val done = completedCount.incrementAndGet()
-            val progressStep = maxOf(8, totalSamples / 100)
-            if (done % progressStep == 0 || done == totalSamples) {
-                val progress = 0.05f + 0.72f * (done.toFloat() / maxOf(1, totalSamples))
-                onProgress(progress, "多核处理槽位 $done/$totalSamples: ${sampleInfo.name}")
-            }
-        }
-
-        val shouldParallelize = totalSamples >= 8 &&
-            (volumeBoost.isActive || externalSampleDecoderFactory != null || targetBlock.mode != outputMode)
-
-        if (shouldParallelize) {
-            val workerCount = minOf(
-                6,
-                Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
-                totalSamples
-            )
-            val nextIdx = AtomicInteger(0)
-            val firstError = AtomicReference<Throwable?>(null)
-            val pool = Executors.newFixedThreadPool(workerCount)
-            try {
-                val futures = (0 until workerCount).map {
-                    pool.submit {
-                        val session = externalSampleDecoderFactory?.invoke()
-                        try {
-                            while (firstError.get() == null && !isCancelled()) {
-                                val idx = nextIdx.getAndIncrement()
-                                if (idx >= totalSamples) break
-                                processOne(idx, session)
+                            if (decodedViaExternal != null && decodedViaExternal.pcm.isNotEmpty()) {
+                                val converted = AudioDecoder.convertFormat(
+                                    audio = decodedViaExternal,
+                                    targetSampleRate = sampleInfo.sampleRate,
+                                    targetChannels = sampleInfo.channels
+                                )
+                                val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
+                                val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
+                                val (off, len) = appendToSpool(encoded)
+                                preservedCount.incrementAndGet()
+                                SpooledSample(
+                                    name = sampleInfo.name,
+                                    sampleRate = converted.sampleRate,
+                                    channels = converted.channels,
+                                    numFrames = converted.numFrames.toLong(),
+                                    loopStart = sampleInfo.loopStart,
+                                    loopEnd = sampleInfo.loopEnd,
+                                    spoolOffset = off,
+                                    encodedLength = len
+                                )
+                            } else {
+                                val ch = sampleInfo.channels.coerceAtLeast(1)
+                                val silenceFrames = 256
+                                val silentPcm = ShortArray(silenceFrames * ch)
+                                val encoded = FsbAudioCodec.encodeFromPcm16(silentPcm, ch, outputMode)
+                                val (off, len) = appendToSpool(encoded)
+                                silenceFallbackCount.incrementAndGet()
+                                SpooledSample(
+                                    name = sampleInfo.name,
+                                    sampleRate = sampleInfo.sampleRate,
+                                    channels = ch,
+                                    numFrames = silenceFrames.toLong(),
+                                    loopStart = null,
+                                    loopEnd = null,
+                                    spoolOffset = off,
+                                    encodedLength = len
+                                )
                             }
-                        } catch (t: Throwable) {
-                            firstError.compareAndSet(null, t)
-                        } finally {
-                            runCatching { session?.close() }
                         }
                     }
+
+                    spooledArray[idx] = spooled
+
+                    val done = completedCount.incrementAndGet()
+                    val progressStep = maxOf(8, totalSamples / 100)
+                    if (done % progressStep == 0 || done == totalSamples) {
+                        val progress = 0.05f + 0.72f * (done.toFloat() / maxOf(1, totalSamples))
+                        onProgress(progress, "多核流式处理 $done/$totalSamples: ${sampleInfo.name}")
+                    }
                 }
-                futures.forEach { it.get() }
-                if (isCancelled()) throw CancellationException("操作已终止")
-                firstError.get()?.let { throw it }
-            } finally {
-                pool.shutdownNow()
-            }
-        } else {
-            val session = externalSampleDecoderFactory?.invoke()
-            try {
-                for (i in 0 until totalSamples) {
-                    if (isCancelled()) throw CancellationException("操作已终止")
-                    processOne(i, session)
+
+                val shouldParallelize = totalSamples >= 8 &&
+                    (volumeBoost.isActive || externalSampleDecoderFactory != null || targetBlock.mode != outputMode)
+
+                if (shouldParallelize) {
+                    val workerCount = minOf(
+                        4,
+                        Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
+                        totalSamples
+                    )
+                    val nextIdx = AtomicInteger(0)
+                    val firstError = AtomicReference<Throwable?>(null)
+                    val pool = Executors.newFixedThreadPool(workerCount)
+                    try {
+                        val futures = (0 until workerCount).map {
+                            pool.submit {
+                                val session = externalSampleDecoderFactory?.invoke()
+                                val raf = RandomAccessFile(sourceBankFile, "r")
+                                try {
+                                    while (firstError.get() == null && !isCancelled()) {
+                                        val idx = nextIdx.getAndIncrement()
+                                        if (idx >= totalSamples) break
+                                        processOne(idx, raf, session)
+                                    }
+                                } catch (t: Throwable) {
+                                    firstError.compareAndSet(null, t)
+                                } finally {
+                                    runCatching { raf.close() }
+                                    runCatching { session?.close() }
+                                }
+                            }
+                        }
+                        futures.forEach { it.get() }
+                        if (isCancelled()) throw CancellationException("操作已终止")
+                        firstError.get()?.let { throw it }
+                    } finally {
+                        pool.shutdownNow()
+                    }
+                } else {
+                    val session = externalSampleDecoderFactory?.invoke()
+                    val raf = RandomAccessFile(sourceBankFile, "r")
+                    try {
+                        for (i in 0 until totalSamples) {
+                            if (isCancelled()) throw CancellationException("操作已终止")
+                            processOne(i, raf, session)
+                        }
+                    } finally {
+                        runCatching { raf.close() }
+                        runCatching { session?.close() }
+                    }
                 }
-            } finally {
-                runCatching { session?.close() }
+                spoolOut.flush()
             }
-        }
-        if (isCancelled()) throw CancellationException("操作已终止")
 
-        val builtSamples = ArrayList<BuiltSample>(totalSamples)
-        for (i in 0 until totalSamples) {
-            builtSamples.add(builtArray[i] ?: error("音轨 #$i 处理缺失"))
-        }
+            if (isCancelled()) throw CancellationException("操作已终止")
 
-        onProgress(0.80f, "正在组装 FSB5 容器...")
-        val rebuiltFsb5 = buildFsb5Bytes(
-            samples = builtSamples,
-            mode = outputMode,
-            version = targetBlock.version,
-            originalHash = targetBlock.hashBytes,
-            headerTailBytes = targetBlock.headerTailBytes.takeIf { it.isNotEmpty() },
-            includeNames = targetBlock.nameTableSize > 0
-        )
+            val spooledSamples = ArrayList<SpooledSample>(totalSamples)
+            for (i in 0 until totalSamples) {
+                spooledSamples.add(spooledArray[i] ?: error("音轨 #$i 处理缺失"))
+            }
 
-        onProgress(0.90f, "正在写入目标 Bank 文件...")
-        outputFile.parentFile?.mkdirs()
-
-        if (!bankInfo.isRiffFev) {
-            FileOutputStream(outputFile).use { it.write(rebuiltFsb5) }
-        } else {
-            rebuildRiffBank(
-                sourceFile = sourceBankFile,
-                bankInfo = bankInfo,
-                replacedBlockIndex = targetBlockIndex,
-                rebuiltFsb5 = rebuiltFsb5,
-                outputFile = outputFile
+            onProgress(0.80f, "正在流式封装 FSB5 容器...")
+            val fsb5Target = if (!bankInfo.isRiffFev) outputFile else fsb5TmpFile
+            writeFsb5ToFile(
+                samples = spooledSamples,
+                spoolFile = spoolFile,
+                mode = outputMode,
+                version = targetBlock.version,
+                originalHash = targetBlock.hashBytes,
+                headerTailBytes = targetBlock.headerTailBytes.takeIf { it.isNotEmpty() },
+                includeNames = targetBlock.nameTableSize > 0,
+                outputFile = fsb5Target
             )
+
+            // Spool file no longer needed once FSB5 is assembled
+            spoolFile.delete()
+
+            if (bankInfo.isRiffFev) {
+                onProgress(0.90f, "正在流式写入目标 Bank 文件...")
+                rebuildRiffBankFromFile(
+                    sourceFile = sourceBankFile,
+                    bankInfo = bankInfo,
+                    replacedBlockIndex = targetBlockIndex,
+                    rebuiltFsb5File = fsb5TmpFile,
+                    outputFile = outputFile
+                )
+            }
+        } finally {
+            runCatching { spoolFile.delete() }
+            runCatching { fsb5TmpFile.delete() }
         }
 
         onProgress(1.0f, "打包完成")
@@ -515,6 +549,18 @@ object FmodBankRepacker {
         )
     }
 
+    internal data class SpooledSample(
+        val name: String,
+        val sampleRate: Int,
+        val channels: Int,
+        val numFrames: Long,
+        val loopStart: Long?,
+        val loopEnd: Long?,
+        val spoolOffset: Long,
+        val encodedLength: Int,
+        val rawExtraChunks: List<Fsb5ExtraChunk>? = null
+    )
+
     internal data class BuiltSample(
         val name: String,
         val sampleRate: Int,
@@ -525,6 +571,338 @@ object FmodBankRepacker {
         val encodedBytes: ByteArray,
         val rawExtraChunks: List<Fsb5ExtraChunk>? = null
     )
+
+    /**
+     * Streams a complete FSB5 container directly to [outputFile] by reading encoded sample payloads
+     * from [spoolFile] in 64 KB chunks — keeping Java heap usage under ~200 KB even for 300+ MB banks.
+     */
+    private fun writeFsb5ToFile(
+        samples: List<SpooledSample>,
+        spoolFile: File,
+        mode: Fsb5Mode,
+        version: Int = 1,
+        originalHash: ByteArray = ByteArray(16),
+        headerTailBytes: ByteArray? = null,
+        rawNameTableBytes: ByteArray? = null,
+        includeNames: Boolean = true,
+        outputFile: File
+    ) {
+        val safeVersion = if (version == 0) 0 else 1
+        val baseHeaderSize = if (safeVersion == 0) 64 else 60
+
+        val dataOffsets = LongArray(samples.size)
+        var dataCursor = 0L
+        for (i in samples.indices) {
+            val rem = (dataCursor % 32L).toInt()
+            if (rem != 0) dataCursor += (32 - rem).toLong()
+            dataOffsets[i] = dataCursor
+            dataCursor += samples[i].encodedLength.toLong()
+        }
+        val tailRem = (dataCursor % 32L).toInt()
+        if (tailRem != 0) dataCursor += (32 - tailRem).toLong()
+        val totalSampleDataSize = dataCursor
+
+        val shdrStream = ByteArrayOutputStream()
+        val tmp8 = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+        val tmp4 = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+
+        for (i in samples.indices) {
+            val s = samples[i]
+            val freqIdx = FmodBankParser.frequencyToIndex(s.sampleRate)
+            val extraChunks: List<Pair<Int, ByteArray>> = if (s.rawExtraChunks != null) {
+                s.rawExtraChunks.map { it.type to it.data }
+            } else {
+                buildList {
+                    if (s.channels > 2) add(1 to byteArrayOf(s.channels.toByte()))
+                    if (freqIdx == 0) {
+                        tmp4.clear()
+                        tmp4.putInt(s.sampleRate)
+                        add(2 to tmp4.array().copyOf())
+                    }
+                    if (s.loopStart != null && s.loopEnd != null && s.loopEnd <= s.numFrames) {
+                        tmp8.clear()
+                        tmp8.putInt(s.loopStart.toInt())
+                        tmp8.putInt(s.loopEnd.toInt())
+                        add(3 to tmp8.array().copyOf())
+                    }
+                }
+            }
+
+            val hasExtra = extraChunks.isNotEmpty()
+            val twoChBit = if (s.channels == 2) 1L else 0L
+            val offsetUnits = (dataOffsets[i] / 16L) and 0x0FFFFFFFL
+            val sampleCountBits = s.numFrames and 0x3FFFFFFFL
+
+            val packed = (if (hasExtra) 1L else 0L) or
+                ((freqIdx.toLong() and 0x0FL) shl 1) or
+                (twoChBit shl 5) or
+                (offsetUnits shl 6) or
+                (sampleCountBits shl 34)
+
+            tmp8.clear()
+            tmp8.putLong(packed)
+            shdrStream.write(tmp8.array())
+
+            extraChunks.forEachIndexed { idx, (type, payload) ->
+                val isLast = idx == extraChunks.lastIndex
+                val headerInt = (if (!isLast) 1 else 0) or
+                    ((payload.size and 0x00FFFFFF) shl 1) or
+                    ((type and 0x7F) shl 25)
+                tmp4.clear()
+                tmp4.putInt(headerInt)
+                shdrStream.write(tmp4.array())
+                shdrStream.write(payload)
+            }
+        }
+        val shdrBytes = shdrStream.toByteArray()
+
+        val nameTableBytes = if (rawNameTableBytes != null && rawNameTableBytes.isNotEmpty()) {
+            rawNameTableBytes
+        } else if (includeNames && samples.isNotEmpty()) {
+            val headerTableSize = samples.size * 4
+            val strBytesStream = ByteArrayOutputStream()
+            val offsets = IntArray(samples.size)
+            for (i in samples.indices) {
+                offsets[i] = headerTableSize + strBytesStream.size()
+                strBytesStream.write(samples[i].name.toByteArray(Charsets.UTF_8))
+                strBytesStream.write(0)
+            }
+            val tableOut = ByteArrayOutputStream(headerTableSize + strBytesStream.size())
+            for (off in offsets) {
+                tmp4.clear()
+                tmp4.putInt(off)
+                tableOut.write(tmp4.array())
+            }
+            tableOut.write(strBytesStream.toByteArray())
+            while (tableOut.size() % 4 != 0) tableOut.write(0)
+            tableOut.toByteArray()
+        } else {
+            ByteArray(0)
+        }
+
+        val headerBytes = ByteArray(baseHeaderSize)
+        val bb = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN)
+        bb.put("FSB5".toByteArray(Charsets.US_ASCII))
+        bb.putInt(safeVersion)
+        bb.putInt(samples.size)
+        bb.putInt(shdrBytes.size)
+        bb.putInt(nameTableBytes.size)
+        bb.putInt(totalSampleDataSize.toInt())
+        bb.putInt(mode.id)
+        val tailExpected = baseHeaderSize - 28
+        if (headerTailBytes != null && headerTailBytes.size == tailExpected) {
+            bb.put(headerTailBytes)
+        } else {
+            if (safeVersion == 0) bb.putInt(0)
+            bb.put(ByteArray(8))
+            val hash16 = ByteArray(16)
+            System.arraycopy(originalHash, 0, hash16, 0, minOf(16, originalHash.size))
+            bb.put(hash16)
+            bb.put(ByteArray(8))
+        }
+
+        val zeroPad = ByteArray(32)
+        val copyBuf = ByteArray(64 * 1024)
+        RandomAccessFile(spoolFile, "r").use { spoolRaf ->
+            BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { out ->
+                out.write(headerBytes)
+                out.write(shdrBytes)
+                out.write(nameTableBytes)
+
+                var writtenData = 0L
+                for (i in samples.indices) {
+                    val s = samples[i]
+                    val padNeeded = (dataOffsets[i] - writtenData).toInt()
+                    if (padNeeded > 0) {
+                        out.write(zeroPad, 0, padNeeded)
+                        writtenData += padNeeded
+                    }
+                    spoolRaf.seek(s.spoolOffset)
+                    var rem = s.encodedLength
+                    while (rem > 0) {
+                        val toRead = minOf(copyBuf.size, rem)
+                        spoolRaf.readFully(copyBuf, 0, toRead)
+                        out.write(copyBuf, 0, toRead)
+                        rem -= toRead
+                        writtenData += toRead
+                    }
+                }
+                val finalPad = (totalSampleDataSize - writtenData).toInt()
+                if (finalPad > 0) {
+                    out.write(zeroPad, 0, finalPad)
+                }
+                out.flush()
+            }
+        }
+    }
+
+    /**
+     * Streams a complete RIFF/FEV bank to [outputFile] using 64 KB disk copies without buffering
+     * the SND chunk or FSB5 blocks in RAM.
+     */
+    private fun rebuildRiffBankFromFile(
+        sourceFile: File,
+        bankInfo: FmodBankInfo,
+        replacedBlockIndex: Int,
+        rebuiltFsb5File: File,
+        outputFile: File
+    ) {
+        val sndChunk = bankInfo.chunks.firstOrNull { it.fourCC == "SND " }
+            ?: error("Bank 中不存在 SND 数据块")
+        val topSndhChunk = bankInfo.chunks.firstOrNull { it.fourCC == "SNDH" }
+        val effectiveSndhChunk = topSndhChunk ?: bankInfo.sndhChunk
+        val isNestedSndh = topSndhChunk == null && effectiveSndhChunk != null
+
+        val blockCount = bankInfo.fsb5Blocks.size
+        val blockSizes = LongArray(blockCount) { idx ->
+            if (idx == replacedBlockIndex) rebuiltFsb5File.length() else bankInfo.fsb5Blocks[idx].totalSize
+        }
+
+        val chunksBeforeSnd = bankInfo.chunks.filter { it.headerOffset < sndChunk.headerOffset }
+        val chunksAfterSnd = if (bankInfo.fsb5Blocks.any { it.fileOffset + it.totalSize > sndChunk.dataOffset + sndChunk.size }) {
+            emptyList()
+        } else {
+            bankInfo.chunks.filter { it.headerOffset > sndChunk.headerOffset }
+        }
+
+        val hasTopRebuiltSndh = topSndhChunk != null && bankInfo.sndhMode != SndhOffsetMode.NONE
+        val rebuiltSndhSize = (4 + blockCount * 8).toLong()
+        var sndPayloadFileOffset = 12L
+        for (c in chunksBeforeSnd) {
+            val effectiveSize = if (c.fourCC == "SNDH" && hasTopRebuiltSndh) rebuiltSndhSize else c.size
+            val padded = if ((effectiveSize and 1L) != 0L) effectiveSize + 1 else effectiveSize
+            sndPayloadFileOffset += 8L + padded
+        }
+        sndPayloadFileOffset += 8L // "SND " + size
+
+        val newBlockFileOffsets = LongArray(blockCount)
+        val newBlockRelOffsets = LongArray(blockCount)
+        val preBlockPads = IntArray(blockCount)
+        var sndPayloadLen = 0L
+        for (i in 0 until blockCount) {
+            val currentFilePos = sndPayloadFileOffset + sndPayloadLen
+            val rem = (currentFilePos % 32L).toInt()
+            val pad = if (rem != 0) 32 - rem else 0
+            preBlockPads[i] = pad
+            sndPayloadLen += pad.toLong()
+            newBlockFileOffsets[i] = sndPayloadFileOffset + sndPayloadLen
+            newBlockRelOffsets[i] = sndPayloadLen
+            sndPayloadLen += blockSizes[i]
+        }
+
+        val newSndhPayload: ByteArray? = if (effectiveSndhChunk != null && bankInfo.sndhMode != SndhOffsetMode.NONE) {
+            val buf = ByteBuffer.allocate(4 + blockCount * 8).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(bankInfo.sndhHeaderValue ?: 0)
+            for (i in 0 until blockCount) {
+                val off = when (bankInfo.sndhMode) {
+                    SndhOffsetMode.ABSOLUTE_FILE -> newBlockFileOffsets[i].toInt()
+                    SndhOffsetMode.RELATIVE_TO_SND -> newBlockRelOffsets[i].toInt()
+                    SndhOffsetMode.NONE -> 0
+                }
+                buf.putInt(off)
+                buf.putInt(blockSizes[i].toInt())
+            }
+            buf.array()
+        } else {
+            null
+        }
+
+        val copyBuf = ByteArray(64 * 1024)
+        val zeroPad = ByteArray(32)
+
+        RandomAccessFile(sourceFile, "r").use { srcRaf ->
+            BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { fos ->
+                val riffHdr = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                riffHdr.put("RIFF".toByteArray(Charsets.US_ASCII))
+                riffHdr.putInt(0)
+                riffHdr.put("FEV ".toByteArray(Charsets.US_ASCII))
+                fos.write(riffHdr.array())
+
+                fun writeSmallChunk(fourCC: String, payload: ByteArray) {
+                    val hdr = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    hdr.put(fourCC.toByteArray(Charsets.US_ASCII))
+                    hdr.putInt(payload.size)
+                    fos.write(hdr.array())
+                    fos.write(payload)
+                    if ((payload.size and 1) != 0) fos.write(0)
+                }
+
+                fun copyFromSrcRaf(offset: Long, size: Long) {
+                    srcRaf.seek(offset)
+                    var remaining = size
+                    while (remaining > 0L) {
+                        val toRead = minOf(copyBuf.size.toLong(), remaining).toInt()
+                        srcRaf.readFully(copyBuf, 0, toRead)
+                        fos.write(copyBuf, 0, toRead)
+                        remaining -= toRead
+                    }
+                }
+
+                fun copyOriginalChunk(c: RiffChunkInfo) {
+                    val hdr = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    hdr.put(c.fourCC.toByteArray(Charsets.US_ASCII))
+                    hdr.putInt(c.size.toInt())
+                    fos.write(hdr.array())
+                    copyFromSrcRaf(c.dataOffset, c.size)
+                    if ((c.size and 1L) != 0L) fos.write(0)
+                }
+
+                for (c in chunksBeforeSnd) {
+                    if (c.fourCC == "SNDH" && !isNestedSndh && newSndhPayload != null) {
+                        writeSmallChunk("SNDH", newSndhPayload)
+                    } else {
+                        copyOriginalChunk(c)
+                    }
+                }
+
+                // Stream SND chunk header + all FSB5 blocks straight from disk
+                val sndHdr = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                sndHdr.put("SND ".toByteArray(Charsets.US_ASCII))
+                sndHdr.putInt(sndPayloadLen.toInt())
+                fos.write(sndHdr.array())
+
+                for (i in 0 until blockCount) {
+                    if (preBlockPads[i] > 0) {
+                        fos.write(zeroPad, 0, preBlockPads[i])
+                    }
+                    if (i == replacedBlockIndex) {
+                        FileInputStream(rebuiltFsb5File).use { fis ->
+                            while (true) {
+                                val r = fis.read(copyBuf)
+                                if (r <= 0) break
+                                fos.write(copyBuf, 0, r)
+                            }
+                        }
+                    } else {
+                        val blk = bankInfo.fsb5Blocks[i]
+                        copyFromSrcRaf(blk.fileOffset, blk.totalSize)
+                    }
+                }
+                if ((sndPayloadLen and 1L) != 0L) fos.write(0)
+
+                for (c in chunksAfterSnd) {
+                    copyOriginalChunk(c)
+                }
+                fos.flush()
+            }
+        }
+
+        // Patch nested SNDH in-place inside LIST/PROJ and outer RIFF size
+        RandomAccessFile(outputFile, "rw").use { outRaf ->
+            if (isNestedSndh && effectiveSndhChunk != null && newSndhPayload != null) {
+                if (newSndhPayload.size.toLong() == effectiveSndhChunk.size &&
+                    effectiveSndhChunk.dataOffset + newSndhPayload.size <= outRaf.length()
+                ) {
+                    outRaf.seek(effectiveSndhChunk.dataOffset)
+                    outRaf.write(newSndhPayload)
+                }
+            }
+            val riffSize = (outRaf.length() - 8L).toInt()
+            val szBuf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(riffSize).array()
+            outRaf.seek(4)
+            outRaf.write(szBuf)
+        }
+    }
 
     internal fun buildFsb5Bytes(
         samples: List<BuiltSample>,

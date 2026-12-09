@@ -1350,7 +1350,7 @@ private fun VolumeBoostBottomSheet(
             }
 
             Text(
-                text = "说明：将自动解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音；处理 600+ 条语音约需 15–30 秒。",
+                text = "说明：将使用多核并行解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音。",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = WtmColors.TextMuted

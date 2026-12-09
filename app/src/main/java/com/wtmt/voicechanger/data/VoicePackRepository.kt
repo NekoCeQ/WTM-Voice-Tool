@@ -9,6 +9,7 @@ import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.fmod.FmodBankRepacker
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
@@ -397,6 +398,7 @@ class VoicePackRepository(
         overwriteExisting: Boolean,
         newPackName: String? = null,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
+        externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<VoicePack> = withContext(Dispatchers.IO) {
         runCatching {
@@ -431,6 +433,7 @@ class VoicePackRepository(
                             outputFile = outFile,
                             volumeBoost = preset,
                             externalSampleDecoder = externalSampleDecoder,
+                            externalSampleDecoderFactory = externalSampleDecoderFactory,
                             onProgress = { subP, subMsg ->
                                 onProgress(
                                     baseP * 0.85f + span * subP,

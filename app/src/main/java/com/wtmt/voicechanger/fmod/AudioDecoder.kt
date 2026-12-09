@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaCodec
+import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaPlayer
@@ -47,7 +48,25 @@ object AudioDecoder {
     fun decodeFile(file: File): Result<DecodedAudio> = runCatching {
         // Fast path for uncompressed PCM WAV files (also works on JVM unit tests without MediaCodec)
         tryParsePcmWav(file)?.let { return@runCatching it }
-        decodeWithMediaCodec(file)
+        decodeWithMediaCodec { extractor -> extractor.setDataSource(file.absolutePath) }
+    }
+
+    /**
+     * Decodes an in-memory OGG/MP3/M4A byte array directly via MediaDataSource without temp disk files.
+     */
+    fun decodeBytesInMemory(bytes: ByteArray): Result<DecodedAudio> = runCatching {
+        val dataSource = object : MediaDataSource() {
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                if (position >= bytes.size) return -1
+                val avail = (bytes.size - position.toInt()).coerceAtMost(size)
+                System.arraycopy(bytes, position.toInt(), buffer, offset, avail)
+                return avail
+            }
+
+            override fun getSize(): Long = bytes.size.toLong()
+            override fun close() = Unit
+        }
+        decodeWithMediaCodec { extractor -> extractor.setDataSource(dataSource) }
     }
 
     fun tryParsePcmWav(file: File): DecodedAudio? {
@@ -110,11 +129,11 @@ object AudioDecoder {
         return DecodedAudio(pcm = pcm, sampleRate = sampleRate, channels = channels)
     }
 
-    private fun decodeWithMediaCodec(file: File): DecodedAudio {
+    private fun decodeWithMediaCodec(configureSource: (MediaExtractor) -> Unit): DecodedAudio {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(file.absolutePath)
+            configureSource(extractor)
             var trackIndex = -1
             var format: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -139,11 +158,12 @@ object AudioDecoder {
             codec.configure(format, null, null, 0)
             codec.start()
 
-            val pcmBytes = ByteArrayOutputStream(256 * 1024)
+            val pcmBytes = ByteArrayOutputStream(128 * 1024)
+            var scratch = ByteArray(16 * 1024)
             val bufferInfo = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            val timeoutUs = 10_000L
+            val timeoutUs = 2_000L
 
             while (!outputDone) {
                 if (!inputDone) {
@@ -172,9 +192,11 @@ object AudioDecoder {
                         if (outBuf != null && bufferInfo.size > 0) {
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            val chunk = ByteArray(bufferInfo.size)
-                            outBuf.get(chunk)
-                            pcmBytes.write(chunk)
+                            if (scratch.size < bufferInfo.size) {
+                                scratch = ByteArray(bufferInfo.size)
+                            }
+                            outBuf.get(scratch, 0, bufferInfo.size)
+                            pcmBytes.write(scratch, 0, bufferInfo.size)
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -273,6 +295,171 @@ object AudioDecoder {
             }
         }
         return out
+    }
+}
+
+/**
+ * High-speed reusable direct MediaCodec Vorbis decoder for batch FSB5 sample decoding.
+ *
+ * Instead of writing 600+ temp .ogg files and creating/destroying 600+ MediaExtractor + MediaCodec
+ * instances (~60s), each worker thread holds one MediaCodec configured directly with csd-0/csd-1
+ * and calls codec.flush() (< 0.3ms) between tracks sharing the same (sampleRate, channels, setupCrc32).
+ * Automatically falls back to in-memory MediaDataSource Ogg decoding if direct decoding ever fails.
+ */
+class FsbVorbisBatchDecoder : SampleDecoderSession {
+
+    private data class CodecKey(val sampleRate: Int, val channels: Int, val setupCrc: Int)
+
+    private var codec: MediaCodec? = null
+    private var currentKey: CodecKey? = null
+    private var outputSampleRate: Int = 44100
+    private var outputChannels: Int = 1
+    private var directDisabled: Boolean = false
+    private var scratch = ByteArray(32 * 1024)
+    private val pcmOut = ByteArrayOutputStream(128 * 1024)
+    private val bufferInfo = MediaCodec.BufferInfo()
+
+    override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio? {
+        if (!directDisabled) {
+            val direct = runCatching { decodeDirect(sample, rawBytes) }.getOrNull()
+            if (direct != null && direct.pcm.isNotEmpty()) {
+                return direct
+            }
+            // If direct path threw or returned empty on this device, disable and use in-memory Ogg fallback
+            releaseCodec()
+            directDisabled = true
+        }
+        return runCatching {
+            val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sample, rawBytes).getOrThrow()
+            AudioDecoder.decodeBytesInMemory(ogg).getOrThrow()
+        }.getOrNull()
+    }
+
+    private fun decodeDirect(sample: Fsb5SampleInfo, rawFsbBytes: ByteArray): DecodedAudio? {
+        val setupCrc = FsbVorbisRebuilder.extractSetupCrc32(sample) ?: return null
+        val setupPacket = FsbVorbisRebuilder.getSetupPacket(sample) ?: return null
+        val packets = FsbVorbisRebuilder.parseFsbVorbisPackets(rawFsbBytes)
+        if (packets.isEmpty()) return null
+
+        val channels = sample.channels.coerceIn(1, 8)
+        val sampleRate = sample.sampleRate.coerceAtLeast(8000)
+        val key = CodecKey(sampleRate, channels, setupCrc)
+
+        val dec = ensureCodec(key, setupPacket)
+        pcmOut.reset()
+
+        var pktIdx = 0
+        var inputDone = false
+        var outputDone = false
+        var stallCycles = 0
+
+        while (!outputDone && stallCycles < 500) {
+            var progressed = false
+            val waitUs = if (stallCycles == 0) 0L else 1_000L
+
+            if (!inputDone) {
+                val inIdx = dec.dequeueInputBuffer(waitUs)
+                if (inIdx >= 0) {
+                    progressed = true
+                    val inBuf = dec.getInputBuffer(inIdx)
+                    if (inBuf != null) {
+                        inBuf.clear()
+                        if (pktIdx < packets.size) {
+                            val pkt = packets[pktIdx]
+                            if (pkt.size + 4 > inBuf.capacity()) return null
+                            // Android SoftVorbis / C2SoftVorbisDec expects 4-byte LE int32 numPageSamples (-1) trailer
+                            inBuf.put(pkt)
+                            inBuf.put(0xFF.toByte())
+                            inBuf.put(0xFF.toByte())
+                            inBuf.put(0xFF.toByte())
+                            inBuf.put(0xFF.toByte())
+                            dec.queueInputBuffer(inIdx, 0, pkt.size + 4, pktIdx * 1000L, 0)
+                            pktIdx++
+                        } else {
+                            dec.queueInputBuffer(inIdx, 0, 0, pktIdx * 1000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        }
+                    }
+                }
+            }
+
+            val outIdx = dec.dequeueOutputBuffer(bufferInfo, if (progressed) 0L else 1_000L)
+            when {
+                outIdx >= 0 -> {
+                    progressed = true
+                    val outBuf = dec.getOutputBuffer(outIdx)
+                    if (outBuf != null && bufferInfo.size > 0) {
+                        outBuf.position(bufferInfo.offset)
+                        outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                        if (scratch.size < bufferInfo.size) {
+                            scratch = ByteArray(bufferInfo.size)
+                        }
+                        outBuf.get(scratch, 0, bufferInfo.size)
+                        pcmOut.write(scratch, 0, bufferInfo.size)
+                    }
+                    dec.releaseOutputBuffer(outIdx, false)
+                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        outputDone = true
+                    }
+                }
+                outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    progressed = true
+                    val newFmt = dec.outputFormat
+                    if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        outputSampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    }
+                    if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        outputChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    }
+                }
+            }
+
+            if (progressed) stallCycles = 0 else stallCycles++
+        }
+
+        // Flush immediately so the next track starts with clean Vorbis MDCT overlap state
+        dec.flush()
+
+        val raw = pcmOut.toByteArray()
+        if (raw.size < 2) return null
+        val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
+        val shorts = ShortArray(raw.size / 2) { bb.short }
+        return DecodedAudio(pcm = shorts, sampleRate = outputSampleRate, channels = outputChannels)
+    }
+
+    private fun ensureCodec(key: CodecKey, setupPacket: ByteArray): MediaCodec {
+        val existing = codec
+        if (existing != null && currentKey == key) {
+            return existing
+        }
+        releaseCodec()
+
+        val identPacket = FsbVorbisRebuilder.buildIdentificationPacket(key.channels, key.sampleRate)
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_VORBIS, key.sampleRate, key.channels).apply {
+            setByteBuffer("csd-0", ByteBuffer.wrap(identPacket))
+            setByteBuffer("csd-1", ByteBuffer.wrap(setupPacket))
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
+        }
+
+        val created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_VORBIS)
+        created.configure(format, null, null, 0)
+        created.start()
+        codec = created
+        currentKey = key
+        outputSampleRate = key.sampleRate
+        outputChannels = key.channels
+        return created
+    }
+
+    private fun releaseCodec() {
+        runCatching { codec?.stop() }
+        runCatching { codec?.release() }
+        codec = null
+        currentKey = null
+    }
+
+    override fun close() {
+        releaseCodec()
     }
 }
 

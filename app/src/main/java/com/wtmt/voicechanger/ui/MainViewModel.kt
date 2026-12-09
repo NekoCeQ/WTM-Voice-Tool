@@ -31,7 +31,9 @@ import com.wtmt.voicechanger.fmod.Fsb5ContainerInfo
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.FsbAudioCodec
+import com.wtmt.voicechanger.fmod.FsbVorbisBatchDecoder
 import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
+import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.service.HotSwapService
 import com.wtmt.voicechanger.service.HotSwapStatus
@@ -645,22 +647,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f)
             val res = withContext(Dispatchers.IO) {
                 FsbVorbisRebuilder.ensureLoaded(app)
-                val tmpOgg = File(app.cacheDir, "boost_vorbis_${System.nanoTime()}.ogg")
-                val vorbisDecoder: (Fsb5SampleInfo, ByteArray) -> DecodedAudio? = { sampleInfo, rawBytes ->
-                    runCatching {
-                        val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sampleInfo, rawBytes).getOrThrow()
-                        tmpOgg.writeBytes(ogg)
-                        AudioDecoder.decodeFile(tmpOgg).getOrThrow()
-                    }.also {
-                        tmpOgg.delete()
-                    }.getOrNull()
-                }
                 repository.boostVoicePackVolume(
                     packId = packId,
                     preset = preset,
                     overwriteExisting = overwriteExisting,
                     newPackName = newPackName,
-                    externalSampleDecoder = vorbisDecoder,
+                    externalSampleDecoderFactory = { FsbVorbisBatchDecoder() },
                     onProgress = { p, msg ->
                         _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", msg, p)
                     }
@@ -1145,20 +1137,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
                 val replacementAudioMap = state.replacements.mapValues { it.value.audio }
                 val activeBlockMode = state.activeBlock?.mode
-                val vorbisDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? =
+                val vorbisDecoderFactory: (() -> SampleDecoderSession)? =
                     if (activeBlockMode == Fsb5Mode.VORBIS) {
                         FsbVorbisRebuilder.ensureLoaded(app)
-                        val tmpOgg = File(app.cacheDir, "repack_vorbis_${System.nanoTime()}.ogg")
-                        val decoder: (Fsb5SampleInfo, ByteArray) -> DecodedAudio? = { sampleInfo, rawBytes ->
-                            runCatching {
-                                val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sampleInfo, rawBytes).getOrThrow()
-                                tmpOgg.writeBytes(ogg)
-                                AudioDecoder.decodeFile(tmpOgg).getOrThrow()
-                            }.also {
-                                tmpOgg.delete()
-                            }.getOrNull()
-                        }
-                        decoder
+                        val factory: () -> SampleDecoderSession = { FsbVorbisBatchDecoder() }
+                        factory
                     } else null
 
                 FmodBankRepacker.repackBank(
@@ -1169,7 +1152,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     outputMode = state.outputMode,
                     outputFile = outTmp,
                     volumeBoost = state.volumeBoost,
-                    externalSampleDecoder = vorbisDecoder,
+                    externalSampleDecoderFactory = vorbisDecoderFactory,
                     onProgress = { p, msg ->
                         _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f)
                     }

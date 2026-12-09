@@ -199,24 +199,37 @@ object FsbAudioCodec {
         val channelSlice = ShortArray(FADPCM_SAMPLES_PER_FRAME)
         val hist1PerCh = IntArray(ch)
         val hist2PerCh = IntArray(ch)
+        val bestNibbles = IntArray(32)
+        val trialNibbles = IntArray(32)
 
         for (block in 0 until numBlocks) {
             val baseFrame = block * FADPCM_SAMPLES_PER_FRAME
             for (c in 0 until ch) {
-                for (s in 0 until FADPCM_SAMPLES_PER_FRAME) {
-                    val f = baseFrame + s
-                    channelSlice[s] = if (f < totalFrames) pcm[f * ch + c] else 0
+                if (ch == 1) {
+                    val copyLen = minOf(FADPCM_SAMPLES_PER_FRAME, totalFrames - baseFrame)
+                    if (copyLen > 0) {
+                        System.arraycopy(pcm, baseFrame, channelSlice, 0, copyLen)
+                    }
+                    if (copyLen < FADPCM_SAMPLES_PER_FRAME) {
+                        channelSlice.fill(0, copyLen.coerceAtLeast(0), FADPCM_SAMPLES_PER_FRAME)
+                    }
+                } else {
+                    for (s in 0 until FADPCM_SAMPLES_PER_FRAME) {
+                        val f = baseFrame + s
+                        channelSlice[s] = if (f < totalFrames) pcm[f * ch + c] else 0
+                    }
                 }
                 val frameOffset = block * ch * FADPCM_FRAME_BYTES + c * FADPCM_FRAME_BYTES
-                val (newH1, newH2) = encodeFadpcmSingleFrame(
+                encodeFadpcmSingleFrame(
                     samples = channelSlice,
-                    initHist1 = hist1PerCh[c],
-                    initHist2 = hist2PerCh[c],
+                    hist1Arr = hist1PerCh,
+                    hist2Arr = hist2PerCh,
+                    chIndex = c,
+                    bestNibbles = bestNibbles,
+                    trialNibbles = trialNibbles,
                     dst = out,
                     dstOffset = frameOffset
                 )
-                hist1PerCh[c] = newH1
-                hist2PerCh[c] = newH2
             }
         }
         return out
@@ -224,21 +237,22 @@ object FsbAudioCodec {
 
     private fun encodeFadpcmSingleFrame(
         samples: ShortArray,
-        initHist1: Int,
-        initHist2: Int,
+        hist1Arr: IntArray,
+        hist2Arr: IntArray,
+        chIndex: Int,
+        bestNibbles: IntArray,
+        trialNibbles: IntArray,
         dst: ByteArray,
         dstOffset: Int
-    ): Pair<Int, Int> {
+    ) {
         var coefsWord = 0
         var shiftsWord = 0
-        var hist1 = initHist1
-        var hist2 = initHist2
+        var hist1 = hist1Arr[chIndex]
+        var hist2 = hist2Arr[chIndex]
 
         writeS16Le(dst, dstOffset + 8, hist1)
         writeS16Le(dst, dstOffset + 10, hist2)
 
-        val bestNibbles = IntArray(32)
-        val trialNibbles = IntArray(32)
         var dataPos = dstOffset + 12
 
         for (group in 0 until 8) {
@@ -277,7 +291,7 @@ object FsbAudioCodec {
 
                 for (rawShift in minTry..maxTry) {
                     val shift = 22 - rawShift
-                    val step = 1 shl rawShift
+                    val halfStep = if (rawShift > 0) 1 shl (rawShift - 1) else 0
                     var th1 = hist1
                     var th2 = hist2
                     var errSum = 0L
@@ -287,18 +301,21 @@ object FsbAudioCodec {
                         val predBase = th1 * c1 - th2 * c2 + 32
                         val pred = predBase shr 6
                         val res = target - pred
-                        val q = if (res >= 0) {
-                            (res + (step shr 1)) / step
+                        var q = if (res >= 0) {
+                            (res + halfStep) shr rawShift
                         } else {
-                            (res - (step shr 1)) / step
-                        }.coerceIn(-8, 7)
+                            -(((-res) + halfStep) shr rawShift)
+                        }
+                        if (q < -8) q = -8 else if (q > 7) q = 7
 
                         val nibble4 = q and 0x0F
                         trialNibbles[i] = nibble4
                         val reconStep = (nibble4 shl 28) shr shift
-                        val recon = ((reconStep + predBase) shr 6).coerceIn(-32768, 32767)
+                        var recon = (reconStep + predBase) shr 6
+                        if (recon < -32768) recon = -32768 else if (recon > 32767) recon = 32767
                         val e = (target - recon).toLong()
                         errSum += e * e
+                        if (errSum >= bestErr) break
                         th2 = th1
                         th1 = recon
                     }
@@ -321,8 +338,9 @@ object FsbAudioCodec {
 
             for (w in 0 until 4) {
                 var packed = 0
+                val baseN = w * 8
                 for (n in 0 until 8) {
-                    packed = packed or ((bestNibbles[w * 8 + n] and 0x0F) shl (n * 4))
+                    packed = packed or ((bestNibbles[baseN + n] and 0x0F) shl (n * 4))
                 }
                 writeI32Le(dst, dataPos, packed)
                 dataPos += 4
@@ -331,7 +349,8 @@ object FsbAudioCodec {
 
         writeI32Le(dst, dstOffset, coefsWord)
         writeI32Le(dst, dstOffset + 4, shiftsWord)
-        return hist1 to hist2
+        hist1Arr[chIndex] = hist1
+        hist2Arr[chIndex] = hist2
     }
 
     /**

@@ -6,6 +6,17 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Per-worker reusable sample decoder session (e.g. holding a reusable MediaCodec Vorbis decoder).
+ * Each worker thread creates one instance, decodes many tracks via flush(), and closes it on exit.
+ */
+interface SampleDecoderSession : AutoCloseable {
+    fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio?
+}
 
 data class BankRepackResult(
     val outputFile: File,
@@ -38,6 +49,7 @@ object FmodBankRepacker {
         outputFile: File,
         volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
+        externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankRepackResult> = runCatching {
         require(outputMode == Fsb5Mode.PCM16 || outputMode == Fsb5Mode.FADPCM) {
@@ -46,22 +58,39 @@ object FmodBankRepacker {
         val targetBlock = bankInfo.fsb5Blocks.getOrNull(targetBlockIndex)
             ?: error("目标 FSB5 数据块不存在: #$targetBlockIndex")
 
-        onProgress(0.05f, "正在编码替换音轨...")
+        val totalSamples = targetBlock.samples.size
+        onProgress(0.03f, "正在读取原始音频数据...")
 
-        var replacedCount = 0
-        var preservedCount = 0
-        var silenceFallbackCount = 0
-
-        val builtSamples = ArrayList<BuiltSample>(targetBlock.samples.size)
-
-        targetBlock.samples.forEachIndexed { idx, sampleInfo ->
-            val progress = 0.05f + 0.70f * (idx.toFloat() / maxOf(1, targetBlock.samples.size))
-            if (idx % 8 == 0) {
-                onProgress(progress, "处理槽位 ${idx + 1}/${targetBlock.samples.size}: ${sampleInfo.name}")
+        // Pre-read all needed raw sample slices in a single sequential file pass (avoids concurrent file seeks)
+        val rawSlices = arrayOfNulls<ByteArray>(totalSamples)
+        if (totalSamples > 0) {
+            RandomAccessFile(sourceBankFile, "r").use { raf ->
+                for (i in 0 until totalSamples) {
+                    val sampleInfo = targetBlock.samples[i]
+                    if (replacements[sampleInfo.index] == null && sampleInfo.dataSize > 0) {
+                        val absOff = targetBlock.dataFileOffset + sampleInfo.dataOffsetInFsbData
+                        val len = sampleInfo.dataSize.toInt()
+                        if (absOff >= 0 && len > 0 && absOff + len <= raf.length()) {
+                            val buf = ByteArray(len)
+                            raf.seek(absOff)
+                            raf.readFully(buf)
+                            rawSlices[i] = buf
+                        }
+                    }
+                }
             }
+        }
 
+        val builtArray = arrayOfNulls<BuiltSample>(totalSamples)
+        val replacedCount = AtomicInteger(0)
+        val preservedCount = AtomicInteger(0)
+        val silenceFallbackCount = AtomicInteger(0)
+        val completedCount = AtomicInteger(0)
+
+        fun processOne(idx: Int, session: SampleDecoderSession?) {
+            val sampleInfo = targetBlock.samples[idx]
             val customAudio = replacements[sampleInfo.index]
-            if (customAudio != null) {
+            val built: BuiltSample = if (customAudio != null) {
                 val converted = AudioDecoder.convertFormat(
                     audio = customAudio,
                     targetSampleRate = sampleInfo.sampleRate,
@@ -69,38 +98,30 @@ object FmodBankRepacker {
                 )
                 val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
                 val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
-                builtSamples.add(
+                replacedCount.incrementAndGet()
+                BuiltSample(
+                    name = sampleInfo.name,
+                    sampleRate = converted.sampleRate,
+                    channels = converted.channels,
+                    numFrames = converted.numFrames.toLong(),
+                    loopStart = sampleInfo.loopStart,
+                    loopEnd = sampleInfo.loopEnd,
+                    encodedBytes = encoded
+                )
+            } else {
+                val raw = rawSlices[idx]
+                if (!volumeBoost.isActive && targetBlock.mode == outputMode && raw != null) {
+                    preservedCount.incrementAndGet()
                     BuiltSample(
                         name = sampleInfo.name,
-                        sampleRate = converted.sampleRate,
-                        channels = converted.channels,
-                        numFrames = converted.numFrames.toLong(),
+                        sampleRate = sampleInfo.sampleRate,
+                        channels = sampleInfo.channels,
+                        numFrames = sampleInfo.numSamples,
                         loopStart = sampleInfo.loopStart,
                         loopEnd = sampleInfo.loopEnd,
-                        encodedBytes = encoded
+                        encodedBytes = raw
                     )
-                )
-                replacedCount++
-            } else {
-                // Keep original audio when possible (skip raw passthrough when volume boost is active)
-                if (!volumeBoost.isActive && targetBlock.mode == outputMode && sampleInfo.dataSize > 0) {
-                    val raw = FmodBankParser.extractSampleRawBytes(sourceBankFile, targetBlock, sampleInfo)
-                        .getOrThrow()
-                    builtSamples.add(
-                        BuiltSample(
-                            name = sampleInfo.name,
-                            sampleRate = sampleInfo.sampleRate,
-                            channels = sampleInfo.channels,
-                            numFrames = sampleInfo.numSamples,
-                            loopStart = sampleInfo.loopStart,
-                            loopEnd = sampleInfo.loopEnd,
-                            encodedBytes = raw
-                        )
-                    )
-                    preservedCount++
-                } else if (targetBlock.mode.canDecodeToPcm && sampleInfo.dataSize > 0) {
-                    val raw = FmodBankParser.extractSampleRawBytes(sourceBankFile, targetBlock, sampleInfo)
-                        .getOrThrow()
+                } else if (targetBlock.mode.canDecodeToPcm && raw != null) {
                     val pcm = FsbAudioCodec.decodeToPcm16(
                         rawBytes = raw,
                         mode = targetBlock.mode,
@@ -109,25 +130,23 @@ object FmodBankRepacker {
                     ).getOrThrow()
                     val finalPcm = AudioLoudnessProcessor.processPcm16(pcm, volumeBoost)
                     val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, sampleInfo.channels, outputMode)
-                    builtSamples.add(
-                        BuiltSample(
-                            name = sampleInfo.name,
-                            sampleRate = sampleInfo.sampleRate,
-                            channels = sampleInfo.channels,
-                            numFrames = (finalPcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
-                            loopStart = sampleInfo.loopStart,
-                            loopEnd = sampleInfo.loopEnd,
-                            encodedBytes = encoded
-                        )
+                    preservedCount.incrementAndGet()
+                    BuiltSample(
+                        name = sampleInfo.name,
+                        sampleRate = sampleInfo.sampleRate,
+                        channels = sampleInfo.channels,
+                        numFrames = (finalPcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
+                        loopStart = sampleInfo.loopStart,
+                        loopEnd = sampleInfo.loopEnd,
+                        encodedBytes = encoded
                     )
-                    preservedCount++
                 } else {
-                    val decodedViaExternal = if (externalSampleDecoder != null && sampleInfo.dataSize > 0) {
-                        runCatching {
-                            val raw = FmodBankParser.extractSampleRawBytes(sourceBankFile, targetBlock, sampleInfo)
-                                .getOrThrow()
-                            externalSampleDecoder(sampleInfo, raw)
-                        }.getOrNull()
+                    val decodedViaExternal = if (raw != null) {
+                        when {
+                            session != null -> runCatching { session.decode(sampleInfo, raw) }.getOrNull()
+                            externalSampleDecoder != null -> runCatching { externalSampleDecoder(sampleInfo, raw) }.getOrNull()
+                            else -> null
+                        }
                     } else null
 
                     if (decodedViaExternal != null && decodedViaExternal.pcm.isNotEmpty()) {
@@ -138,39 +157,92 @@ object FmodBankRepacker {
                         )
                         val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
                         val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
-                        builtSamples.add(
-                            BuiltSample(
-                                name = sampleInfo.name,
-                                sampleRate = converted.sampleRate,
-                                channels = converted.channels,
-                                numFrames = converted.numFrames.toLong(),
-                                loopStart = sampleInfo.loopStart,
-                                loopEnd = sampleInfo.loopEnd,
-                                encodedBytes = encoded
-                            )
+                        preservedCount.incrementAndGet()
+                        BuiltSample(
+                            name = sampleInfo.name,
+                            sampleRate = converted.sampleRate,
+                            channels = converted.channels,
+                            numFrames = converted.numFrames.toLong(),
+                            loopStart = sampleInfo.loopStart,
+                            loopEnd = sampleInfo.loopEnd,
+                            encodedBytes = encoded
                         )
-                        preservedCount++
                     } else {
-                        // Fallback for unsupported codec unreplaced slots when rebuilding whole container
                         val ch = sampleInfo.channels.coerceAtLeast(1)
                         val silenceFrames = 256
                         val silentPcm = ShortArray(silenceFrames * ch)
                         val encoded = FsbAudioCodec.encodeFromPcm16(silentPcm, ch, outputMode)
-                        builtSamples.add(
-                            BuiltSample(
-                                name = sampleInfo.name,
-                                sampleRate = sampleInfo.sampleRate,
-                                channels = ch,
-                                numFrames = silenceFrames.toLong(),
-                                loopStart = null,
-                                loopEnd = null,
-                                encodedBytes = encoded
-                            )
+                        silenceFallbackCount.incrementAndGet()
+                        BuiltSample(
+                            name = sampleInfo.name,
+                            sampleRate = sampleInfo.sampleRate,
+                            channels = ch,
+                            numFrames = silenceFrames.toLong(),
+                            loopStart = null,
+                            loopEnd = null,
+                            encodedBytes = encoded
                         )
-                        silenceFallbackCount++
                     }
                 }
             }
+            builtArray[idx] = built
+            rawSlices[idx] = null // Free raw bytes immediately to keep RAM usage low
+
+            val done = completedCount.incrementAndGet()
+            if (done % 8 == 0 || done == totalSamples) {
+                val progress = 0.05f + 0.72f * (done.toFloat() / maxOf(1, totalSamples))
+                onProgress(progress, "多核处理槽位 $done/$totalSamples: ${sampleInfo.name}")
+            }
+        }
+
+        val shouldParallelize = totalSamples >= 12 &&
+            (volumeBoost.isActive || externalSampleDecoderFactory != null || targetBlock.mode != outputMode)
+
+        if (shouldParallelize) {
+            val workerCount = minOf(
+                4,
+                Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
+                totalSamples
+            )
+            val nextIdx = AtomicInteger(0)
+            val firstError = AtomicReference<Throwable?>(null)
+            val pool = Executors.newFixedThreadPool(workerCount)
+            try {
+                val futures = (0 until workerCount).map {
+                    pool.submit {
+                        val session = externalSampleDecoderFactory?.invoke()
+                        try {
+                            while (firstError.get() == null) {
+                                val idx = nextIdx.getAndIncrement()
+                                if (idx >= totalSamples) break
+                                processOne(idx, session)
+                            }
+                        } catch (t: Throwable) {
+                            firstError.compareAndSet(null, t)
+                        } finally {
+                            runCatching { session?.close() }
+                        }
+                    }
+                }
+                futures.forEach { it.get() }
+                firstError.get()?.let { throw it }
+            } finally {
+                pool.shutdownNow()
+            }
+        } else {
+            val session = externalSampleDecoderFactory?.invoke()
+            try {
+                for (i in 0 until totalSamples) {
+                    processOne(i, session)
+                }
+            } finally {
+                runCatching { session?.close() }
+            }
+        }
+
+        val builtSamples = ArrayList<BuiltSample>(totalSamples)
+        for (i in 0 until totalSamples) {
+            builtSamples.add(builtArray[i] ?: error("音轨 #$i 处理缺失"))
         }
 
         onProgress(0.80f, "正在组装 FSB5 容器...")
@@ -201,9 +273,9 @@ object FmodBankRepacker {
         onProgress(1.0f, "打包完成")
         BankRepackResult(
             outputFile = outputFile,
-            replacedCount = replacedCount,
-            preservedCount = preservedCount,
-            silenceFallbackCount = silenceFallbackCount,
+            replacedCount = replacedCount.get(),
+            preservedCount = preservedCount.get(),
+            silenceFallbackCount = silenceFallbackCount.get(),
             outputMode = outputMode
         )
     }
@@ -218,6 +290,7 @@ object FmodBankRepacker {
         outputFile: File,
         volumeBoost: VolumeBoostPreset,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
+        externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<Int> = runCatching {
         val initialInfo = FmodBankParser.parse(sourceBankFile).getOrThrow()
@@ -257,6 +330,7 @@ object FmodBankRepacker {
                     outputFile = stepOut,
                     volumeBoost = volumeBoost,
                     externalSampleDecoder = externalSampleDecoder,
+                    externalSampleDecoderFactory = externalSampleDecoderFactory,
                     onProgress = { subP, subMsg ->
                         onProgress(baseP + span * subP, subMsg)
                     }

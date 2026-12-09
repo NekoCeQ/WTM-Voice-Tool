@@ -15,7 +15,9 @@ import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.fmod.FmodBankRepacker
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.FsbVorbisBatchDecoder
 import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
+import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.StorageManager
@@ -343,19 +345,10 @@ class PcVoicePackAdapter(
 
             val boostedDir = File(session.stagingDir, "boosted").apply { mkdirs() }
             val boostActive = session.volumeBoost.isActive
-            val vorbisDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = if (boostActive) {
+            val vorbisDecoderFactory: (() -> SampleDecoderSession)? = if (boostActive) {
                 FsbVorbisRebuilder.ensureLoaded(context)
-                val tmpOgg = File(session.stagingDir, "pc_boost_${System.nanoTime()}.ogg")
-                val dec: (Fsb5SampleInfo, ByteArray) -> DecodedAudio? = { sampleInfo, rawBytes ->
-                    runCatching {
-                        val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sampleInfo, rawBytes).getOrThrow()
-                        tmpOgg.writeBytes(ogg)
-                        AudioDecoder.decodeFile(tmpOgg).getOrThrow()
-                    }.also {
-                        tmpOgg.delete()
-                    }.getOrNull()
-                }
-                dec
+                val factory: () -> SampleDecoderSession = { FsbVorbisBatchDecoder() }
+                factory
             } else {
                 null
             }
@@ -427,7 +420,7 @@ class PcVoicePackAdapter(
                         outputMode = Fsb5Mode.FADPCM,
                         outputFile = boostOut,
                         volumeBoost = session.volumeBoost,
-                        externalSampleDecoder = vorbisDecoder,
+                        externalSampleDecoderFactory = vorbisDecoderFactory,
                         onProgress = { subP, subMsg ->
                             onProgress(
                                 boostStart + boostSpan * subP,

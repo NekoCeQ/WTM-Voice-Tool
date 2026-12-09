@@ -109,6 +109,11 @@ object FsbVorbisRebuilder {
         return ByteBuffer.wrap(chunk.data, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
     }
 
+    internal fun getSetupPacket(sample: Fsb5SampleInfo): ByteArray? {
+        val crc = extractSetupCrc32(sample) ?: return null
+        return codebooks?.get(crc)
+    }
+
     fun hasCodebookFor(sample: Fsb5SampleInfo): Boolean {
         val crc = extractSetupCrc32(sample) ?: return false
         return codebooks?.containsKey(crc) == true
@@ -202,7 +207,7 @@ object FsbVorbisRebuilder {
         out.toByteArray()
     }
 
-    private fun buildIdentificationPacket(channels: Int, sampleRate: Int): ByteArray {
+    internal fun buildIdentificationPacket(channels: Int, sampleRate: Int): ByteArray {
         val buf = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
         buf.put(0x01.toByte())
         buf.put("vorbis".toByteArray(Charsets.US_ASCII))
@@ -230,7 +235,7 @@ object FsbVorbisRebuilder {
         return buf.array()
     }
 
-    private fun parseFsbVorbisPackets(raw: ByteArray): List<ByteArray> {
+    internal fun parseFsbVorbisPackets(raw: ByteArray): List<ByteArray> {
         val packets = ArrayList<ByteArray>()
         val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
         var pos = 0

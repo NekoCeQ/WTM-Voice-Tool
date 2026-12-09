@@ -474,7 +474,9 @@ class VoicePackRepository(
                     for ((rel, stagedFile) in stagedMap) {
                         val dest = File(newFilesDir, rel)
                         dest.parentFile?.mkdirs()
-                        stagedFile.copyTo(dest, overwrite = true)
+                        if (!stagedFile.renameTo(dest)) {
+                            stagedFile.copyTo(dest, overwrite = true)
+                        }
                         val sha = computeFileSha256(dest)
                         val parsed = FmodBankParser.parse(dest).getOrNull()
                         updatedPackFiles.add(

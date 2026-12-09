@@ -310,24 +310,30 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
 
     private data class CodecKey(val sampleRate: Int, val channels: Int, val setupCrc: Int)
 
+    private enum class DirectMode { WITH_TRAILER, NO_TRAILER, DISABLED }
+
     private var codec: MediaCodec? = null
     private var currentKey: CodecKey? = null
     private var outputSampleRate: Int = 44100
     private var outputChannels: Int = 1
-    private var directDisabled: Boolean = false
+    private var directMode: DirectMode = DirectMode.WITH_TRAILER
     private var scratch = ByteArray(32 * 1024)
     private val pcmOut = ByteArrayOutputStream(128 * 1024)
     private val bufferInfo = MediaCodec.BufferInfo()
 
     override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio? {
-        if (!directDisabled) {
-            val direct = runCatching { decodeDirect(sample, rawBytes) }.getOrNull()
-            if (direct != null && direct.pcm.isNotEmpty()) {
-                return direct
-            }
-            // If direct path threw or returned empty on this device, disable and use in-memory Ogg fallback
+        if (directMode == DirectMode.WITH_TRAILER) {
+            val res = runCatching { decodeDirect(sample, rawBytes, appendTrailer = true) }.getOrNull()
+            if (res != null && res.pcm.isNotEmpty()) return res
+            // Probe raw packet mode without 4-byte trailer on devices whose MediaCodec handles framing internally
             releaseCodec()
-            directDisabled = true
+            directMode = DirectMode.NO_TRAILER
+        }
+        if (directMode == DirectMode.NO_TRAILER) {
+            val res = runCatching { decodeDirect(sample, rawBytes, appendTrailer = false) }.getOrNull()
+            if (res != null && res.pcm.isNotEmpty()) return res
+            releaseCodec()
+            directMode = DirectMode.DISABLED
         }
         return runCatching {
             val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sample, rawBytes).getOrThrow()
@@ -335,7 +341,11 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
         }.getOrNull()
     }
 
-    private fun decodeDirect(sample: Fsb5SampleInfo, rawFsbBytes: ByteArray): DecodedAudio? {
+    private fun decodeDirect(
+        sample: Fsb5SampleInfo,
+        rawFsbBytes: ByteArray,
+        appendTrailer: Boolean
+    ): DecodedAudio? {
         val setupCrc = FsbVorbisRebuilder.extractSetupCrc32(sample) ?: return null
         val setupPacket = FsbVorbisRebuilder.getSetupPacket(sample) ?: return null
         val packets = FsbVorbisRebuilder.parseFsbVorbisPackets(rawFsbBytes)
@@ -366,14 +376,17 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
                         inBuf.clear()
                         if (pktIdx < packets.size) {
                             val pkt = packets[pktIdx]
-                            if (pkt.size + 4 > inBuf.capacity()) return null
-                            // Android SoftVorbis / C2SoftVorbisDec expects 4-byte LE int32 numPageSamples (-1) trailer
+                            val extra = if (appendTrailer) 4 else 0
+                            if (pkt.size + extra > inBuf.capacity()) return null
                             inBuf.put(pkt)
-                            inBuf.put(0xFF.toByte())
-                            inBuf.put(0xFF.toByte())
-                            inBuf.put(0xFF.toByte())
-                            inBuf.put(0xFF.toByte())
-                            dec.queueInputBuffer(inIdx, 0, pkt.size + 4, pktIdx * 1000L, 0)
+                            if (appendTrailer) {
+                                // Android C2SoftVorbisDec / SoftVorbis 4-byte LE int32 numPageSamples (-1) trailer
+                                inBuf.put(0xFF.toByte())
+                                inBuf.put(0xFF.toByte())
+                                inBuf.put(0xFF.toByte())
+                                inBuf.put(0xFF.toByte())
+                            }
+                            dec.queueInputBuffer(inIdx, 0, pkt.size + extra, pktIdx * 1000L, 0)
                             pktIdx++
                         } else {
                             dec.queueInputBuffer(inIdx, 0, 0, pktIdx * 1000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)

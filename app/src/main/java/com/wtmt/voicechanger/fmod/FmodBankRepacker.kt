@@ -192,18 +192,19 @@ object FmodBankRepacker {
             rawSlices[idx] = null // Free raw bytes immediately to keep RAM usage low
 
             val done = completedCount.incrementAndGet()
-            if (done % 8 == 0 || done == totalSamples) {
+            val progressStep = maxOf(8, totalSamples / 100)
+            if (done % progressStep == 0 || done == totalSamples) {
                 val progress = 0.05f + 0.72f * (done.toFloat() / maxOf(1, totalSamples))
                 onProgress(progress, "多核处理槽位 $done/$totalSamples: ${sampleInfo.name}")
             }
         }
 
-        val shouldParallelize = totalSamples >= 12 &&
+        val shouldParallelize = totalSamples >= 8 &&
             (volumeBoost.isActive || externalSampleDecoderFactory != null || targetBlock.mode != outputMode)
 
         if (shouldParallelize) {
             val workerCount = minOf(
-                4,
+                6,
                 Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
                 totalSamples
             )

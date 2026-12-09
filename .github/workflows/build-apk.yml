@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build & Release Android APK
 
 on:
   push:
@@ -7,18 +7,60 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: '强制发布/更新当前版本的 GitHub Release'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Test & Build APK
+    name: Test, Build & Release APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Extract App Version & Release Eligibility
+        id: meta
+        shell: bash
+        run: |
+          APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          if [ -z "$APP_VERSION" ]; then
+            echo "Failed to extract versionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF#refs/tags/}"
+            SHOULD_RELEASE="true"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${{ inputs.publish_release }}" = "true" ]; then
+            RELEASE_TAG="v${APP_VERSION}"
+            SHOULD_RELEASE="true"
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_REF}" == "refs/heads/master" ]]; then
+            RELEASE_TAG="v${APP_VERSION}"
+            EXISTING_TAG=$(git ls-remote --tags origin "refs/tags/${RELEASE_TAG}" || true)
+            if [ -z "$EXISTING_TAG" ]; then
+              SHOULD_RELEASE="true"
+            else
+              SHOULD_RELEASE="false"
+            fi
+          else
+            RELEASE_TAG="v${APP_VERSION}"
+            SHOULD_RELEASE="false"
+          fi
+
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "APP_CODE=${APP_CODE}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Detected version: v${APP_VERSION} (code ${APP_CODE}) | tag=${RELEASE_TAG} | should_release=${SHOULD_RELEASE}"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -87,24 +129,67 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug assembleRelease --stacktrace
 
-      - name: Rename APKs with Version & Run Number
+      - name: Package APKs & Generate SHA-256 Checksums
         shell: bash
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/WTMVoiceTool-debug-${GITHUB_RUN_NUMBER}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "dist/WTMVoiceTool-release-${GITHUB_RUN_NUMBER}.apk"
-          ls -lh dist/
+          RELEASE_APK="WTMVoiceTool-v${APP_VERSION}-release.apk"
+          DEBUG_APK="WTMVoiceTool-v${APP_VERSION}-debug.apk"
 
-      - name: Upload APK Artifacts
+          cp app/build/outputs/apk/release/app-release.apk "dist/${RELEASE_APK}"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/${DEBUG_APK}"
+
+          (
+            cd dist
+            sha256sum "${RELEASE_APK}" "${DEBUG_APK}" > SHA256SUMS.txt
+          )
+
+          RELEASE_SHA=$(awk -v f="${RELEASE_APK}" '$2 == f {print $1}' dist/SHA256SUMS.txt)
+          DEBUG_SHA=$(awk -v f="${DEBUG_APK}" '$2 == f {print $1}' dist/SHA256SUMS.txt)
+          RELEASE_SIZE=$(du -h "dist/${RELEASE_APK}" | cut -f1)
+          DEBUG_SIZE=$(du -h "dist/${DEBUG_APK}" | cut -f1)
+
+          cat <<EOF > dist/release-body.md
+          ## WTMVoiceTool ${RELEASE_TAG} (Build ${APP_CODE})
+
+          > 推荐使用正式版 \`${RELEASE_APK}\`（正式签名，可直接覆盖升级）。
+
+          ### 文件校验 (SHA-256)
+
+          | 文件名 | 大小 | SHA-256 |
+          | :--- | :--- | :--- |
+          | \`${RELEASE_APK}\` | ${RELEASE_SIZE} | \`${RELEASE_SHA}\` |
+          | \`${DEBUG_APK}\` | ${DEBUG_SIZE} | \`${DEBUG_SHA}\` |
+
+          可使用附件中的 \`SHA256SUMS.txt\` 校验安装包完整性：
+          \`\`\`bash
+          sha256sum -c SHA256SUMS.txt
+          \`\`\`
+
+          ---
+          EOF
+
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload APK & Checksum Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: WTMVoiceTool-APKs-${{ github.run_number }}
-          path: dist/*.apk
+          name: WTMVoiceTool-v${{ env.APP_VERSION }}-build-${{ github.run_number }}
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
           retention-days: 30
 
-      - name: Create GitHub Release (on tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release with SHA-256
+        if: steps.meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.apk
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: WTMVoiceTool ${{ env.RELEASE_TAG }}
+          body_path: dist/release-body.md
           generate_release_notes: true
+          make_latest: true
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt

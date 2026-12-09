@@ -505,7 +505,12 @@ class MainActivity : ComponentActivity() {
                 }
 
                 busyTask?.let { task ->
-                    BusyOverlayDialog(task = task)
+                    BusyOverlayDialog(
+                        task = task,
+                        onCancel = if (task.cancellable) {
+                            { viewModel.cancelCurrentTask() }
+                        } else null
+                    )
                 }
 
                 if (showGuideSheet) {

@@ -45,6 +45,7 @@ import com.wtmt.voicechanger.update.AppReleaseInfo
 import com.wtmt.voicechanger.update.UpdateCheckOutcome
 import com.wtmt.voicechanger.update.UpdateChecker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -55,6 +56,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class AppTab(val label: String) {
     HOME("首页"),
@@ -76,7 +79,8 @@ data class SmartZipPrompt(
 data class BusyTask(
     val title: String,
     val message: String,
-    val progress: Float = -1f
+    val progress: Float = -1f,
+    val cancellable: Boolean = false
 )
 
 data class UpdateUiState(
@@ -146,6 +150,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _busyTask = MutableStateFlow<BusyTask?>(null)
     val busyTask: StateFlow<BusyTask?> = _busyTask.asStateFlow()
+
+    @Volatile
+    private var activeCancelFlag: AtomicBoolean? = null
+    private var activeCancellableJob: Job? = null
+
+    fun cancelCurrentTask() {
+        activeCancelFlag?.set(true)
+        activeCancellableJob?.cancel()
+        activeCancelFlag = null
+        activeCancellableJob = null
+        _busyTask.value = null
+        toast("已终止当前任务")
+    }
 
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
@@ -643,8 +660,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("请选择需要增强的音量档位")
             return
         }
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f)
+        val cancelFlag = AtomicBoolean(false)
+        activeCancelFlag = cancelFlag
+        activeCancellableJob = viewModelScope.launch {
+            _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f, cancellable = true)
             val res = withContext(Dispatchers.IO) {
                 FsbVorbisRebuilder.ensureLoaded(app)
                 repository.boostVoicePackVolume(
@@ -653,18 +672,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     overwriteExisting = overwriteExisting,
                     newPackName = newPackName,
                     externalSampleDecoderFactory = { FsbVorbisBatchDecoder() },
+                    isCancelled = { cancelFlag.get() },
                     onProgress = { p, msg ->
-                        _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", msg, p)
+                        if (!cancelFlag.get()) {
+                            _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", msg, p, cancellable = true)
+                        }
                     }
                 )
             }
-            _busyTask.value = null
+            if (activeCancelFlag === cancelFlag) {
+                activeCancelFlag = null
+                activeCancellableJob = null
+                _busyTask.value = null
+            }
+            if (cancelFlag.get()) return@launch
             res.onSuccess { boostedPack ->
                 configStore.update { it.copy(selectedPackId = boostedPack.id) }
                 val modeTip = if (overwriteExisting) "已覆盖原语音包" else "已另存为新语音包并设为当前选中"
                 toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
             }.onFailure { e ->
-                toast("音量增强失败: ${e.message ?: "未知错误"}")
+                if (e !is CancellationException) {
+                    toast("音量增强失败: ${e.message ?: "未知错误"}")
+                }
             }
         }
     }
@@ -764,12 +793,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun buildAdaptedMobilePack(packName: String, author: String) {
         val session = _pcSession.value ?: return
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("生成手游语音包", "正在转换并写入语音包库...", 0f)
-            val res = pcAdapter.buildMobilePack(session, packName, author) { p, msg ->
-                _busyTask.value = BusyTask("生成手游语音包", msg, p)
+        val cancelFlag = AtomicBoolean(false)
+        activeCancelFlag = cancelFlag
+        activeCancellableJob = viewModelScope.launch {
+            _busyTask.value = BusyTask("生成手游语音包", "正在转换并写入语音包库...", 0f, cancellable = true)
+            val res = pcAdapter.buildMobilePack(
+                session = session,
+                packName = packName,
+                author = author,
+                isCancelled = { cancelFlag.get() }
+            ) { p, msg ->
+                if (!cancelFlag.get()) {
+                    _busyTask.value = BusyTask("生成手游语音包", msg, p, cancellable = true)
+                }
             }
-            _busyTask.value = null
+            if (activeCancelFlag === cancelFlag) {
+                activeCancelFlag = null
+                activeCancellableJob = null
+                _busyTask.value = null
+            }
+            if (cancelFlag.get()) return@launch
             res.onSuccess { pack ->
                 pcAdapter.disposeSession(session)
                 _pcSession.value = null
@@ -778,7 +821,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val summary = pack.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                 toast("已生成「${pack.name}」$summary")
             }.onFailure { e ->
-                toast("生成失败: ${e.message}")
+                if (e !is CancellationException) {
+                    toast("生成失败: ${e.message}")
+                }
             }
         }
     }
@@ -1131,8 +1176,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         previewPlayer.stop()
         _studioState.value = state.copy(playingSlotIndex = null)
 
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f)
+        val cancelFlag = AtomicBoolean(false)
+        activeCancelFlag = cancelFlag
+        activeCancellableJob = viewModelScope.launch {
+            _busyTask.value = BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f, cancellable = true)
             val repackRes = withContext(Dispatchers.IO) {
                 val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
                 val replacementAudioMap = state.replacements.mapValues { it.value.audio }
@@ -1153,10 +1200,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     outputFile = outTmp,
                     volumeBoost = state.volumeBoost,
                     externalSampleDecoderFactory = vorbisDecoderFactory,
+                    isCancelled = { cancelFlag.get() },
                     onProgress = { p, msg ->
-                        _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f)
+                        if (!cancelFlag.get()) {
+                            _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f, cancellable = true)
+                        }
                     }
-                )
+                ).also { r ->
+                    if (r.isFailure) outTmp.delete()
+                }
+            }
+
+            if (cancelFlag.get()) {
+                repackRes.getOrNull()?.outputFile?.delete()
+                if (activeCancelFlag === cancelFlag) {
+                    activeCancelFlag = null
+                    activeCancellableJob = null
+                    _busyTask.value = null
+                }
+                return@launch
             }
 
             repackRes.onSuccess { result ->
@@ -1169,11 +1231,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sourceType = PackSourceType.CUSTOM_STUDIO,
                     stagedMap = mapOf(cleanTarget to result.outputFile),
                     onProgress = { p, msg ->
-                        _busyTask.value = BusyTask("保存到语音包库", msg, 0.85f + p * 0.15f)
+                        if (!cancelFlag.get()) {
+                            _busyTask.value = BusyTask("保存到语音包库", msg, 0.85f + p * 0.15f, cancellable = false)
+                        }
                     }
                 )
                 result.outputFile.delete()
-                _busyTask.value = null
+                if (activeCancelFlag === cancelFlag) {
+                    activeCancelFlag = null
+                    activeCancellableJob = null
+                    _busyTask.value = null
+                }
                 saveRes.onSuccess { pack ->
                     configStore.update { it.copy(selectedPackId = pack.id) }
                     _selectedTab.value = AppTab.HOME
@@ -1185,8 +1253,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     toast("保存失败: ${e.message}")
                 }
             }.onFailure { e ->
-                _busyTask.value = null
-                toast("重打包失败: ${e.message}")
+                if (activeCancelFlag === cancelFlag) {
+                    activeCancelFlag = null
+                    activeCancellableJob = null
+                    _busyTask.value = null
+                }
+                if (e !is CancellationException) {
+                    toast("重打包失败: ${e.message}")
+                }
             }
         }
     }

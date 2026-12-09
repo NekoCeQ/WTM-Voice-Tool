@@ -29,6 +29,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -399,6 +400,7 @@ class VoicePackRepository(
         newPackName: String? = null,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
+        isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<VoicePack> = withContext(Dispatchers.IO) {
         runCatching {
@@ -414,6 +416,7 @@ class VoicePackRepository(
                 var boostedBanks = 0
 
                 pack.files.forEachIndexed { idx, pf ->
+                    if (isCancelled()) throw CancellationException("用户已终止音量增强")
                     val safeRel = PathSafetyGuard.sanitizeRelativePath(pf.relativePath)
                         ?: error("安全拦截：语音包条目路径非法 (${pf.relativePath})")
                     val srcFile = getPackFile(pack.id, safeRel)
@@ -434,6 +437,7 @@ class VoicePackRepository(
                             volumeBoost = preset,
                             externalSampleDecoder = externalSampleDecoder,
                             externalSampleDecoderFactory = externalSampleDecoderFactory,
+                            isCancelled = isCancelled,
                             onProgress = { subP, subMsg ->
                                 onProgress(
                                     baseP * 0.85f + span * subP,
@@ -449,6 +453,7 @@ class VoicePackRepository(
                     stagedMap[safeRel] = outFile
                 }
 
+                if (isCancelled()) throw CancellationException("用户已终止音量增强")
                 require(totalBoostedTracks > 0) {
                     "该语音包中没有可增强的 FMOD 音频轨道"
                 }

@@ -6,6 +6,7 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -50,6 +51,7 @@ object FmodBankRepacker {
         volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
+        isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankRepackResult> = runCatching {
         require(outputMode == Fsb5Mode.PCM16 || outputMode == Fsb5Mode.FADPCM) {
@@ -88,6 +90,7 @@ object FmodBankRepacker {
         val completedCount = AtomicInteger(0)
 
         fun processOne(idx: Int, session: SampleDecoderSession?) {
+            if (isCancelled()) throw CancellationException("操作已终止")
             val sampleInfo = targetBlock.samples[idx]
             val customAudio = replacements[sampleInfo.index]
             val built: BuiltSample = if (customAudio != null) {
@@ -212,7 +215,7 @@ object FmodBankRepacker {
                     pool.submit {
                         val session = externalSampleDecoderFactory?.invoke()
                         try {
-                            while (firstError.get() == null) {
+                            while (firstError.get() == null && !isCancelled()) {
                                 val idx = nextIdx.getAndIncrement()
                                 if (idx >= totalSamples) break
                                 processOne(idx, session)
@@ -225,6 +228,7 @@ object FmodBankRepacker {
                     }
                 }
                 futures.forEach { it.get() }
+                if (isCancelled()) throw CancellationException("操作已终止")
                 firstError.get()?.let { throw it }
             } finally {
                 pool.shutdownNow()
@@ -233,12 +237,14 @@ object FmodBankRepacker {
             val session = externalSampleDecoderFactory?.invoke()
             try {
                 for (i in 0 until totalSamples) {
+                    if (isCancelled()) throw CancellationException("操作已终止")
                     processOne(i, session)
                 }
             } finally {
                 runCatching { session?.close() }
             }
         }
+        if (isCancelled()) throw CancellationException("操作已终止")
 
         val builtSamples = ArrayList<BuiltSample>(totalSamples)
         for (i in 0 until totalSamples) {
@@ -291,6 +297,7 @@ object FmodBankRepacker {
         volumeBoost: VolumeBoostPreset,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
+        isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<Int> = runCatching {
         val initialInfo = FmodBankParser.parse(sourceBankFile).getOrThrow()
@@ -310,6 +317,7 @@ object FmodBankRepacker {
 
         try {
             blockIndices.forEachIndexed { pos, blkIdx ->
+                if (isCancelled()) throw CancellationException("操作已终止")
                 val isLast = pos == blockIndices.lastIndex
                 val stepOut = if (isLast) {
                     outputFile
@@ -331,6 +339,7 @@ object FmodBankRepacker {
                     volumeBoost = volumeBoost,
                     externalSampleDecoder = externalSampleDecoder,
                     externalSampleDecoderFactory = externalSampleDecoderFactory,
+                    isCancelled = isCancelled,
                     onProgress = { subP, subMsg ->
                         onProgress(baseP + span * subP, subMsg)
                     }

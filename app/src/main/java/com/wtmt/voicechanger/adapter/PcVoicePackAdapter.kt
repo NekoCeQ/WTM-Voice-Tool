@@ -27,6 +27,7 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.zip.ZipInputStream
 
 enum class LanguageTarget(val label: String, val code: String?) {
@@ -332,6 +333,7 @@ class PcVoicePackAdapter(
         session: PcAdaptSession,
         packName: String,
         author: String = "PC 端游适配",
+        isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<VoicePack> = withContext(Dispatchers.IO) {
         runCatching {
@@ -361,6 +363,7 @@ class PcVoicePackAdapter(
             var boostedTracksCount = 0
 
             enabledItems.forEachIndexed { idx, item ->
+                if (isCancelled()) throw CancellationException("用户已终止生成")
                 val target = item.targetRelativePath.replace('\\', '/').trimStart('/')
                 val baseP = 0.05f + 0.70f * (idx.toFloat() / enabledItems.size)
                 val stepSpan = 0.70f / enabledItems.size
@@ -421,6 +424,7 @@ class PcVoicePackAdapter(
                         outputFile = boostOut,
                         volumeBoost = session.volumeBoost,
                         externalSampleDecoderFactory = vorbisDecoderFactory,
+                        isCancelled = isCancelled,
                         onProgress = { subP, subMsg ->
                             onProgress(
                                 boostStart + boostSpan * subP,
@@ -437,6 +441,7 @@ class PcVoicePackAdapter(
                 stagedMap[target] = producedFile
             }
 
+            if (isCancelled()) throw CancellationException("用户已终止生成")
             val baseDesc = when {
                 transplantedBanks > 0 && rawCopiedBanks == 0 ->
                     "PC 端游无损音轨移植 · 匹配 $totalMatchedTracks/$totalMobileSlots 条语音（保留手游原版 Bank GUID 与索引）"

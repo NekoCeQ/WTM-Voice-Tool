@@ -134,6 +134,33 @@ fun PcAdapterScreen(
                         lineHeight = 20.sp
                     )
 
+                    GlassCard(
+                        borderColor = WtmColors.TechYellow.copy(alpha = 0.35f),
+                        containerColor = WtmColors.BgDark,
+                        shape = ObsidianShapes.ButtonCompact
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = WtmColors.TechYellow,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "提醒：PC 适配为本工具提供的跨端移植功能，与端游语音包原作者无关。如遇无法导入、部分语音无声或兼容异常，请在本工具 GitHub Issues 反馈，切勿因此打扰端游语音包原作者。",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                    }
+
                     if (!isStorageReady) {
                         GlassCard(
                             borderColor = WtmColors.AlertCrimson.copy(alpha = 0.5f),
@@ -306,6 +333,13 @@ fun PcAdapterScreen(
                                 }
                             }
                         }
+
+                        Text(
+                            text = "提醒：跨端移植兼容问题与端游原作者无关，如遇导入异常或无声请在本工具仓库反馈，请勿打扰端游语音包原作者。",
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = WtmColors.TextMuted
+                        )
                     }
                 }
             }

@@ -57,6 +57,7 @@
 - 支持导入 **`.zip` 压缩包**、**单个/多个 `.bank` 文件** 或 **整个文件夹**，自动剥离 `sound/mod/` 等冗余层级并内置 Zip Slip 安全防护。
 - **智能端游识别**：导入 `.zip` 时自动扫描包内特征（如 `sound/mod/`、`config.blk`、端游命名规则），识别为 PC 端游包时自动弹出底部抽屉一键引导至「PC 适配」。
 - **原版保险箱与防混包切换**：首次替换自动校验 SHA-256 并备份原版；切换不同语音包时自动清理上一套包的残留文件，随时支持一键完整还原原版。
+- **语音包音量增强**：部分社区或端游语音包在游戏内将车组语音调至 100% 后外放或佩戴耳机仍偏小，可在语音包菜单（以及 PC 适配、自制工坊）中一键使用**智能响度均衡**或 **+3 / +6 / +9 / +12 dB** 增益并防止破音，支持另存为新语音包或覆盖当前包。
 - **独立游戏文件浏览器**：按「全部 / 仅 `.bank` / 已替换 / 原版」筛选查看手机 `/files/sound/` 目录实时状态，支持单文件提取分享或直接送入自制工坊。
 
 ### 4. PC 端游语音包无损音轨移植
@@ -156,6 +157,7 @@ app/src/main/
     │   ├── FmodBankParser.kt          # .bank / .fsb 二进制解析器
     │   ├── FsbAudioCodec.kt           # 纯 Kotlin FADPCM / PCM16 / IMA-ADPCM 编解码与 WAV 封装
     │   ├── FsbVorbisRebuilder.kt      # FSB5 Vorbis 码本查表与标准 Ogg Vorbis 实时重建器
+    │   ├── AudioLoudnessProcessor.kt  # 语音响度均衡、多档音量增益与防破音限幅
     │   ├── AudioDecoder.kt            # Android MediaCodec 通用音频解码与重采样
     │   └── FmodBankRepacker.kt        # FSB5 重建、无损音轨移植与 .bank 重打包器
     ├── service/

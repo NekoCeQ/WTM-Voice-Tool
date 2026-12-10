@@ -154,7 +154,7 @@ fun PcAdapterScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "提醒：PC 适配为本工具提供的跨端移植功能，与端游语音包原作者无关。如遇无法导入、部分语音无声或兼容异常，请在本工具 GitHub Issues 反馈，切勿因此打扰端游语音包原作者。",
+                                text = "提醒：PC 适配为跨端移植功能，不保证每一个端游语音包都能成功导入并正常使用，可能会出现语音缺失、不生效等兼容问题；相关问题与端游原作者无关，请在本工具 GitHub Issues 反馈，切勿因此打扰端游语音包原作者。",
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.5.sp,
                                 color = WtmColors.TextSecondary
@@ -447,7 +447,7 @@ fun PcAdapterScreen(
                         }
 
                         Text(
-                            text = "提醒：跨端移植兼容问题与端游原作者无关，如遇导入异常或无声请在本工具仓库反馈，请勿打扰端游语音包原作者。",
+                            text = "提醒：不保证每一个端游语音包都能成功导入并正常使用，可能出现语音缺失或不生效；跨端移植兼容问题与端游原作者无关，请在本工具仓库反馈，切勿打扰端游语音包原作者。",
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
                             color = WtmColors.TextMuted

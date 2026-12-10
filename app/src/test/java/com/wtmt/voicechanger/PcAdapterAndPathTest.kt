@@ -1,9 +1,15 @@
 package com.wtmt.voicechanger
 
+import com.wtmt.voicechanger.adapter.BankMappingItem
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.VoicePackRepository
+import com.wtmt.voicechanger.fmod.FmodBankInfo
+import com.wtmt.voicechanger.fmod.Fsb5ContainerInfo
+import com.wtmt.voicechanger.fmod.Fsb5Mode
+import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.SndhOffsetMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -188,5 +194,97 @@ class PcAdapterAndPathTest {
                 hasScannedGameDir = true
             )
         )
+    }
+
+    @Test
+    fun deduplicatesCollidingTargetsPreferringRichestVoiceBank() {
+        fun fakeBank(name: String, sampleNames: List<String>): FmodBankInfo {
+            val samples = sampleNames.mapIndexed { idx, sName ->
+                Fsb5SampleInfo(
+                    index = idx,
+                    name = sName,
+                    sampleRate = 44100,
+                    channels = 1,
+                    numSamples = 44100,
+                    dataOffsetInFsbData = 0L,
+                    dataSize = 1024L
+                )
+            }
+            val blocks = if (samples.isEmpty()) emptyList() else listOf(
+                Fsb5ContainerInfo(
+                    blockIndex = 0,
+                    fileOffset = 0L,
+                    totalSize = 1024L,
+                    version = 1,
+                    baseHeaderSize = 60,
+                    mode = Fsb5Mode.VORBIS,
+                    numSamples = samples.size,
+                    sampleHeaderSize = 16L,
+                    nameTableSize = 32L,
+                    dataSize = 1024L,
+                    dataFileOffset = 108L,
+                    hashBytes = ByteArray(16),
+                    samples = samples
+                )
+            )
+            return FmodBankInfo(
+                fileName = name,
+                fileSize = 4096L,
+                isRiffFev = true,
+                fmodVersion = 142,
+                compatVersion = 1,
+                chunks = emptyList(),
+                sndhMode = SndhOffsetMode.NONE,
+                sndhHeaderValue = null,
+                sndhEntries = emptyList(),
+                fsb5Blocks = blocks
+            )
+        }
+
+        val target = "_crew_dialogs_ground_new_zh.assets.bank"
+        val items = listOf(
+            BankMappingItem(
+                id = "de",
+                sourceRelativePath = "_crew_dialogs_ground_de.assets.bank",
+                sourceFile = File("_crew_dialogs_ground_de.assets.bank"),
+                targetRelativePath = target,
+                confidence = MatchConfidence.LANGUAGE_REMAPPED,
+                bankInfo = fakeBank("_crew_dialogs_ground_de.assets.bank", List(1502) { "voice_message_$it" }),
+                enabled = true
+            ),
+            BankMappingItem(
+                id = "ru",
+                sourceRelativePath = "_crew_dialogs_ground_ru.assets.bank",
+                sourceFile = File("_crew_dialogs_ground_ru.assets.bank"),
+                targetRelativePath = target,
+                confidence = MatchConfidence.LANGUAGE_REMAPPED,
+                bankInfo = fakeBank("_crew_dialogs_ground_ru.assets.bank", List(1242) { "voice_message_$it" }),
+                enabled = true
+            ),
+            BankMappingItem(
+                id = "aux",
+                sourceRelativePath = "crew_dialogs_ground.assets.bank",
+                sourceFile = File("crew_dialogs_ground.assets.bank"),
+                targetRelativePath = target,
+                confidence = MatchConfidence.LANGUAGE_REMAPPED,
+                bankInfo = fakeBank("crew_dialogs_ground.assets.bank", List(113) { "Koleda_Voice_$it" }),
+                enabled = true
+            ),
+            BankMappingItem(
+                id = "zh_empty",
+                sourceRelativePath = "_crew_dialogs_ground_zh.assets.bank",
+                sourceFile = File("_crew_dialogs_ground_zh.assets.bank"),
+                targetRelativePath = target,
+                confidence = MatchConfidence.NORMALIZED,
+                bankInfo = fakeBank("_crew_dialogs_ground_zh.assets.bank", emptyList()),
+                enabled = true
+            )
+        )
+
+        val deduped = PcVoicePackAdapter.deduplicateTargetCollisions(items).associateBy { it.id }
+        assertTrue(deduped.getValue("de").enabled)
+        assertFalse(deduped.getValue("ru").enabled)
+        assertFalse(deduped.getValue("aux").enabled)
+        assertFalse(deduped.getValue("zh_empty").enabled)
     }
 }

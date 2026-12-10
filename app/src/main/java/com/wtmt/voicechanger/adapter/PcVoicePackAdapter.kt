@@ -231,7 +231,7 @@ class PcVoicePackAdapter(
         languageTarget: LanguageTarget
     ): PcAdaptSession {
         val gameBanks = fetchInstalledGameBankNames()
-        val items = extracted.map { (srcRel, file) ->
+        val rawItems = extracted.map { (srcRel, file) ->
             val bankInfo = FmodBankParser.parse(file).getOrNull()
             buildMappingItem(
                 srcRel = srcRel,
@@ -240,8 +240,10 @@ class PcVoicePackAdapter(
                 gameBanks = gameBanks,
                 languageTarget = languageTarget
             )
-        }.sortedWith(
+        }
+        val items = deduplicateTargetCollisions(rawItems).sortedWith(
             compareByDescending<BankMappingItem> { it.enabled }
+                .thenByDescending { (it.bankInfo?.totalSubsounds ?: 0) > 0 }
                 .thenBy { it.sourceRelativePath.lowercase() }
         )
 
@@ -256,7 +258,7 @@ class PcVoicePackAdapter(
     }
 
     fun rematchSession(session: PcAdaptSession, newTarget: LanguageTarget): PcAdaptSession {
-        val rematched = session.items.map { item ->
+        val rawRematched = session.items.map { item ->
             buildMappingItem(
                 srcRel = item.sourceRelativePath,
                 file = item.sourceFile,
@@ -265,8 +267,10 @@ class PcVoicePackAdapter(
                 languageTarget = newTarget,
                 existingId = item.id
             )
-        }.sortedWith(
+        }
+        val rematched = deduplicateTargetCollisions(rawRematched).sortedWith(
             compareByDescending<BankMappingItem> { it.enabled }
+                .thenByDescending { (it.bankInfo?.totalSubsounds ?: 0) > 0 }
                 .thenBy { it.sourceRelativePath.lowercase() }
         )
         return session.copy(items = rematched, languageTarget = newTarget)
@@ -282,15 +286,15 @@ class PcVoicePackAdapter(
     ): BankMappingItem {
         val match = matchPcBankFilename(file.name, gameBanks, languageTarget)
         val isMasterBank = file.name.lowercase().startsWith("masterbank")
-        val isMetadataOnlyStub = bankInfo != null &&
+        val isAssetsBank = file.name.lowercase().endsWith(".assets.bank")
+        val isEmptyAudioBank = bankInfo != null &&
             bankInfo.isRiffFev &&
-            bankInfo.totalSubsounds == 0 &&
-            !file.name.lowercase().endsWith(".assets.bank")
+            bankInfo.totalSubsounds == 0
         val isUnmatchedInKnownGameDir = gameBanks.isNotEmpty() && match.confidence == MatchConfidence.UNMATCHED
         val autoEnabled = shouldAutoEnableMapping(
             sourceFileName = file.name,
             isValidFmodFile = bankInfo?.isValidFmodFile != false,
-            isMetadataOnlyStub = isMetadataOnlyStub,
+            isMetadataOnlyStub = isEmptyAudioBank,
             confidence = match.confidence,
             hasScannedGameDir = gameBanks.isNotEmpty()
         )
@@ -301,15 +305,17 @@ class PcVoicePackAdapter(
             }
             if (isMasterBank) {
                 append("端游 masterbank 与手游事件图不兼容，已自动取消勾选; ")
-            } else if (isMetadataOnlyStub) {
+            } else if (isEmptyAudioBank && isAssetsBank) {
+                append("空占位文件（0 条音频），已自动跳过，避免覆盖手游原版导致无声; ")
+            } else if (isEmptyAudioBank) {
                 append("仅 PC 事件元数据（无音轨），手游须保留原版 .bank 索引，已自动取消勾选; ")
             } else if (isUnmatchedInKnownGameDir) {
                 append("手游 sound 目录无对应文件，已自动跳过（如需强行保留或改名映射可手动勾选）")
             }
-            if (!isUnmatchedInKnownGameDir && match.note.isNotBlank()) {
+            if (!isUnmatchedInKnownGameDir && !isEmptyAudioBank && match.note.isNotBlank()) {
                 append(match.note)
             }
-            if (!isMasterBank && !isMetadataOnlyStub && (bankInfo?.totalSubsounds ?: 0) > 0 &&
+            if (!isMasterBank && !isEmptyAudioBank && (bankInfo?.totalSubsounds ?: 0) > 0 &&
                 match.confidence != MatchConfidence.UNMATCHED
             ) {
                 if (isNotEmpty()) append(" · ")
@@ -356,10 +362,13 @@ class PcVoicePackAdapter(
             }
 
             val stagedMap = linkedMapOf<String, File>()
+            val stagedMatchScore = mutableMapOf<String, Int>()
             var transplantedBanks = 0
             var totalMatchedTracks = 0
             var totalMobileSlots = 0
             var rawCopiedBanks = 0
+            var zeroMatchSkippedBanks = 0
+            var emptySkippedBanks = 0
             var boostedTracksCount = 0
 
             enabledItems.forEachIndexed { idx, item ->
@@ -370,21 +379,23 @@ class PcVoicePackAdapter(
                 val transplantSpan = if (boostActive) stepSpan * 0.35f else stepSpan
 
                 val hasAudioTracks = (item.bankInfo?.totalSubsounds ?: 0) > 0
-                val templateFile: File? = if (hasAudioTracks) {
-                    resolveMobileTemplateBank(
-                        targetRelativePath = target,
-                        provider = provider,
-                        soundRoot = soundRoot,
-                        cacheDir = templateCacheDir
-                    )
-                } else {
-                    null
+                if (!hasAudioTracks) {
+                    emptySkippedBanks++
+                    return@forEachIndexed
                 }
 
-                var producedFile: File = item.sourceFile
-                if (templateFile != null && hasAudioTracks) {
+                val templateFile: File? = resolveMobileTemplateBank(
+                    targetRelativePath = target,
+                    provider = provider,
+                    soundRoot = soundRoot,
+                    cacheDir = templateCacheDir
+                )
+
+                var producedFile: File? = item.sourceFile
+                var matchScore = 0
+                if (templateFile != null) {
                     onProgress(baseP, "正在无损移植 ${target.substringAfterLast('/')}...")
-                    val outBank = File(transplantedDir, target)
+                    val outBank = File(transplantedDir, "${idx}_${target.replace('/', '_')}")
                     val transplantRes = FmodBankRepacker.transplantMatchingSamples(
                         mobileTemplateFile = templateFile,
                         pcSourceFile = item.sourceFile,
@@ -398,28 +409,37 @@ class PcVoicePackAdapter(
                         val tr = transplantRes.getOrThrow()
                         if (tr.matchedCount > 0) {
                             producedFile = outBank
+                            matchScore = tr.matchedCount
                             transplantedBanks++
                             totalMatchedTracks += tr.matchedCount
                             totalMobileSlots += tr.totalMobileSlots
                         } else {
-                            // No matching track names found in target template; fallback to source file
-                            rawCopiedBanks++
+                            // 0 matching track names against mobile template: copying raw PC bank would silence the game
+                            producedFile = null
+                            zeroMatchSkippedBanks++
                         }
                     } else {
-                        // Fallback if template cannot be parsed as FMOD FSB5
+                        // Fallback only if template itself could not be parsed as FMOD FSB5
                         rawCopiedBanks++
                     }
                 } else {
                     rawCopiedBanks++
                 }
 
-                if (boostActive && hasAudioTracks) {
-                    val boostOut = File(boostedDir, target)
+                val candidateFile = producedFile ?: return@forEachIndexed
+                val existingScore = stagedMatchScore[target]
+                if (existingScore != null && matchScore < existingScore) {
+                    return@forEachIndexed
+                }
+
+                var finalFile = candidateFile
+                if (boostActive) {
+                    val boostOut = File(boostedDir, "${idx}_${target.replace('/', '_')}")
                     boostOut.parentFile?.mkdirs()
                     val boostStart = baseP + transplantSpan
                     val boostSpan = stepSpan - transplantSpan
                     val boostedCount = FmodBankRepacker.repackAllAudioBlocks(
-                        sourceBankFile = producedFile,
+                        sourceBankFile = finalFile,
                         outputMode = Fsb5Mode.FADPCM,
                         outputFile = boostOut,
                         volumeBoost = session.volumeBoost,
@@ -433,15 +453,30 @@ class PcVoicePackAdapter(
                         }
                     ).getOrThrow()
                     if (boostedCount > 0 && boostOut.exists()) {
-                        producedFile = boostOut
+                        finalFile = boostOut
                         boostedTracksCount += boostedCount
                     }
                 }
 
-                stagedMap[target] = producedFile
+                stagedMap[target] = finalFile
+                stagedMatchScore[target] = matchScore
             }
 
             if (isCancelled()) throw CancellationException("用户已终止生成")
+            require(stagedMap.isNotEmpty()) {
+                when {
+                    zeroMatchSkippedBanks > 0 ->
+                        "所选 Bank 与手游原版音轨名均无匹配（已拦截空替换），请勾选包含车组语音的语言文件（如 _de / _en / _ru / _zh）"
+                    emptySkippedBanks > 0 ->
+                        "所选 Bank 均为 0 音频空占位文件，请改勾选包含实际音轨的语言文件"
+                    else -> "未能生成有效的手游 .bank 文件"
+                }
+            }
+
+            val skippedHint = buildList {
+                if (zeroMatchSkippedBanks > 0) add("跳过 $zeroMatchSkippedBanks 个无匹配音轨文件")
+                if (emptySkippedBanks > 0) add("跳过 $emptySkippedBanks 个空占位文件")
+            }.joinToString("、")
             val baseDesc = when {
                 transplantedBanks > 0 && rawCopiedBanks == 0 ->
                     "PC 端游无损音轨移植 · 匹配 $totalMatchedTracks/$totalMobileSlots 条语音（保留手游原版 Bank GUID 与索引）"
@@ -449,7 +484,7 @@ class PcVoicePackAdapter(
                     "无损移植 $transplantedBanks 个 Bank（$totalMatchedTracks/$totalMobileSlots 条音轨），另直接映射 $rawCopiedBanks 个"
                 else ->
                     "由 PC 端游语音包转换，共 ${stagedMap.size} 个 Bank（未读取到手游原版模板，仅做文件名映射）"
-            }
+            }.let { if (skippedHint.isNotBlank()) "$it · $skippedHint" else it }
             val desc = if (boostActive && boostedTracksCount > 0) {
                 "$baseDesc · 音量增强: ${session.volumeBoost.shortLabel}"
             } else {
@@ -530,6 +565,51 @@ class PcVoicePackAdapter(
             if (isMetadataOnlyStub) return false
             if (hasScannedGameDir && confidence == MatchConfidence.UNMATCHED) return false
             return true
+        }
+
+        /**
+         * When multiple enabled source banks map to the same mobile target path (e.g. under a forced
+         * language target like ZH where _de, _en, _ru all map to _crew_dialogs_ground_new_zh.assets.bank),
+         * keep only the highest-quality candidate checked so later files never silently overwrite earlier ones.
+         */
+        fun deduplicateTargetCollisions(items: List<BankMappingItem>): List<BankMappingItem> {
+            val enabledByTarget = items
+                .filter { it.enabled && it.targetRelativePath.isNotBlank() }
+                .groupBy { it.targetRelativePath.replace('\\', '/').trimStart('/').lowercase() }
+
+            val winnersByTarget = mutableMapOf<String, BankMappingItem>()
+            for ((targetKey, group) in enabledByTarget) {
+                if (group.size <= 1) continue
+                val winner = group.maxWithOrNull(
+                    compareBy<BankMappingItem> { (it.bankInfo?.totalSubsounds ?: 0) > 0 }
+                        .thenBy { it.confidence == MatchConfidence.EXACT || it.confidence == MatchConfidence.NORMALIZED }
+                        .thenBy { item ->
+                            item.bankInfo?.fsb5Blocks?.any { block ->
+                                block.samples.any { it.name.startsWith("voice_message_", ignoreCase = true) }
+                            } == true
+                        }
+                        .thenBy { it.bankInfo?.totalSubsounds ?: 0 }
+                        .thenBy { it.sourceFile.length() }
+                ) ?: continue
+                winnersByTarget[targetKey] = winner
+            }
+
+            if (winnersByTarget.isEmpty()) return items
+
+            return items.map { item ->
+                if (!item.enabled || item.targetRelativePath.isBlank()) return@map item
+                val key = item.targetRelativePath.replace('\\', '/').trimStart('/').lowercase()
+                val winner = winnersByTarget[key] ?: return@map item
+                if (item.id == winner.id) {
+                    item
+                } else {
+                    val winnerName = winner.sourceRelativePath.substringAfterLast('/')
+                    item.copy(
+                        enabled = false,
+                        note = "与「$winnerName」映射到同一手游目标，已自动取消勾选防覆盖（如需改用此语言版本，取消另一项后勾选即可）"
+                    )
+                }
+            }
         }
 
         private val LANG_ALIASES = mapOf(

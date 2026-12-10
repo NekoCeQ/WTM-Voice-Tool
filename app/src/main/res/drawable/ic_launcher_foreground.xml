@@ -4,24 +4,24 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Optically centered minimalist W formed by 5 precision chamfered sound bars (center = 54, 54) -->
+    <!-- Centered minimalist W formed by 5 precision chamfered sound bars (X: 26..82, Y: 36..74) -->
     <path
         android:fillColor="#F8FAFC"
-        android:pathData="M26,32 L34,32 L34,70 L29.5,70 L26,66.5 Z" />
+        android:pathData="M26,36 L34,36 L34,74 L29.5,74 L26,70.5 Z" />
     <path
         android:fillColor="#F8FAFC"
-        android:pathData="M38,46 L46,46 L46,70 L38,70 Z" />
+        android:pathData="M38,48 L46,48 L46,74 L38,74 Z" />
     <path
         android:fillColor="#FACC15"
-        android:pathData="M50,37 L58,37 L58,65 L50,65 Z" />
+        android:pathData="M50,41 L58,41 L58,68 L50,68 Z" />
     <path
         android:fillColor="#F8FAFC"
-        android:pathData="M62,46 L70,46 L70,70 L62,70 Z" />
+        android:pathData="M62,48 L70,48 L70,74 L62,74 Z" />
     <path
         android:fillColor="#F8FAFC"
-        android:pathData="M74,32 L82,32 L82,66.5 L78.5,70 L74,70 Z" />
-    <!-- Crisp electric cyan base pulse dot under center bar -->
+        android:pathData="M74,36 L82,36 L82,70.5 L78.5,74 L74,74 Z" />
+    <!-- Crisp electric cyan pulse dot aligned flush with the bottom baseline -->
     <path
         android:fillColor="#22D3EE"
-        android:pathData="M50,68.5 L58,68.5 L58,72 L50,72 Z" />
+        android:pathData="M50,70.5 L58,70.5 L58,74 L50,74 Z" />
 </vector>

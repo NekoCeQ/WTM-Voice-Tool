@@ -32,7 +32,7 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
                 accent = Color(0xFFD97706),
                 gradientStart = Color(0xFFD97706),
                 gradientEnd = Color(0xFFF59E0B),
-                ambientGlow = Color(0x28F59E0B),
+                ambientGlow = Color(0x1AF59E0B),
                 containerColor = Color(0xFFFEF3C7),
                 onContainerColor = Color(0xFF78350F),
                 onAccent = Color.White
@@ -41,7 +41,7 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
                 accent = Color(0xFF0284C7),
                 gradientStart = Color(0xFF0284C7),
                 gradientEnd = Color(0xFF0EA5E9),
-                ambientGlow = Color(0x260EA5E9),
+                ambientGlow = Color(0x180EA5E9),
                 containerColor = Color(0xFFE0F2FE),
                 onContainerColor = Color(0xFF0C4A6E),
                 onAccent = Color.White
@@ -50,7 +50,7 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
                 accent = Color(0xFF059669),
                 gradientStart = Color(0xFF059669),
                 gradientEnd = Color(0xFF10B981),
-                ambientGlow = Color(0x2610B981),
+                ambientGlow = Color(0x1810B981),
                 containerColor = Color(0xFFD1FAE5),
                 onContainerColor = Color(0xFF064E3B),
                 onAccent = Color.White
@@ -59,7 +59,7 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
                 accent = Color(0xFF7C3AED),
                 gradientStart = Color(0xFF7C3AED),
                 gradientEnd = Color(0xFF9333EA),
-                ambientGlow = Color(0x268B5CF6),
+                ambientGlow = Color(0x188B5CF6),
                 containerColor = Color(0xFFEDE9FE),
                 onContainerColor = Color(0xFF4C1D95),
                 onAccent = Color.White
@@ -68,16 +68,16 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
                 accent = Color(0xFFE11D48),
                 gradientStart = Color(0xFFE11D48),
                 gradientEnd = Color(0xFFF43F5E),
-                ambientGlow = Color(0x24F43F5E),
+                ambientGlow = Color(0x18F43F5E),
                 containerColor = Color(0xFFFFE4E6),
                 onContainerColor = Color(0xFF881337),
                 onAccent = Color.White
             )
             ThemeAccent.SILVER_FROST -> ThemeAccentPalette(
-                accent = Color(0xFF334155),
-                gradientStart = Color(0xFF1E293B),
-                gradientEnd = Color(0xFF475569),
-                ambientGlow = Color(0x1E64748B),
+                accent = Color(0xFF1E293B),
+                gradientStart = Color(0xFF0F172A),
+                gradientEnd = Color(0xFF334155),
+                ambientGlow = Color(0x1464748B),
                 containerColor = Color(0xFFE2E8F0),
                 onContainerColor = Color(0xFF0F172A),
                 onAccent = Color.White
@@ -187,14 +187,14 @@ object WtmColors {
     var GlassHighlightSoft by mutableStateOf(Color(0x14FFFFFF))
         private set
 
-    // Reactive primary accent tokens
-    var TechYellow by mutableStateOf(Color(0xFFFACC15))
+    // Reactive primary accent tokens (default: Silver Frost on Dark)
+    var TechYellow by mutableStateOf(Color(0xFFE2E8F0))
         private set
-    var GoldStart by mutableStateOf(Color(0xFFF59E0B))
+    var GoldStart by mutableStateOf(Color(0xFFCBD5E1))
         private set
-    var GoldEnd by mutableStateOf(Color(0xFFFDE047))
+    var GoldEnd by mutableStateOf(Color(0xFFF8FAFC))
         private set
-    var AmbientGold by mutableStateOf(Color(0x33FACC15))
+    var AmbientGold by mutableStateOf(Color(0x28E2E8F0))
         private set
     var OnAccent by mutableStateOf(Color(0xFF090A0E))
         private set
@@ -228,26 +228,26 @@ object WtmColors {
         if (IsLight != isLight) IsLight = isLight
 
         if (isLight) {
-            BgDark = Color(0xFFF2F5FA)
-            AmbientIndigo = Color(0x200284C7)
-            AmbientViolet = Color(0x186366F1)
+            BgDark = Color(0xFFEAF0F6)
+            AmbientIndigo = Color(0x140EA5E9)
+            AmbientViolet = Color(0x12818CF8)
 
             SurfaceDark = Color(0xFFFFFFFF)
             SurfaceElevated = Color(0xFFFFFFFF)
-            SurfaceGlass = Color(0xD9FFFFFF)
-            SurfaceGlassElevated = Color(0xEBFFFFFF)
-            SurfaceHighlight = Color(0xFFE5EAF2)
+            SurfaceGlass = Color(0xEDFFFFFF)
+            SurfaceGlassElevated = Color(0xF5FFFFFF)
+            SurfaceHighlight = Color(0xFFDDE5F0)
 
-            BorderSubtle = Color(0x180F172A)
-            BorderGlass = Color(0x290F172A)
-            BorderBright = Color(0x450F172A)
+            BorderSubtle = Color(0x140F172A)
+            BorderGlass = Color(0x1F0F172A)
+            BorderBright = Color(0x330F172A)
 
-            TopBarHazeTint = Color(0xA6F4F7FC)
-            TopBarOverlayTint = Color(0xB8F2F5FA)
-            BottomBarHazeTint = Color(0xCCFFFFFF)
-            DockedBarHazeTint = Color(0xDDF8FAFC)
-            GlassHighlightStrong = Color(0x240F172A)
-            GlassHighlightSoft = Color(0x0D0F172A)
+            TopBarHazeTint = Color(0xBAEEF2F8)
+            TopBarOverlayTint = Color(0xCCF0F4F9)
+            BottomBarHazeTint = Color(0xE0FFFFFF)
+            DockedBarHazeTint = Color(0xEBFFFFFF)
+            GlassHighlightStrong = Color(0x1F0F172A)
+            GlassHighlightSoft = Color(0x0A0F172A)
 
             ElectricCyan = Color(0xFF0284C7)
             SignalGreen = Color(0xFF059669)
@@ -323,7 +323,7 @@ fun resolveIsLightTheme(themeMode: ThemeMode): Boolean = when (themeMode) {
 
 @Composable
 fun WtmTheme(
-    accent: ThemeAccent = ThemeAccent.AMBER_GOLD,
+    accent: ThemeAccent = ThemeAccent.SILVER_FROST,
     themeMode: ThemeMode = ThemeMode.DARK,
     content: @Composable () -> Unit
 ) {

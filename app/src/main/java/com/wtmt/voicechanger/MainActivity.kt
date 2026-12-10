@@ -730,7 +730,7 @@ private fun LiquidTopBar(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(WtmColors.GlassHighlightSoft)
+                        .background(if (WtmColors.IsLight) Color.White.copy(alpha = 0.86f) else WtmColors.GlassHighlightSoft)
                         .border(
                             width = 0.75.dp,
                             brush = if (liquidEnabled) liquidGlassRimBrush() else Brush.linearGradient(
@@ -775,14 +775,25 @@ private fun LiquidTopBar(
                 .fillMaxWidth()
                 .height(0.8.dp)
                 .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            WtmColors.TechYellow.copy(alpha = if (liquidEnabled) 0.26f else 0.14f),
-                            WtmColors.GlassHighlightSoft,
-                            Color.Transparent
+                    if (WtmColors.IsLight) {
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                WtmColors.BorderGlass,
+                                WtmColors.BorderSubtle,
+                                Color.Transparent
+                            )
                         )
-                    )
+                    } else {
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                WtmColors.TechYellow.copy(alpha = if (liquidEnabled) 0.26f else 0.14f),
+                                WtmColors.GlassHighlightSoft,
+                                Color.Transparent
+                            )
+                        )
+                    }
                 )
         )
     }
@@ -840,15 +851,15 @@ private fun LiquidBottomNavigation(
                     .fillMaxWidth()
                     .height(64.dp)
                     .shadow(
-                        elevation = if (WtmColors.IsLight) 12.dp else 18.dp,
+                        elevation = if (WtmColors.IsLight) 10.dp else 18.dp,
                         shape = ObsidianShapes.Pill,
-                        ambientColor = Color.Black.copy(alpha = if (WtmColors.IsLight) 0.18f else 1f),
-                        spotColor = Color.Black.copy(alpha = if (WtmColors.IsLight) 0.22f else 1f)
+                        ambientColor = Color(0xFF0F172A).copy(alpha = if (WtmColors.IsLight) 0.14f else 1f),
+                        spotColor = Color(0xFF0F172A).copy(alpha = if (WtmColors.IsLight) 0.18f else 1f)
                     )
                     .clip(ObsidianShapes.Pill)
                     .then(dockBlurMod)
                     .border(
-                        width = 1.2.dp,
+                        width = if (WtmColors.IsLight) 1.dp else 1.2.dp,
                         brush = if (liquidEnabled) liquidGlassRimBrush() else Brush.linearGradient(
                             listOf(WtmColors.BorderGlass, WtmColors.BorderSubtle)
                         ),
@@ -874,22 +885,20 @@ private fun LiquidBottomNavigation(
                         .fillMaxHeight()
                         .clip(ObsidianShapes.Pill)
                         .background(
-                            if (liquidEnabled) {
-                                if (WtmColors.IsLight) {
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.92f),
-                                            WtmColors.TechYellow.copy(alpha = 0.10f)
-                                        )
+                            if (WtmColors.IsLight) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        WtmColors.TechYellow.copy(alpha = 0.13f),
+                                        WtmColors.TechYellow.copy(alpha = 0.08f)
                                     )
-                                } else {
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.22f),
-                                            Color.White.copy(alpha = 0.07f)
-                                        )
+                                )
+                            } else if (liquidEnabled) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.22f),
+                                        Color.White.copy(alpha = 0.07f)
                                     )
-                                }
+                                )
                             } else {
                                 Brush.verticalGradient(
                                     listOf(WtmColors.SurfaceHighlight, WtmColors.SurfaceHighlight)
@@ -897,8 +906,15 @@ private fun LiquidBottomNavigation(
                             }
                         )
                         .border(
-                            width = 1.dp,
-                            brush = if (liquidEnabled) {
+                            width = if (WtmColors.IsLight) 0.75.dp else 1.dp,
+                            brush = if (WtmColors.IsLight) {
+                                Brush.linearGradient(
+                                    listOf(
+                                        WtmColors.TechYellow.copy(alpha = 0.28f),
+                                        WtmColors.TechYellow.copy(alpha = 0.14f)
+                                    )
+                                )
+                            } else if (liquidEnabled) {
                                 liquidGlassRimBrush(WtmColors.TechYellow)
                             } else {
                                 Brush.linearGradient(listOf(WtmColors.BorderBright, WtmColors.BorderSubtle))
@@ -980,7 +996,14 @@ private fun LiquidBottomNavigation(
                             .weight(1f)
                             .height(46.dp)
                             .clip(ObsidianShapes.Pill)
-                            .background(if (isSelected) WtmColors.GlassHighlightSoft else Color.Transparent)
+                            .background(
+                                if (isSelected) {
+                                    if (WtmColors.IsLight) WtmColors.TechYellow.copy(alpha = 0.12f)
+                                    else WtmColors.GlassHighlightSoft
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
                             .clickable { onSelectTab(spec.tab) },
                         contentAlignment = Alignment.Center
                     ) {

@@ -18,12 +18,12 @@ enum class ThemeMode(val label: String) {
 
 @Serializable
 enum class ThemeAccent(val label: String) {
+    SILVER_FROST("钛银白"),
     AMBER_GOLD("琥珀金"),
     ELECTRIC_CYAN("极光蓝"),
     EMERALD_SIGNAL("战术绿"),
     NEBULA_VIOLET("星云紫"),
-    CRIMSON_FLARE("绯红焰"),
-    SILVER_FROST("钛银白")
+    CRIMSON_FLARE("绯红焰")
 }
 
 @Serializable
@@ -42,7 +42,7 @@ data class AppConfig(
     val enableLiquidGlass: Boolean = true,
     val enableFloatingBottomBar: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val themeAccent: ThemeAccent = ThemeAccent.AMBER_GOLD,
+    val themeAccent: ThemeAccent = ThemeAccent.SILVER_FROST,
     val autoCheckUpdates: Boolean = true,
     val onboardingDismissed: Boolean = false,
     val disclaimerAccepted: Boolean = false,

@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,10 +99,10 @@ fun liquidGlassRimBrush(accent: Color? = null): Brush {
         if (isLight) {
             Brush.linearGradient(
                 colors = listOf(
-                    accent.copy(alpha = 0.55f),
-                    accent.copy(alpha = 0.30f),
-                    Color.White.copy(alpha = 0.85f),
-                    accent.copy(alpha = 0.28f)
+                    accent.copy(alpha = 0.48f),
+                    accent.copy(alpha = 0.26f),
+                    accent.copy(alpha = 0.20f),
+                    accent.copy(alpha = 0.36f)
                 )
             )
         } else {
@@ -118,10 +119,10 @@ fun liquidGlassRimBrush(accent: Color? = null): Brush {
         if (isLight) {
             Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.92f),
-                    Color(0xFF0F172A).copy(alpha = 0.14f),
+                    Color(0xFF0F172A).copy(alpha = 0.11f),
+                    Color(0xFF0F172A).copy(alpha = 0.06f),
                     Color(0xFF0F172A).copy(alpha = 0.08f),
-                    Color.White.copy(alpha = 0.72f)
+                    Color(0xFF0F172A).copy(alpha = 0.13f)
                 )
             )
         } else {
@@ -140,9 +141,9 @@ fun liquidGlassRimBrush(accent: Color? = null): Brush {
 fun liquidGlassSheenBrush(): Brush = if (WtmColors.IsLight) {
     Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.55f),
-            Color.White.copy(alpha = 0.12f),
-            Color.White.copy(alpha = 0.28f)
+            Color.White.copy(alpha = 0.52f),
+            Color.Transparent,
+            Color.White.copy(alpha = 0.14f)
         )
     )
 } else {
@@ -259,12 +260,14 @@ fun GlassCard(
     content: @Composable () -> Unit
 ) {
     val liquidEnabled = LocalLiquidGlassEnabled.current
+    val isLight = WtmColors.IsLight
     if (!liquidEnabled) {
         Surface(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
             color = if (containerColor == WtmColors.SurfaceGlass) WtmColors.SurfaceDark else containerColor.copy(alpha = 1f),
-            border = BorderStroke(1.dp, borderColor)
+            border = BorderStroke(1.dp, borderColor),
+            shadowElevation = if (isLight) 1.5.dp else 0.dp
         ) {
             content()
         }
@@ -274,8 +277,8 @@ fun GlassCard(
     val isCustomAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
     val rimBrush = if (isCustomAccentBorder) liquidGlassRimBrush(borderColor) else liquidGlassRimBrush(null)
     val glassFill = when {
-        WtmColors.IsLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.86f)
-        !WtmColors.IsLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.72f)
+        isLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.94f)
+        !isLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.72f)
         else -> containerColor
     }
 
@@ -283,7 +286,8 @@ fun GlassCard(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = glassFill,
-        border = BorderStroke(1.dp, rimBrush)
+        border = BorderStroke(1.dp, rimBrush),
+        shadowElevation = if (isLight) 2.dp else 0.dp
     ) {
         Box(
             modifier = Modifier
@@ -314,16 +318,29 @@ fun ObsidianGradientButton(
     }
     val contentColor = if (enabled) WtmColors.OnAccent else WtmColors.TextMuted
 
+    val isLight = WtmColors.IsLight
+    val shadowMod = if (isLight && enabled) {
+        Modifier.shadow(
+            elevation = 6.dp,
+            shape = ObsidianShapes.ButtonPrimary,
+            ambientColor = WtmColors.TechYellow.copy(alpha = 0.22f),
+            spotColor = WtmColors.TechYellow.copy(alpha = 0.28f)
+        )
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .height(height)
+            .then(shadowMod)
             .clip(ObsidianShapes.ButtonPrimary)
             .background(bgBrush)
             .border(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = if (enabled) 0.55f else 0.12f),
+                        Color.White.copy(alpha = if (enabled) (if (isLight) 0.28f else 0.55f) else 0.12f),
                         Color.Transparent
                     )
                 ),
@@ -370,15 +387,24 @@ fun <T> ObsidianSegmentedBar(
     modifier: Modifier = Modifier
 ) {
     val selectedIndex = items.indexOf(selected).coerceAtLeast(0)
+    val isLight = WtmColors.IsLight
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(46.dp)
             .clip(ObsidianShapes.Pill)
-            .background(WtmColors.SurfaceGlass)
-            .background(liquidGlassSheenBrush())
-            .border(1.dp, liquidGlassRimBrush(), ObsidianShapes.Pill)
+            .background(if (isLight) Color(0xFFDCE4EF).copy(alpha = 0.85f) else WtmColors.SurfaceGlass)
+            .then(if (isLight) Modifier else Modifier.background(liquidGlassSheenBrush()))
+            .border(
+                width = 1.dp,
+                brush = if (isLight) {
+                    Brush.linearGradient(listOf(Color(0x160F172A), Color(0x0D0F172A)))
+                } else {
+                    liquidGlassRimBrush()
+                },
+                shape = ObsidianShapes.Pill
+            )
             .padding(4.dp)
     ) {
         val segmentWidth = maxWidth / items.size.coerceAtLeast(1)
@@ -397,13 +423,25 @@ fun <T> ObsidianSegmentedBar(
                 .offset(x = indicatorOffset)
                 .width(segmentWidth)
                 .fillMaxHeight()
+                .then(
+                    if (isLight) {
+                        Modifier.shadow(
+                            elevation = 3.dp,
+                            shape = ObsidianShapes.Pill,
+                            ambientColor = Color(0x1A0F172A),
+                            spotColor = Color(0x220F172A)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .clip(ObsidianShapes.Pill)
                 .background(
-                    if (WtmColors.IsLight) {
+                    if (isLight) {
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.95f),
-                                Color(0xFFF8FAFC).copy(alpha = 0.88f)
+                                Color.White,
+                                Color(0xFFFAFCFF)
                             )
                         )
                     } else {
@@ -415,7 +453,15 @@ fun <T> ObsidianSegmentedBar(
                         )
                     }
                 )
-                .border(1.dp, liquidGlassRimBrush(WtmColors.TechYellow), ObsidianShapes.Pill)
+                .border(
+                    width = if (isLight) 0.75.dp else 1.dp,
+                    brush = if (isLight) {
+                        Brush.linearGradient(listOf(Color(0x140F172A), Color(0x0A0F172A)))
+                    } else {
+                        liquidGlassRimBrush(WtmColors.TechYellow)
+                    },
+                    shape = ObsidianShapes.Pill
+                )
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -519,11 +565,12 @@ fun StatusPill(
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    val isLight = WtmColors.IsLight
     Box(
         modifier = modifier
             .clip(ObsidianShapes.Pill)
-            .background(color.copy(alpha = 0.14f))
-            .border(0.75.dp, color.copy(alpha = 0.32f), ObsidianShapes.Pill)
+            .background(color.copy(alpha = if (isLight) 0.11f else 0.14f))
+            .border(0.75.dp, color.copy(alpha = if (isLight) 0.26f else 0.32f), ObsidianShapes.Pill)
             .padding(horizontal = 9.dp, vertical = 3.dp)
     ) {
         Text(

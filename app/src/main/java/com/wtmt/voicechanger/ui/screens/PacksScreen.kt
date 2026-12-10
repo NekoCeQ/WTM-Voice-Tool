@@ -855,7 +855,11 @@ private fun LauncherHeroCard(
     onRequestRestore: () -> Unit
 ) {
     GlassCard(
-        borderColor = if (storageOverview.isReady) WtmColors.BorderBright else WtmColors.AlertCrimson.copy(alpha = 0.45f),
+        borderColor = when {
+            !storageOverview.isReady -> WtmColors.AlertCrimson.copy(alpha = 0.45f)
+            WtmColors.IsLight -> WtmColors.BorderGlass
+            else -> WtmColors.BorderBright
+        },
         containerColor = WtmColors.SurfaceDark
     ) {
         Box(
@@ -864,7 +868,7 @@ private fun LauncherHeroCard(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            WtmColors.TechYellow.copy(alpha = 0.08f),
+                            WtmColors.TechYellow.copy(alpha = if (WtmColors.IsLight) 0.04f else 0.08f),
                             Color.Transparent
                         )
                     )
@@ -1053,7 +1057,7 @@ private fun SelectableVoicePackRow(
 
     GlassCard(
         borderColor = when {
-            isSelected -> WtmColors.TechYellow.copy(alpha = 0.65f)
+            isSelected -> WtmColors.TechYellow.copy(alpha = if (WtmColors.IsLight) 0.50f else 0.65f)
             isActiveOnDisk -> WtmColors.SignalGreen.copy(alpha = 0.45f)
             else -> WtmColors.BorderSubtle
         },

@@ -39,6 +39,7 @@ enum class LanguageTarget(val label: String, val code: String?) {
     RU("强制映射俄文 (_ru)", "ru"),
     DE("强制映射德文 (_de)", "de"),
     JA("强制映射日文 (_ja)", "ja"),
+    FR("强制映射法文 (_fr)", "fr"),
     KEEP_ORIGINAL("保持原文件名", "")
 }
 
@@ -336,7 +337,12 @@ class PcVoicePackAdapter(
             bankInfo.isRiffFev &&
             bankInfo.totalSubsounds == 0
         val isUnmatchedInKnownGameDir = gameBanks.isNotEmpty() && match.confidence == MatchConfidence.UNMATCHED
-        val autoEnabled = shouldAutoEnableMapping(
+        val targetLang = detectLanguageFromFilename(match.targetRelativePath)
+        val isUnsupportedMobileCrewLang = match.confidence == MatchConfidence.UNMATCHED &&
+            targetLang != null &&
+            targetLang.canonicalCode !in MOBILE_SUPPORTED_CREW_LANG_SET &&
+            file.name.lowercase().contains("crew_dialog")
+        val autoEnabled = !isUnsupportedMobileCrewLang && shouldAutoEnableMapping(
             sourceFileName = file.name,
             isValidFmodFile = bankInfo?.isValidFmodFile != false,
             isMetadataOnlyStub = isEmptyAudioBank,
@@ -354,13 +360,15 @@ class PcVoicePackAdapter(
                 append("空占位文件（0 条音频），已自动跳过，避免覆盖手游原版导致无声; ")
             } else if (isEmptyAudioBank) {
                 append("仅 PC 事件元数据（无音轨），手游须保留原版 .bank 索引，已自动取消勾选; ")
+            } else if (isUnsupportedMobileCrewLang) {
+                append("手游成员组当前仅支持中/英/俄/德/日/法 6 种语言，已自动跳过（可点击上方强制映射到中文等槽位）")
             } else if (isUnmatchedInKnownGameDir) {
                 append("手游 sound 目录无对应文件，已自动跳过（如需强行保留或改名映射可手动勾选）")
             }
-            if (!isUnmatchedInKnownGameDir && !isEmptyAudioBank && match.note.isNotBlank()) {
+            if (!isUnmatchedInKnownGameDir && !isEmptyAudioBank && !isUnsupportedMobileCrewLang && match.note.isNotBlank()) {
                 append(match.note)
             }
-            if (!isMasterBank && !isEmptyAudioBank && (bankInfo?.totalSubsounds ?: 0) > 0 &&
+            if (!isMasterBank && !isEmptyAudioBank && !isUnsupportedMobileCrewLang && (bankInfo?.totalSubsounds ?: 0) > 0 &&
                 match.confidence != MatchConfidence.UNMATCHED
             ) {
                 if (isNotEmpty()) append(" · ")
@@ -609,7 +617,8 @@ class PcVoicePackAdapter(
 
     data class DetectedLanguage(
         val canonicalCode: String,
-        val displayName: String
+        val displayName: String,
+        val supportedByMobile: Boolean = canonicalCode in MOBILE_SUPPORTED_CREW_LANG_SET
     ) {
         val chipLabel: String get() = "$displayName (_$canonicalCode)"
     }
@@ -619,6 +628,8 @@ class PcVoicePackAdapter(
         val nonLanguageFileCount: Int
     ) {
         val coversChinese: Boolean get() = languages.any { it.canonicalCode == "zh" }
+        val unsupportedMobileLanguages: List<DetectedLanguage>
+            get() = languages.filter { !it.supportedByMobile }
     }
 
     companion object {
@@ -680,6 +691,9 @@ class PcVoicePackAdapter(
                 }
             }
         }
+
+        val MOBILE_SUPPORTED_CREW_LANGS = listOf("zh", "en", "ru", "de", "ja", "fr")
+        val MOBILE_SUPPORTED_CREW_LANG_SET = MOBILE_SUPPORTED_CREW_LANGS.toSet()
 
         private val LANG_ALIASES = mapOf(
             "en_us" to "en",
@@ -777,8 +791,10 @@ class PcVoicePackAdapter(
                 }
             }
             val ordered = seen.values.sortedWith(
-                compareByDescending<DetectedLanguage> { it.canonicalCode == "zh" }
-                    .thenBy { it.canonicalCode }
+                compareBy<DetectedLanguage> {
+                    val idx = MOBILE_SUPPORTED_CREW_LANGS.indexOf(it.canonicalCode)
+                    if (idx >= 0) idx else 100
+                }.thenBy { it.canonicalCode }
             )
             return CoveredLanguagesSummary(
                 languages = ordered,

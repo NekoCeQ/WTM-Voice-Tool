@@ -319,9 +319,14 @@ fun PcAdapterScreen(
                                     StatusPill(text = "尚未勾选任何有效文件", color = WtmColors.TextMuted)
                                 } else {
                                     coveredSummary.languages.forEach { lang ->
+                                        val pillColor = when {
+                                            !lang.supportedByMobile -> WtmColors.AlertCrimson
+                                            lang.canonicalCode == "zh" -> WtmColors.SignalGreen
+                                            else -> WtmColors.ElectricCyan
+                                        }
                                         StatusPill(
                                             text = lang.chipLabel,
-                                            color = if (lang.canonicalCode == "zh") WtmColors.SignalGreen else WtmColors.ElectricCyan
+                                            color = pillColor
                                         )
                                     }
                                     if (coveredSummary.nonLanguageFileCount > 0 && coveredSummary.languages.isEmpty()) {
@@ -332,7 +337,14 @@ fun PcAdapterScreen(
                                     }
                                 }
                             }
-                            if (session.languageTarget == LanguageTarget.AUTO_MATCH &&
+                            if (coveredSummary.unsupportedMobileLanguages.isNotEmpty()) {
+                                Text(
+                                    text = "注意：手游成员组当前仅支持中/英/俄/德/日/法 6 种语言，标红语种在游戏中可能无法触发。",
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = WtmColors.AlertCrimson
+                                )
+                            } else if (session.languageTarget == LanguageTarget.AUTO_MATCH &&
                                 coveredSummary.languages.isNotEmpty() &&
                                 !coveredSummary.coversChinese
                             ) {
@@ -347,7 +359,7 @@ fun PcAdapterScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "目标手游语言槽位（外语端游包可选「强制中文 (_zh)」在中文语音下生效）",
+                                text = "目标手游成员组语言（手游当前支持中/英/俄/德/日/法 6 种语言）",
                                 fontSize = 11.5.sp,
                                 color = WtmColors.TextSecondary
                             )
@@ -679,7 +691,11 @@ private fun BankMappingCard(
                     if (targetLang != null) {
                         StatusPill(
                             text = targetLang.displayName,
-                            color = if (targetLang.canonicalCode == "zh") WtmColors.SignalGreen else WtmColors.ElectricCyan
+                            color = when {
+                                !targetLang.supportedByMobile -> WtmColors.AlertCrimson
+                                targetLang.canonicalCode == "zh" -> WtmColors.SignalGreen
+                                else -> WtmColors.ElectricCyan
+                            }
                         )
                     }
                     StatusPill(

@@ -533,7 +533,7 @@ fun AboutSubScreen(
                             )
 
                             Text(
-                                text = "本应用为社区独立开发的非官方开源工具，与 Gaijin Entertainment 或 War Thunder Mobile 官方无任何从属或合作关系。软件仅提供本地音频文件管理与格式处理能力，不内置任何第三方语音包；语音素材版权归原作者所有。",
+                                text = "本应用为社区独立开发的非官方开源工具，与 Gaijin Entertainment 或 War Thunder Mobile 官方无任何从属或合作关系。软件仅提供本地音频文件管理与格式处理能力，不内置任何第三方语音包；所有音频与角色语音素材的版权均归各自原版权方及语音包制作者所有。",
                                 fontSize = 11.sp,
                                 lineHeight = 16.5.sp,
                                 color = WtmColors.TextMuted,

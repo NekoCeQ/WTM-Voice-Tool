@@ -337,6 +337,14 @@ fun PcAdapterScreen(
                                     }
                                 }
                             }
+                            if (coveredSummary.languages.isNotEmpty()) {
+                                Text(
+                                    text = "游戏内设置提示：覆盖哪个语言就在游戏里改对应成员组国籍（如德语改德语成员组），声音选「默认男声 1」。",
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = WtmColors.TextSecondary
+                                )
+                            }
                             if (coveredSummary.unsupportedMobileLanguages.isNotEmpty()) {
                                 Text(
                                     text = "注意：手游成员组当前仅支持中/英/俄/德/日/法 6 种语言，标红语种在游戏中可能无法触发。",

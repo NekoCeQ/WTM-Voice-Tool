@@ -691,7 +691,7 @@ fun PacksScreen(
                 }
 
                 Text(
-                    text = "提示：若语音包映射到中文 (_zh)，请确保游戏设置中的成员组语音已选择中文或对应国籍。",
+                    text = "游戏内设置提示：语音包覆盖了哪个语言，就在游戏设置中把成员组国籍改为对应语言（如德语 _de 选德语成员组），声音选「默认男声 1」。",
                     fontSize = 11.5.sp,
                     lineHeight = 16.5.sp,
                     color = WtmColors.TextSecondary
@@ -1112,9 +1112,9 @@ private fun LauncherHeroCard(
                             )
                             Text(
                                 text = if (isSelectedActive) {
-                                    "已写入 ${activePack.files.size} 个文件 · 退出游戏自动还原，也可点下方「还原原版」"
+                                    "已写入 ${activePack.files.size} 个音频文件，随时可点下方「还原原版」"
                                 } else {
-                                    "已改选「${selectedPack?.name ?: ""}」，下次启动并在大厅替换后将切换为新语音"
+                                    "已改选「${selectedPack?.name ?: ""}」，下次启动并在大厅替换即可切换"
                                 },
                                 fontSize = 11.sp,
                                 lineHeight = 15.5.sp,
@@ -1142,8 +1142,7 @@ private fun LauncherHeroCard(
                     Text(
                         text = when {
                             selectedPack == null -> "导入 ZIP 或 .bank 语音包后，即可一键安全启动并在大厅热替换"
-                            isSelectedActive -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)} · 下次安全启动会自动还原原版过开屏校验"
-                            else -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)} · 先原版进大厅，再点悬浮窗替换"
+                            else -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)}"
                         },
                         fontSize = 12.sp,
                         color = WtmColors.TextSecondary
@@ -1164,7 +1163,7 @@ private fun LauncherHeroCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "1.安全启动(过校验)  →  2.进游戏主大厅  →  3.点悬浮窗替换",
+                            text = "1.安全启动  →  2.进游戏主大厅  →  3.点悬浮窗替换",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = WtmColors.TextSecondary,

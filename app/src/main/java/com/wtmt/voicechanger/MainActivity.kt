@@ -131,6 +131,8 @@ import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTheme
 import com.wtmt.voicechanger.ui.theme.resolveIsLightTheme
 import com.wtmt.voicechanger.update.AppReleaseInfo
+import com.wtmt.voicechanger.update.UpdateChecker
+import com.wtmt.voicechanger.util.AppIntegrityVerifier
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -258,6 +260,7 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val hazeState = remember { HazeState() }
                 val haptic = LocalHapticFeedback.current
+                val integrityReport = remember { AppIntegrityVerifier.verify(this@MainActivity) }
                 var showGuideSheet by remember { mutableStateOf(false) }
                 var showAboutScreen by remember { mutableStateOf(false) }
 
@@ -308,10 +311,13 @@ class MainActivity : ComponentActivity() {
                                         hotSwapStatus = hotSwapStatus,
                                         hasOverlayPermission = hasOverlayPermission,
                                         pendingSmartZip = pendingSmartZip,
+                                        integrityReport = integrityReport,
                                         contentPadding = screenInsets,
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                         onOpenGuide = { showGuideSheet = true },
                                         onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
+                                        onDismissIntegrityBannerPermanently = { viewModel.dismissIntegrityBannerPermanently() },
+                                        onOpenOfficialRepo = { openExternalUrl(UpdateChecker.REPO_URL) },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                         onSelectPack = { viewModel.selectVoicePack(it) },
                                         onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
@@ -497,6 +503,7 @@ class MainActivity : ComponentActivity() {
                                 autoCheckUpdates = config.autoCheckUpdates,
                                 liquidGlassEnabled = config.enableLiquidGlass,
                                 updateState = updateState,
+                                integrityReport = integrityReport,
                                 onBack = { showAboutScreen = false },
                                 onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
                                 onCheckUpdates = { viewModel.checkForUpdates(manual = true) },

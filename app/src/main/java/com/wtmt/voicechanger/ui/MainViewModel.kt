@@ -434,6 +434,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configStore.update { it.copy(disclaimerAccepted = true) }
     }
 
+    fun dismissIntegrityBannerPermanently() {
+        configStore.update { it.copy(integrityBannerDismissed = true) }
+    }
+
     fun dismissUpdateSheet() {
         _updateState.value = _updateState.value.copy(showReleaseSheet = false)
     }

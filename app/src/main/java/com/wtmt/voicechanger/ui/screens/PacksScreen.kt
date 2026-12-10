@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Restore
@@ -104,6 +105,7 @@ import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import com.wtmt.voicechanger.util.AppIntegrityReport
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,10 +118,13 @@ fun PacksScreen(
     hotSwapStatus: HotSwapStatus,
     hasOverlayPermission: Boolean,
     pendingSmartZip: SmartZipPrompt?,
+    integrityReport: AppIntegrityReport,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onDismissOnboarding: () -> Unit,
+    onDismissIntegrityBannerPermanently: () -> Unit,
+    onOpenOfficialRepo: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onSelectPack: (String) -> Unit,
     onImportZip: () -> Unit,
@@ -151,6 +156,7 @@ fun PacksScreen(
     var confirmDirectApplyPack by remember { mutableStateOf<VoicePack?>(null) }
     var overlayGuidePack by remember { mutableStateOf<Pair<VoicePack, Boolean>?>(null) }
     var packSearchQuery by remember { mutableStateOf("") }
+    var integrityBannerDismissedSession by remember { mutableStateOf(false) }
 
     val filteredPacks = remember(packs, packSearchQuery) {
         val q = packSearchQuery.trim().lowercase()
@@ -189,6 +195,21 @@ fun PacksScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Dismissible Unofficial / Repackaged Build Provenance Notice (only shown for unofficial Release builds)
+        if (integrityReport.isUnofficialRelease &&
+            !config.integrityBannerDismissed &&
+            !integrityBannerDismissedSession
+        ) {
+            item {
+                UnofficialBuildNoticeCard(
+                    report = integrityReport,
+                    onOpenOfficialRepo = onOpenOfficialRepo,
+                    onDismissSession = { integrityBannerDismissedSession = true },
+                    onDismissForever = onDismissIntegrityBannerPermanently
+                )
+            }
+        }
+
         // 1. Hero Launcher Console
         item {
             LauncherHeroCard(
@@ -1623,6 +1644,82 @@ private fun SaveModeOptionRow(
                 lineHeight = 15.5.sp,
                 color = WtmColors.TextSecondary
             )
+        }
+    }
+}
+
+@Composable
+private fun UnofficialBuildNoticeCard(
+    report: AppIntegrityReport,
+    onOpenOfficialRepo: () -> Unit,
+    onDismissSession: () -> Unit,
+    onDismissForever: () -> Unit
+) {
+    GlassCard(
+        borderColor = WtmColors.AlertCrimson.copy(alpha = 0.50f),
+        containerColor = WtmColors.SurfaceElevated,
+        shape = ObsidianShapes.CardMedium
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = WtmColors.AlertCrimson,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "非官方签名构建提醒",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WtmColors.AlertCrimson,
+                    modifier = Modifier.weight(1f)
+                )
+                StatusPill(text = "可关闭", color = WtmColors.TextMuted)
+            }
+            Text(
+                text = "当前安装包未匹配官方发布签名（${report.reasons.joinToString("；")}）。如为自行编译请忽略；若从第三方渠道获取，请警惕改名搬运或付费倒卖，原开源项目为 WTMVoiceTool（作者 NekoCeQ，GNU GPL-3.0 免费开源）。",
+                fontSize = 11.5.sp,
+                lineHeight = 17.sp,
+                color = WtmColors.TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onOpenOfficialRepo,
+                    shape = ObsidianShapes.Pill,
+                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("官方 GitHub", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onDismissSession,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("本次关闭", fontSize = 11.5.sp, color = WtmColors.TextSecondary)
+                }
+                TextButton(
+                    onClick = onDismissForever,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("永久关闭", fontSize = 11.5.sp, color = WtmColors.TextMuted)
+                }
+            }
         }
     }
 }

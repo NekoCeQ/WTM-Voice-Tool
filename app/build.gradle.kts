@@ -20,6 +20,12 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        val officialSigningSha256 = (System.getenv("OFFICIAL_SIGNING_SHA256") ?: "")
+            .trim()
+            .replace(":", "")
+            .uppercase()
+        buildConfigField("String", "OFFICIAL_SIGNING_SHA256", "\"$officialSigningSha256\"")
+
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

@@ -114,11 +114,17 @@ jobs:
             fi
 
             keytool -list -keystore "$FINAL_KS" -storetype PKCS12 -storepass "$KS_PASS" -alias "$K_ALIAS" >/dev/null
+            CERT_SHA256=$(keytool -list -v -keystore "$FINAL_KS" -storetype PKCS12 -storepass "$KS_PASS" -alias "$K_ALIAS" \
+              | grep -i "SHA256:" | head -n1 | sed -E 's/.*SHA256:[[:space:]]*//I' | tr -d ':\r\n[:space:]' | tr '[:lower:]' '[:upper:]')
             echo "Keystore verified cleanly with JDK 17 keytool."
             echo "KEYSTORE_PATH=$FINAL_KS" >> "$GITHUB_ENV"
             echo "CLEAN_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
             echo "CLEAN_KEY_ALIAS=$K_ALIAS" >> "$GITHUB_ENV"
             echo "CLEAN_KEY_PASSWORD=$K_PASS" >> "$GITHUB_ENV"
+            if [ -n "$CERT_SHA256" ]; then
+              echo "OFFICIAL_SIGNING_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+              echo "Public signing certificate SHA-256 extracted cleanly."
+            fi
           fi
 
       - name: Run Unit Tests
@@ -164,6 +170,8 @@ jobs:
           rel_sz = os.environ["RELEASE_SIZE"]
           dbg_sz = os.environ["DEBUG_SIZE"]
           repo = os.environ.get("GITHUB_REPOSITORY", "")
+          cert_sha = os.environ.get("OFFICIAL_SIGNING_SHA256", "").strip().upper()
+          cert_sha_fmt = ":".join(cert_sha[i:i+2] for i in range(0, len(cert_sha), 2)) if len(cert_sha) == 64 else ""
 
           # 1. Try extracting the matching version section from CHANGELOG.md
           notes = ""
@@ -214,6 +222,15 @@ jobs:
               "sha256sum -c SHA256SUMS.txt",
               "```",
           ]
+          if cert_sha_fmt:
+              lines.extend([
+                  "",
+                  "### 官方签名证书指纹 (APK Signing SHA-256)",
+                  "",
+                  f"`{cert_sha_fmt}`",
+                  "",
+                  "> 可在应用「设置 → 关于与更新」中一键核对官方正版签名，防范改包重签与付费倒卖。",
+              ])
           if prev_tag and repo:
               lines.extend(["", f"**完整提交对比**：https://github.com/{repo}/compare/{prev_tag}...{tag}"])
 

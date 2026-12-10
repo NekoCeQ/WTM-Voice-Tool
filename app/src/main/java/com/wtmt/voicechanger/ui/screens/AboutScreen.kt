@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -83,6 +85,8 @@ import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.update.UpdateChecker
+import com.wtmt.voicechanger.util.AppIntegrityReport
+import com.wtmt.voicechanger.util.IntegrityStatus
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -111,6 +115,7 @@ fun AboutSubScreen(
     autoCheckUpdates: Boolean,
     liquidGlassEnabled: Boolean,
     updateState: UpdateUiState,
+    integrityReport: AppIntegrityReport,
     onBack: () -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
@@ -124,6 +129,7 @@ fun AboutSubScreen(
     val haptic = LocalHapticFeedback.current
     val aboutHazeState = remember { HazeState() }
     var copiedVersionHint by remember { mutableStateOf(false) }
+    var copiedSignatureHint by remember { mutableStateOf(false) }
     var licensesExpanded by remember { mutableStateOf(false) }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -443,6 +449,86 @@ fun AboutSubScreen(
                 item {
                     GlassCard(shape = ObsidianShapes.CardMedium) {
                         Column(modifier = Modifier.fillMaxWidth()) {
+                            val (sigBadgeText, sigBadgeColor, sigIcon) = when (integrityReport.status) {
+                                IntegrityStatus.OFFICIAL_VERIFIED ->
+                                    Triple("官方正版签名 · 已验证", WtmColors.SignalGreen, Icons.Rounded.VerifiedUser)
+                                IntegrityStatus.DEBUG_BUILD ->
+                                    Triple("开发调试构建 (Debug)", WtmColors.ElectricCyan, Icons.Rounded.VerifiedUser)
+                                IntegrityStatus.UNOFFICIAL_REPACKAGED ->
+                                    Triple("非官方签名构建", WtmColors.AlertCrimson, Icons.Rounded.Warning)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = integrityReport.formattedSha256.isNotBlank()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        clipboard.setText(AnnotatedString(integrityReport.formattedSha256))
+                                        copiedSignatureHint = true
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(sigBadgeColor.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = sigIcon,
+                                        contentDescription = null,
+                                        tint = sigBadgeColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "构建签名验真",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = WtmColors.TextPrimary
+                                        )
+                                        StatusPill(text = sigBadgeText, color = sigBadgeColor)
+                                    }
+                                    val sigSub = when {
+                                        copiedSignatureHint -> "已复制当前安装包签名 SHA-256 指纹"
+                                        integrityReport.isUnofficialRelease ->
+                                            integrityReport.reasons.joinToString("；") + "（点击复制当前指纹）"
+                                        integrityReport.formattedSha256.isNotBlank() ->
+                                            "SHA-256: ${integrityReport.formattedSha256.take(23)}...（点击复制完整指纹）"
+                                        else -> "无法读取当前安装包签名信息"
+                                    }
+                                    Text(
+                                        text = sigSub,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.5.sp,
+                                        color = if (copiedSignatureHint) WtmColors.SignalGreen else WtmColors.TextSecondary
+                                    )
+                                }
+                                if (integrityReport.formattedSha256.isNotBlank()) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "复制签名指纹",
+                                        tint = WtmColors.TextMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+
                             AboutActionRow(
                                 icon = Icons.Rounded.Gavel,
                                 iconTint = WtmColors.ElectricCyan,

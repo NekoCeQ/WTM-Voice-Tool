@@ -10,6 +10,13 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
+enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    DARK("深色"),
+    LIGHT("浅色")
+}
+
+@Serializable
 enum class ThemeAccent(val label: String) {
     AMBER_GOLD("琥珀金"),
     ELECTRIC_CYAN("极光蓝"),
@@ -34,6 +41,7 @@ data class AppConfig(
     val autoRestoreOnGameExit: Boolean = true,
     val enableLiquidGlass: Boolean = true,
     val enableFloatingBottomBar: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val themeAccent: ThemeAccent = ThemeAccent.AMBER_GOLD,
     val autoCheckUpdates: Boolean = true,
     val onboardingDismissed: Boolean = false,

@@ -8,8 +8,8 @@
     <path
         android:fillColor="#0D1015"
         android:pathData="M0,0h108v108h-108z" />
-    <!-- Subtle geometric lower diagonal plane -->
+    <!-- Perfectly centered subtle upper highlight halo for optical symmetry -->
     <path
-        android:fillColor="#151B24"
-        android:pathData="M0,108 L108,82 L108,108 Z" />
+        android:fillColor="#141923"
+        android:pathData="M0,0h108v54h-108z" />
 </vector>

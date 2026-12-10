@@ -20,6 +20,7 @@ import com.wtmt.voicechanger.data.GameSoundItem
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.PcPackHint
 import com.wtmt.voicechanger.data.ThemeAccent
+import com.wtmt.voicechanger.data.ThemeMode
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.fmod.AudioDecoder
 import com.wtmt.voicechanger.fmod.AudioPreviewPlayer
@@ -415,6 +416,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeAccent(accent: ThemeAccent) {
         configStore.update { it.copy(themeAccent = accent) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        configStore.update { it.copy(themeMode = mode) }
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) {

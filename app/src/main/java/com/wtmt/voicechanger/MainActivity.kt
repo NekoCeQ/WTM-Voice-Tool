@@ -123,6 +123,7 @@ import com.wtmt.voicechanger.ui.screens.VoiceStudioScreen
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTheme
+import com.wtmt.voicechanger.ui.theme.resolveIsLightTheme
 import com.wtmt.voicechanger.update.AppReleaseInfo
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -218,7 +219,21 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val config by viewModel.config.collectAsStateWithLifecycle()
-            WtmTheme(accent = config.themeAccent) {
+            val isLightTheme = resolveIsLightTheme(config.themeMode)
+
+            LaunchedEffect(isLightTheme) {
+                val barStyle = if (isLightTheme) {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                } else {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+
+            WtmTheme(accent = config.themeAccent, themeMode = config.themeMode) {
                 val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
                 val packs by viewModel.packs.collectAsStateWithLifecycle()
                 val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
@@ -421,6 +436,7 @@ class MainActivity : ComponentActivity() {
                                         onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
                                         onToggleLiquidGlass = { viewModel.setEnableLiquidGlass(it) },
                                         onToggleFloatingBottomBar = { viewModel.setEnableFloatingBottomBar(it) },
+                                        onSelectThemeMode = { viewModel.setThemeMode(it) },
                                         onSelectThemeAccent = { viewModel.setThemeAccent(it) },
                                         onOpenAbout = { showAboutScreen = true },
                                         onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
@@ -659,7 +675,7 @@ private fun LiquidTopBar(
                 state = hazeState,
                 style = HazeStyle(
                     backgroundColor = WtmColors.BgDark,
-                    tint = HazeTint(Color(0xFF0C101B).copy(alpha = 0.28f)),
+                    tint = HazeTint(WtmColors.TopBarHazeTint),
                     blurRadius = 24.dp,
                     noiseFactor = 0.04f
                 )
@@ -667,8 +683,8 @@ private fun LiquidTopBar(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0xFF0B0E17).copy(alpha = 0.42f),
-                        Color.White.copy(alpha = 0.05f),
+                        WtmColors.TopBarOverlayTint,
+                        WtmColors.GlassHighlightSoft,
                         Color.Transparent
                     )
                 )
@@ -677,8 +693,8 @@ private fun LiquidTopBar(
         Modifier.background(
             Brush.verticalGradient(
                 listOf(
-                    WtmColors.BgDark.copy(alpha = 0.90f),
-                    WtmColors.BgDark.copy(alpha = 0.78f)
+                    WtmColors.BgDark.copy(alpha = 0.94f),
+                    WtmColors.BgDark.copy(alpha = 0.84f)
                 )
             )
         )
@@ -714,7 +730,7 @@ private fun LiquidTopBar(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (liquidEnabled) 0.10f else 0.07f))
+                        .background(WtmColors.GlassHighlightSoft)
                         .border(
                             width = 0.75.dp,
                             brush = if (liquidEnabled) liquidGlassRimBrush() else Brush.linearGradient(
@@ -762,8 +778,8 @@ private fun LiquidTopBar(
                     Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            WtmColors.TechYellow.copy(alpha = if (liquidEnabled) 0.24f else 0.12f),
-                            Color.White.copy(alpha = if (liquidEnabled) 0.14f else 0.08f),
+                            WtmColors.TechYellow.copy(alpha = if (liquidEnabled) 0.26f else 0.14f),
+                            WtmColors.GlassHighlightSoft,
                             Color.Transparent
                         )
                     )
@@ -803,9 +819,9 @@ private fun LiquidBottomNavigation(
                     state = hazeState,
                     style = HazeStyle(
                         backgroundColor = WtmColors.BgDark,
-                        tint = HazeTint(Color(0xFF131724).copy(alpha = 0.44f)),
+                        tint = HazeTint(WtmColors.BottomBarHazeTint),
                         blurRadius = 28.dp,
-                        noiseFactor = 0.06f
+                        noiseFactor = 0.05f
                     )
                 )
                 .background(liquidGlassSheenBrush())
@@ -824,10 +840,10 @@ private fun LiquidBottomNavigation(
                     .fillMaxWidth()
                     .height(64.dp)
                     .shadow(
-                        elevation = 18.dp,
+                        elevation = if (WtmColors.IsLight) 12.dp else 18.dp,
                         shape = ObsidianShapes.Pill,
-                        ambientColor = Color.Black,
-                        spotColor = Color.Black
+                        ambientColor = Color.Black.copy(alpha = if (WtmColors.IsLight) 0.18f else 1f),
+                        spotColor = Color.Black.copy(alpha = if (WtmColors.IsLight) 0.22f else 1f)
                     )
                     .clip(ObsidianShapes.Pill)
                     .then(dockBlurMod)
@@ -859,12 +875,21 @@ private fun LiquidBottomNavigation(
                         .clip(ObsidianShapes.Pill)
                         .background(
                             if (liquidEnabled) {
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.22f),
-                                        Color.White.copy(alpha = 0.07f)
+                                if (WtmColors.IsLight) {
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.92f),
+                                            WtmColors.TechYellow.copy(alpha = 0.10f)
+                                        )
                                     )
-                                )
+                                } else {
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.22f),
+                                            Color.White.copy(alpha = 0.07f)
+                                        )
+                                    )
+                                }
                             } else {
                                 Brush.verticalGradient(
                                     listOf(WtmColors.SurfaceHighlight, WtmColors.SurfaceHighlight)
@@ -925,7 +950,7 @@ private fun LiquidBottomNavigation(
                 state = hazeState,
                 style = HazeStyle(
                     backgroundColor = WtmColors.BgDark,
-                    tint = HazeTint(Color(0xFF0E111B).copy(alpha = 0.62f)),
+                    tint = HazeTint(WtmColors.DockedBarHazeTint),
                     blurRadius = 24.dp,
                     noiseFactor = 0.05f
                 )
@@ -955,7 +980,7 @@ private fun LiquidBottomNavigation(
                             .weight(1f)
                             .height(46.dp)
                             .clip(ObsidianShapes.Pill)
-                            .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+                            .background(if (isSelected) WtmColors.GlassHighlightSoft else Color.Transparent)
                             .clickable { onSelectTab(spec.tab) },
                         contentAlignment = Alignment.Center
                     ) {

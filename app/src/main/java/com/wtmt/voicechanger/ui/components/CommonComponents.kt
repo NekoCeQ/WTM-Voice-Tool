@@ -93,34 +93,67 @@ fun formatDuration(seconds: Double): String {
  * Directional Liquid Glass specular rim brush (bright top-left specular edge -> soft middle -> refracted bottom-right).
  */
 fun liquidGlassRimBrush(accent: Color? = null): Brush {
+    val isLight = WtmColors.IsLight
     return if (accent != null) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.45f),
-                accent.copy(alpha = 0.55f),
-                accent.copy(alpha = 0.16f),
-                Color.White.copy(alpha = 0.25f)
+        if (isLight) {
+            Brush.linearGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.55f),
+                    accent.copy(alpha = 0.30f),
+                    Color.White.copy(alpha = 0.85f),
+                    accent.copy(alpha = 0.28f)
+                )
             )
-        )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.45f),
+                    accent.copy(alpha = 0.55f),
+                    accent.copy(alpha = 0.16f),
+                    Color.White.copy(alpha = 0.25f)
+                )
+            )
+        }
     } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.08f),
-                Color.White.copy(alpha = 0.05f),
-                Color.White.copy(alpha = 0.20f)
+        if (isLight) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.92f),
+                    Color(0xFF0F172A).copy(alpha = 0.14f),
+                    Color(0xFF0F172A).copy(alpha = 0.08f),
+                    Color.White.copy(alpha = 0.72f)
+                )
             )
-        )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.34f),
+                    Color.White.copy(alpha = 0.08f),
+                    Color.White.copy(alpha = 0.05f),
+                    Color.White.copy(alpha = 0.20f)
+                )
+            )
+        }
     }
 }
 
-fun liquidGlassSheenBrush(): Brush = Brush.verticalGradient(
-    colors = listOf(
-        Color.White.copy(alpha = 0.12f),
-        Color.White.copy(alpha = 0.03f),
-        Color.White.copy(alpha = 0.06f)
+fun liquidGlassSheenBrush(): Brush = if (WtmColors.IsLight) {
+    Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.55f),
+            Color.White.copy(alpha = 0.12f),
+            Color.White.copy(alpha = 0.28f)
+        )
     )
-)
+} else {
+    Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.12f),
+            Color.White.copy(alpha = 0.03f),
+            Color.White.copy(alpha = 0.06f)
+        )
+    )
+}
 
 val LocalLiquidGlassEnabled = compositionLocalOf { true }
 
@@ -240,7 +273,11 @@ fun GlassCard(
 
     val isCustomAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
     val rimBrush = if (isCustomAccentBorder) liquidGlassRimBrush(borderColor) else liquidGlassRimBrush(null)
-    val glassFill = if (containerColor.alpha > 0.92f) containerColor.copy(alpha = 0.72f) else containerColor
+    val glassFill = when {
+        WtmColors.IsLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.86f)
+        !WtmColors.IsLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.72f)
+        else -> containerColor
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -275,7 +312,7 @@ fun ObsidianGradientButton(
     } else {
         Brush.horizontalGradient(listOf(WtmColors.SurfaceHighlight, WtmColors.SurfaceHighlight))
     }
-    val contentColor = if (enabled) WtmColors.BgDark else WtmColors.TextMuted
+    val contentColor = if (enabled) WtmColors.OnAccent else WtmColors.TextMuted
 
     Box(
         modifier = modifier
@@ -362,12 +399,21 @@ fun <T> ObsidianSegmentedBar(
                 .fillMaxHeight()
                 .clip(ObsidianShapes.Pill)
                 .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.20f),
-                            Color.White.copy(alpha = 0.08f)
+                    if (WtmColors.IsLight) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.95f),
+                                Color(0xFFF8FAFC).copy(alpha = 0.88f)
+                            )
                         )
-                    )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.20f),
+                                Color.White.copy(alpha = 0.08f)
+                            )
+                        )
+                    }
                 )
                 .border(1.dp, liquidGlassRimBrush(WtmColors.TechYellow), ObsidianShapes.Pill)
         )

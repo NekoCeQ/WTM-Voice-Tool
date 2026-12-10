@@ -76,6 +76,7 @@ import com.wtmt.voicechanger.adb.AdbPairingUiState
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.ThemeAccent
+import com.wtmt.voicechanger.data.ThemeMode
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.ProviderState
 import com.wtmt.voicechanger.storage.ProviderStatus
@@ -83,6 +84,7 @@ import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.UpdateUiState
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
+import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
@@ -117,6 +119,7 @@ fun SettingsScreen(
     onToggleAutoRestoreOnExit: (Boolean) -> Unit,
     onToggleLiquidGlass: (Boolean) -> Unit,
     onToggleFloatingBottomBar: (Boolean) -> Unit,
+    onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectThemeAccent: (ThemeAccent) -> Unit,
     onOpenAbout: () -> Unit,
     onSaveGamePath: (String, String, String) -> Unit,
@@ -297,6 +300,38 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "外观模式",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = WtmColors.TextPrimary
+                            )
+                            StatusPill(
+                                text = config.themeMode.label,
+                                color = WtmColors.ElectricCyan
+                            )
+                        }
+                        ObsidianSegmentedBar(
+                            items = ThemeMode.entries,
+                            selected = config.themeMode,
+                            labelOf = { it.label },
+                            onSelect = { mode ->
+                                if (mode != config.themeMode) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectThemeMode(mode)
+                                }
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -321,7 +356,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             ThemeAccent.entries.forEach { preset ->
-                                val presetPalette = paletteForAccent(preset)
+                                val presetPalette = paletteForAccent(preset, WtmColors.IsLight)
                                 val selected = config.themeAccent == preset
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -347,7 +382,7 @@ fun SettingsScreen(
                                             )
                                             .border(
                                                 width = if (selected) 2.dp else 1.dp,
-                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.2f),
+                                                color = if (selected) WtmColors.TextPrimary else WtmColors.BorderGlass,
                                                 shape = CircleShape
                                             ),
                                         contentAlignment = Alignment.Center
@@ -356,7 +391,7 @@ fun SettingsScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Check,
                                                 contentDescription = preset.label,
-                                                tint = Color(0xFF090A0E),
+                                                tint = presetPalette.onAccent,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -376,7 +411,7 @@ fun SettingsScreen(
 
                     SettingsSwitchRow(
                         title = "液态玻璃效果",
-                        subtitle = "开启实时背景折射模糊、动态呼吸流光与斜向高光描边；关闭切换纯净低功耗深色",
+                        subtitle = "开启实时背景折射模糊、动态呼吸流光与高光描边；关闭切换纯净低功耗纯色",
                         checked = config.enableLiquidGlass,
                         onCheckedChange = onToggleLiquidGlass
                     )

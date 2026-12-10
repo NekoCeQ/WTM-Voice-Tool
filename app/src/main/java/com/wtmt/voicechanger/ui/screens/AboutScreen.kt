@@ -307,7 +307,7 @@ fun AboutSubScreen(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(16.dp),
                                             strokeWidth = 2.dp,
-                                            color = WtmColors.BgDark
+                                            color = WtmColors.OnAccent
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text("正在检查更新...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -568,12 +568,12 @@ private fun AboutTopBar(
                 state = hazeState,
                 style = HazeStyle(
                     backgroundColor = WtmColors.BgDark,
-                    tint = HazeTint(Color(0xFF0C101B).copy(alpha = 0.28f)),
+                    tint = HazeTint(WtmColors.TopBarHazeTint),
                     blurRadius = 24.dp,
                     noiseFactor = 0.04f
                 )
             )
-            .background(Color(0xFF0A0D16).copy(alpha = 0.34f))
+            .background(WtmColors.TopBarOverlayTint)
     } else {
         Modifier.background(WtmColors.SurfaceDark.copy(alpha = 0.96f))
     }
@@ -608,7 +608,7 @@ private fun AboutTopBar(
         }
         HorizontalDivider(
             thickness = 0.6.dp,
-            color = if (liquidEnabled) Color.White.copy(alpha = 0.08f) else WtmColors.BorderSubtle
+            color = if (liquidEnabled) WtmColors.GlassHighlightSoft else WtmColors.BorderSubtle
         )
     }
 }

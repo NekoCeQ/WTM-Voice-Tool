@@ -191,7 +191,7 @@ fun FirstLaunchDisclaimerDialog(
                         onCheckedChange = { agreed = it },
                         colors = CheckboxDefaults.colors(
                             checkedColor = WtmColors.TechYellow,
-                            checkmarkColor = WtmColors.BgDark,
+                            checkmarkColor = WtmColors.OnAccent,
                             uncheckedColor = WtmColors.TextSecondary
                         )
                     )

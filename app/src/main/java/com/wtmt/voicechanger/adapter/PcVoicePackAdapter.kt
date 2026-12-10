@@ -263,7 +263,7 @@ class PcVoicePackAdapter(
 
         val customEventNotice: String? = when {
             eventOverrides != null ->
-                "已自动解析端游事件图：识别到 ${eventOverrides.uniqueClipCount} 条自定义事件语音（关联 ${eventOverrides.resolvedEventCount} 个车组事件），生成时将自动优先无损移植进手游车组槽位；若不想混入其他语种男声，可取消勾选 _de/_en/_ru 并改勾 crew_dialogs_ground.assets.bank。"
+                "已自动解析端游事件图：识别到 ${eventOverrides.uniqueClipCount} 条自定义事件语音（关联 ${eventOverrides.resolvedEventCount} 个车组事件），生成时将自动优先无损移植进手游车组槽位；若不想混入端游自带的其他语种语音，可取消勾选 _de/_en/_ru 等文件并改勾 crew_dialogs_ground.assets.bank。"
             groundEventFile != null && groundCustomAssetsTriple != null -> {
                 val hasCustomNames = groundCustomAssetsTriple.third?.fsb5Blocks?.firstOrNull()?.samples?.any {
                     !it.name.lowercase().startsWith("voice_message_")

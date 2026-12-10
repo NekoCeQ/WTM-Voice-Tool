@@ -13,10 +13,12 @@ import com.wtmt.voicechanger.fmod.DecodedAudio
 import com.wtmt.voicechanger.fmod.FmodBankInfo
 import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.fmod.FmodBankRepacker
+import com.wtmt.voicechanger.fmod.FmodEventGraphResolver
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.FsbVorbisBatchDecoder
 import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
+import com.wtmt.voicechanger.fmod.ResolvedEventOverrides
 import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.storage.PathSafetyGuard
@@ -65,7 +67,9 @@ data class PcAdaptSession(
     val detectedGameBanks: List<String>,
     val skippedFilesCount: Int,
     val languageTarget: LanguageTarget,
-    val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL
+    val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
+    val eventOverrides: ResolvedEventOverrides? = null,
+    val customEventNotice: String? = null
 )
 
 class PcVoicePackAdapter(
@@ -231,8 +235,47 @@ class PcVoicePackAdapter(
         languageTarget: LanguageTarget
     ): PcAdaptSession {
         val gameBanks = fetchInstalledGameBankNames()
-        val rawItems = extracted.map { (srcRel, file) ->
-            val bankInfo = FmodBankParser.parse(file).getOrNull()
+        val parsedList = extracted.map { (srcRel, file) ->
+            Triple(srcRel, file, FmodBankParser.parse(file).getOrNull())
+        }
+
+        // Detect custom-event-graph PC mods (e.g. crew_dialogs_ground.bank + crew_dialogs_ground.assets.bank + masterbank.strings.bank)
+        val groundEventFile = parsedList.firstOrNull {
+            it.second.name.equals("crew_dialogs_ground.bank", ignoreCase = true) && it.second.length() > 10_000L
+        }?.second
+        val groundCustomAssetsTriple = parsedList.firstOrNull {
+            it.second.name.equals("crew_dialogs_ground.assets.bank", ignoreCase = true) &&
+                (it.third?.totalSubsounds ?: 0) > 0
+        }
+        val stringsBankFile = parsedList.firstOrNull {
+            it.second.name.equals("masterbank.strings.bank", ignoreCase = true)
+        }?.second
+
+        val eventOverrides = if (groundEventFile != null && groundCustomAssetsTriple != null && stringsBankFile != null) {
+            FmodEventGraphResolver.resolveCustomEventOverrides(
+                eventBankFile = groundEventFile,
+                assetsBankFile = groundCustomAssetsTriple.second,
+                stringsBankFile = stringsBankFile
+            )
+        } else {
+            null
+        }
+
+        val customEventNotice: String? = when {
+            eventOverrides != null ->
+                "已自动解析端游事件图：识别到 ${eventOverrides.uniqueClipCount} 条自定义事件语音（关联 ${eventOverrides.resolvedEventCount} 个车组事件），生成时将自动优先无损移植进手游车组槽位；若不想混入其他语种男声，可取消勾选 _de/_en/_ru 并改勾 crew_dialogs_ground.assets.bank。"
+            groundEventFile != null && groundCustomAssetsTriple != null -> {
+                val hasCustomNames = groundCustomAssetsTriple.third?.fsb5Blocks?.firstOrNull()?.samples?.any {
+                    !it.name.lowercase().startsWith("voice_message_")
+                } == true
+                if (hasCustomNames) {
+                    "检测到改事件图型端游语音包，但缺少 masterbank.strings.bank，无法自动反查自定义事件；可在自制工坊打开 crew_dialogs_ground.assets.bank 试听提取。"
+                } else null
+            }
+            else -> null
+        }
+
+        val rawItems = parsedList.map { (srcRel, file, bankInfo) ->
             buildMappingItem(
                 srcRel = srcRel,
                 file = file,
@@ -253,7 +296,9 @@ class PcVoicePackAdapter(
             items = items,
             detectedGameBanks = gameBanks,
             skippedFilesCount = skipped,
-            languageTarget = languageTarget
+            languageTarget = languageTarget,
+            eventOverrides = eventOverrides,
+            customEventNotice = customEventNotice
         )
     }
 
@@ -365,6 +410,7 @@ class PcVoicePackAdapter(
             val stagedMatchScore = mutableMapOf<String, Int>()
             var transplantedBanks = 0
             var totalMatchedTracks = 0
+            var totalEventOverrideTracks = 0
             var totalMobileSlots = 0
             var rawCopiedBanks = 0
             var zeroMatchSkippedBanks = 0
@@ -391,6 +437,12 @@ class PcVoicePackAdapter(
                     cacheDir = templateCacheDir
                 )
 
+                val applicableOverrides = if (target.lowercase().contains("crew_dialogs_ground")) {
+                    session.eventOverrides
+                } else {
+                    null
+                }
+
                 var producedFile: File? = item.sourceFile
                 var matchScore = 0
                 if (templateFile != null) {
@@ -400,6 +452,7 @@ class PcVoicePackAdapter(
                         mobileTemplateFile = templateFile,
                         pcSourceFile = item.sourceFile,
                         outputFile = outBank,
+                        eventOverrides = applicableOverrides,
                         onProgress = { subP, subMsg ->
                             onProgress(baseP + transplantSpan * subP, subMsg)
                         }
@@ -412,6 +465,7 @@ class PcVoicePackAdapter(
                             matchScore = tr.matchedCount
                             transplantedBanks++
                             totalMatchedTracks += tr.matchedCount
+                            totalEventOverrideTracks += tr.eventOverrideCount
                             totalMobileSlots += tr.totalMobileSlots
                         } else {
                             // 0 matching track names against mobile template: copying raw PC bank would silence the game
@@ -477,11 +531,12 @@ class PcVoicePackAdapter(
                 if (zeroMatchSkippedBanks > 0) add("跳过 $zeroMatchSkippedBanks 个无匹配音轨文件")
                 if (emptySkippedBanks > 0) add("跳过 $emptySkippedBanks 个空占位文件")
             }.joinToString("、")
+            val overrideHint = if (totalEventOverrideTracks > 0) "（含事件图还原 $totalEventOverrideTracks 条自定义语音）" else ""
             val baseDesc = when {
                 transplantedBanks > 0 && rawCopiedBanks == 0 ->
-                    "PC 端游无损音轨移植 · 匹配 $totalMatchedTracks/$totalMobileSlots 条语音（保留手游原版 Bank GUID 与索引）"
+                    "PC 端游无损音轨移植 · 匹配 $totalMatchedTracks/$totalMobileSlots 条语音$overrideHint"
                 transplantedBanks > 0 ->
-                    "无损移植 $transplantedBanks 个 Bank（$totalMatchedTracks/$totalMobileSlots 条音轨），另直接映射 $rawCopiedBanks 个"
+                    "无损移植 $transplantedBanks 个 Bank（$totalMatchedTracks/$totalMobileSlots 条音轨$overrideHint），另直接映射 $rawCopiedBanks 个"
                 else ->
                     "由 PC 端游语音包转换，共 ${stagedMap.size} 个 Bank（未读取到手游原版模板，仅做文件名映射）"
             }.let { if (skippedHint.isNotBlank()) "$it · $skippedHint" else it }

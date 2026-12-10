@@ -1113,7 +1113,7 @@ private fun SelectableVoicePackRow(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isActiveOnDisk) {
-                        StatusPill(text = "目录生效", color = WtmColors.SignalGreen)
+                        StatusPill(text = "当前已加载", color = WtmColors.SignalGreen)
                     }
                 }
                 Row(

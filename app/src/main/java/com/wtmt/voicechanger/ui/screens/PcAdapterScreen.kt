@@ -334,6 +334,36 @@ fun PcAdapterScreen(
                             }
                         }
 
+                        session.customEventNotice?.let { notice ->
+                            val isResolved = session.eventOverrides != null
+                            val tint = if (isResolved) WtmColors.SignalGreen else WtmColors.TechYellow
+                            Surface(
+                                shape = ObsidianShapes.ButtonCompact,
+                                color = tint.copy(alpha = 0.11f),
+                                border = BorderStroke(0.75.dp, tint.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isResolved) Icons.Rounded.AutoFixHigh else Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = notice,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.5.sp,
+                                        color = WtmColors.TextPrimary
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
                             text = "提醒：跨端移植兼容问题与端游原作者无关，如遇导入异常或无声请在本工具仓库反馈，请勿打扰端游语音包原作者。",
                             fontSize = 11.sp,

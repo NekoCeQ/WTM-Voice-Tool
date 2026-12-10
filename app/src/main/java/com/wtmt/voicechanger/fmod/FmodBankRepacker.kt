@@ -34,7 +34,8 @@ data class BankTransplantResult(
     val matchedCount: Int,
     val preservedOriginalCount: Int,
     val totalMobileSlots: Int,
-    val codecMode: Fsb5Mode
+    val codecMode: Fsb5Mode,
+    val eventOverrideCount: Int = 0
 )
 
 /**
@@ -463,6 +464,7 @@ object FmodBankRepacker {
         mobileTemplateFile: File,
         pcSourceFile: File,
         outputFile: File,
+        eventOverrides: ResolvedEventOverrides? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankTransplantResult> = runCatching {
         onProgress(0.05f, "正在解析手游模板与 PC 语音包结构...")
@@ -471,9 +473,21 @@ object FmodBankRepacker {
 
         val mobileBlock = mobileInfo.fsb5Blocks.firstOrNull()
             ?: error("手游模板 Bank 中未找到 FSB5 音频容器: ${mobileTemplateFile.name}")
-        require(pcInfo.fsb5Blocks.isNotEmpty()) {
+        require(pcInfo.fsb5Blocks.isNotEmpty() || eventOverrides != null) {
             "PC 源 Bank 中未找到 FSB5 音频容器: ${pcSourceFile.name}"
         }
+
+        // Preserve only extra chunk types known to be compatible with the mobile FMOD runtime
+        // (strips FMOD 2.02+ chunk 13 PeakVolume if absent from the mobile template)
+        val allowedExtraChunkTypes = HashSet<Int>(
+            listOf(1, 2, 3, 4, 6, 7, 9, 10, 11)
+        ).apply {
+            mobileBlock.samples.forEach { s ->
+                s.rawExtraChunks.forEach { add(it.type) }
+            }
+        }
+        fun sanitizeExtraChunks(chunks: List<Fsb5ExtraChunk>): List<Fsb5ExtraChunk> =
+            chunks.filter { it.type in allowedExtraChunkTypes }
 
         // Index all PC samples by lowercase sample name (keep first occurrence for duplicated PC entries)
         val pcSampleMap = LinkedHashMap<String, Pair<Fsb5ContainerInfo, Fsb5SampleInfo>>()
@@ -486,90 +500,162 @@ object FmodBankRepacker {
             }
         }
 
+        val overrideBlock = eventOverrides?.assetsBankInfo?.fsb5Blocks?.firstOrNull()
+        val eventCycleCounter = HashMap<List<Int>, Int>()
+
         val totalSlots = mobileBlock.samples.size
         val builtSamples = ArrayList<BuiltSample>(totalSlots)
         var matchedCount = 0
+        var eventOverrideCount = 0
         var preservedCount = 0
 
         RandomAccessFile(mobileTemplateFile, "r").use { mobRaf ->
             RandomAccessFile(pcSourceFile, "r").use { pcRaf ->
-                fun readSlice(raf: RandomAccessFile, container: Fsb5ContainerInfo, sample: Fsb5SampleInfo): ByteArray {
-                    if (sample.dataSize <= 0L) return ByteArray(0)
-                    val absOffset = container.dataFileOffset + sample.dataOffsetInFsbData
-                    require(absOffset >= 0L && absOffset + sample.dataSize <= raf.length()) {
-                        "音轨偏移越界: ${sample.name} (offset=$absOffset, size=${sample.dataSize})"
-                    }
-                    val bytes = ByteArray(sample.dataSize.toInt())
-                    raf.seek(absOffset)
-                    raf.readFully(bytes)
-                    return bytes
-                }
-
-                mobileBlock.samples.forEachIndexed { idx, mobSample ->
-                    if (idx % 24 == 0) {
-                        val p = 0.10f + 0.65f * (idx.toFloat() / maxOf(1, totalSlots))
-                        onProgress(p, "无损移植音轨 ${idx + 1}/$totalSlots...")
+                val overrideRaf = eventOverrides?.assetsBankFile
+                    ?.takeIf { it.isFile }
+                    ?.let { RandomAccessFile(it, "r") }
+                try {
+                    fun readSlice(raf: RandomAccessFile, container: Fsb5ContainerInfo, sample: Fsb5SampleInfo): ByteArray {
+                        if (sample.dataSize <= 0L) return ByteArray(0)
+                        val absOffset = container.dataFileOffset + sample.dataOffsetInFsbData
+                        require(absOffset >= 0L && absOffset + sample.dataSize <= raf.length()) {
+                            "音轨偏移越界: ${sample.name} (offset=$absOffset, size=${sample.dataSize})"
+                        }
+                        val bytes = ByteArray(sample.dataSize.toInt())
+                        raf.seek(absOffset)
+                        raf.readFully(bytes)
+                        return bytes
                     }
 
-                    val pcMatch = pcSampleMap[mobSample.name.trim().lowercase()]
-                    if (pcMatch != null && pcMatch.first.mode == mobileBlock.mode && pcMatch.second.dataSize > 0L) {
-                        val (pcBlock, pcSample) = pcMatch
-                        val rawAudio = readSlice(pcRaf, pcBlock, pcSample)
-                        builtSamples.add(
-                            BuiltSample(
-                                name = mobSample.name,
-                                sampleRate = pcSample.sampleRate,
+                    mobileBlock.samples.forEachIndexed { idx, mobSample ->
+                        if (idx % 24 == 0) {
+                            val p = 0.10f + 0.65f * (idx.toFloat() / maxOf(1, totalSlots))
+                            onProgress(p, "无损移植音轨 ${idx + 1}/$totalSlots...")
+                        }
+
+                        // Priority 1: Custom PC event-graph override clip (from crew_dialogs_ground.assets.bank)
+                        var handledByOverride = false
+                        if (eventOverrides != null && overrideBlock != null && overrideRaf != null) {
+                            val candidateIndices = eventOverrides.findSampleIndicesForMobileSlot(mobSample.name)
+                            if (!candidateIndices.isNullOrEmpty()) {
+                                val turn = eventCycleCounter[candidateIndices] ?: 0
+                                eventCycleCounter[candidateIndices] = turn + 1
+                                val chosenIdx = candidateIndices[turn % candidateIndices.size]
+                                val ovSample = overrideBlock.samples.getOrNull(chosenIdx)
+                                if (ovSample != null && ovSample.dataSize > 0L) {
+                                    if (overrideBlock.mode == mobileBlock.mode) {
+                                        val rawAudio = readSlice(overrideRaf, overrideBlock, ovSample)
+                                        builtSamples.add(
+                                            BuiltSample(
+                                                name = mobSample.name,
+                                                sampleRate = ovSample.sampleRate,
+                                                channels = ovSample.channels,
+                                                numFrames = ovSample.numSamples,
+                                                loopStart = ovSample.loopStart,
+                                                loopEnd = ovSample.loopEnd,
+                                                encodedBytes = rawAudio,
+                                                rawExtraChunks = sanitizeExtraChunks(ovSample.rawExtraChunks)
+                                            )
+                                        )
+                                        matchedCount++
+                                        eventOverrideCount++
+                                        handledByOverride = true
+                                    } else if (overrideBlock.mode.canDecodeToPcm &&
+                                        (mobileBlock.mode == Fsb5Mode.PCM16 || mobileBlock.mode == Fsb5Mode.FADPCM)
+                                    ) {
+                                        val rawAudio = readSlice(overrideRaf, overrideBlock, ovSample)
+                                        val pcm = FsbAudioCodec.decodeToPcm16(
+                                            rawBytes = rawAudio,
+                                            mode = overrideBlock.mode,
+                                            channels = ovSample.channels,
+                                            numFrames = ovSample.numSamples.toInt()
+                                        ).getOrThrow()
+                                        val reencoded = FsbAudioCodec.encodeFromPcm16(pcm, ovSample.channels, mobileBlock.mode)
+                                        builtSamples.add(
+                                            BuiltSample(
+                                                name = mobSample.name,
+                                                sampleRate = ovSample.sampleRate,
+                                                channels = ovSample.channels,
+                                                numFrames = (pcm.size / ovSample.channels.coerceAtLeast(1)).toLong(),
+                                                loopStart = ovSample.loopStart,
+                                                loopEnd = ovSample.loopEnd,
+                                                encodedBytes = reencoded
+                                            )
+                                        )
+                                        matchedCount++
+                                        eventOverrideCount++
+                                        handledByOverride = true
+                                    }
+                                }
+                            }
+                        }
+
+                        if (handledByOverride) return@forEachIndexed
+
+                        // Priority 2: Standard track-name match from localized PC bank
+                        val pcMatch = pcSampleMap[mobSample.name.trim().lowercase()]
+                        if (pcMatch != null && pcMatch.first.mode == mobileBlock.mode && pcMatch.second.dataSize > 0L) {
+                            val (pcBlock, pcSample) = pcMatch
+                            val rawAudio = readSlice(pcRaf, pcBlock, pcSample)
+                            builtSamples.add(
+                                BuiltSample(
+                                    name = mobSample.name,
+                                    sampleRate = pcSample.sampleRate,
+                                    channels = pcSample.channels,
+                                    numFrames = pcSample.numSamples,
+                                    loopStart = pcSample.loopStart,
+                                    loopEnd = pcSample.loopEnd,
+                                    encodedBytes = rawAudio,
+                                    rawExtraChunks = sanitizeExtraChunks(pcSample.rawExtraChunks)
+                                )
+                            )
+                            matchedCount++
+                        } else if (pcMatch != null &&
+                            pcMatch.first.mode.canDecodeToPcm &&
+                            (mobileBlock.mode == Fsb5Mode.PCM16 || mobileBlock.mode == Fsb5Mode.FADPCM) &&
+                            pcMatch.second.dataSize > 0L
+                        ) {
+                            val (pcBlock, pcSample) = pcMatch
+                            val rawAudio = readSlice(pcRaf, pcBlock, pcSample)
+                            val pcm = FsbAudioCodec.decodeToPcm16(
+                                rawBytes = rawAudio,
+                                mode = pcBlock.mode,
                                 channels = pcSample.channels,
-                                numFrames = pcSample.numSamples,
-                                loopStart = pcSample.loopStart,
-                                loopEnd = pcSample.loopEnd,
-                                encodedBytes = rawAudio,
-                                rawExtraChunks = pcSample.rawExtraChunks
+                                numFrames = pcSample.numSamples.toInt()
+                            ).getOrThrow()
+                            val reencoded = FsbAudioCodec.encodeFromPcm16(pcm, pcSample.channels, mobileBlock.mode)
+                            builtSamples.add(
+                                BuiltSample(
+                                    name = mobSample.name,
+                                    sampleRate = pcSample.sampleRate,
+                                    channels = pcSample.channels,
+                                    numFrames = (pcm.size / pcSample.channels.coerceAtLeast(1)).toLong(),
+                                    loopStart = pcSample.loopStart,
+                                    loopEnd = pcSample.loopEnd,
+                                    encodedBytes = reencoded
+                                )
                             )
-                        )
-                        matchedCount++
-                    } else if (pcMatch != null &&
-                        pcMatch.first.mode.canDecodeToPcm &&
-                        (mobileBlock.mode == Fsb5Mode.PCM16 || mobileBlock.mode == Fsb5Mode.FADPCM) &&
-                        pcMatch.second.dataSize > 0L
-                    ) {
-                        val (pcBlock, pcSample) = pcMatch
-                        val rawAudio = readSlice(pcRaf, pcBlock, pcSample)
-                        val pcm = FsbAudioCodec.decodeToPcm16(
-                            rawBytes = rawAudio,
-                            mode = pcBlock.mode,
-                            channels = pcSample.channels,
-                            numFrames = pcSample.numSamples.toInt()
-                        ).getOrThrow()
-                        val reencoded = FsbAudioCodec.encodeFromPcm16(pcm, pcSample.channels, mobileBlock.mode)
-                        builtSamples.add(
-                            BuiltSample(
-                                name = mobSample.name,
-                                sampleRate = pcSample.sampleRate,
-                                channels = pcSample.channels,
-                                numFrames = (pcm.size / pcSample.channels.coerceAtLeast(1)).toLong(),
-                                loopStart = pcSample.loopStart,
-                                loopEnd = pcSample.loopEnd,
-                                encodedBytes = reencoded
+                            matchedCount++
+                        } else {
+                            // Priority 3: Preserve original mobile sample
+                            val rawAudio = readSlice(mobRaf, mobileBlock, mobSample)
+                            builtSamples.add(
+                                BuiltSample(
+                                    name = mobSample.name,
+                                    sampleRate = mobSample.sampleRate,
+                                    channels = mobSample.channels,
+                                    numFrames = mobSample.numSamples,
+                                    loopStart = mobSample.loopStart,
+                                    loopEnd = mobSample.loopEnd,
+                                    encodedBytes = rawAudio,
+                                    rawExtraChunks = mobSample.rawExtraChunks
+                                )
                             )
-                        )
-                        matchedCount++
-                    } else {
-                        val rawAudio = readSlice(mobRaf, mobileBlock, mobSample)
-                        builtSamples.add(
-                            BuiltSample(
-                                name = mobSample.name,
-                                sampleRate = mobSample.sampleRate,
-                                channels = mobSample.channels,
-                                numFrames = mobSample.numSamples,
-                                loopStart = mobSample.loopStart,
-                                loopEnd = mobSample.loopEnd,
-                                encodedBytes = rawAudio,
-                                rawExtraChunks = mobSample.rawExtraChunks
-                            )
-                        )
-                        preservedCount++
+                            preservedCount++
+                        }
                     }
+                } finally {
+                    runCatching { overrideRaf?.close() }
                 }
             }
         }
@@ -605,7 +691,8 @@ object FmodBankRepacker {
             matchedCount = matchedCount,
             preservedOriginalCount = preservedCount,
             totalMobileSlots = totalSlots,
-            codecMode = mobileBlock.mode
+            codecMode = mobileBlock.mode,
+            eventOverrideCount = eventOverrideCount
         )
     }
 

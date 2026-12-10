@@ -9,6 +9,7 @@ import com.wtmt.voicechanger.fmod.FmodBankInfo
 import com.wtmt.voicechanger.fmod.Fsb5ContainerInfo
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.ResolvedEventOverrides
 import com.wtmt.voicechanger.fmod.SndhOffsetMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -286,5 +287,41 @@ class PcAdapterAndPathTest {
         assertFalse(deduped.getValue("ru").enabled)
         assertFalse(deduped.getValue("aux").enabled)
         assertFalse(deduped.getValue("zh_empty").enabled)
+    }
+
+    @Test
+    fun matchesCustomEventOverridesToMobileVariantSlots() {
+        val dummyInfo = FmodBankInfo(
+            fileName = "crew_dialogs_ground.assets.bank",
+            fileSize = 1024L,
+            isRiffFev = true,
+            fmodVersion = 142,
+            compatVersion = 140,
+            chunks = emptyList(),
+            sndhMode = SndhOffsetMode.NONE,
+            sndhHeaderValue = null,
+            sndhEntries = emptyList(),
+            fsb5Blocks = emptyList()
+        )
+        val overrides = ResolvedEventOverrides(
+            assetsBankFile = File("crew_dialogs_ground.assets.bank"),
+            assetsBankInfo = dummyInfo,
+            eventLeafToSampleIndices = mapOf(
+                "voice_message_commander_target" to listOf(1, 2),
+                "voice_message_commander_target_tank" to listOf(10, 11, 12),
+                "voice_message_loader_weve_been_hit" to listOf(20, 21)
+            ),
+            resolvedEventCount = 3,
+            uniqueClipCount = 7
+        )
+
+        // Exact match
+        assertEquals(listOf(20, 21), overrides.findSampleIndicesForMobileSlot("voice_message_loader_weve_been_hit"))
+        // Variant suffix match (_v1, _v2)
+        assertEquals(listOf(20, 21), overrides.findSampleIndicesForMobileSlot("voice_message_loader_weve_been_hit_v2"))
+        // Longest prefix wins (target_tank beats target)
+        assertEquals(listOf(10, 11, 12), overrides.findSampleIndicesForMobileSlot("voice_message_commander_target_tank_v1"))
+        // Unrelated slot returns null
+        assertEquals(null, overrides.findSampleIndicesForMobileSlot("voice_message_driver_reverse_v1"))
     }
 }

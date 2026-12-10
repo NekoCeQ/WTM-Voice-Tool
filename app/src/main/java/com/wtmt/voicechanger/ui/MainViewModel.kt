@@ -447,6 +447,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configStore.update { it.copy(onboardingDismissed = dismissed) }
     }
 
+    fun markLaunchGuideShown() {
+        configStore.update { it.copy(launchGuideShown = true) }
+    }
+
     fun acceptDisclaimer() {
         configStore.update { it.copy(disclaimerAccepted = true) }
     }

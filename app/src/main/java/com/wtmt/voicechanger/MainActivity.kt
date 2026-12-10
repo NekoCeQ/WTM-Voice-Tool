@@ -324,6 +324,7 @@ class MainActivity : ComponentActivity() {
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                         onOpenGuide = { showGuideSheet = true },
                                         onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
+                                        onMarkLaunchGuideShown = { viewModel.markLaunchGuideShown() },
                                         onDismissIntegrityBannerPermanently = { viewModel.dismissIntegrityBannerPermanently() },
                                         onOpenOfficialRepo = { openExternalUrl(UpdateChecker.REPO_URL) },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,7 +49,8 @@ import com.wtmt.voicechanger.ui.theme.WtmColors
 private data class GuideStepSpec(
     val number: String,
     val title: String,
-    val description: String
+    val description: String,
+    val highlight: Boolean = false
 )
 
 private data class GuideFaqSpec(
@@ -66,23 +68,30 @@ fun QuickGuideBottomSheet(
         listOf(
             GuideStepSpec(
                 number = "1",
-                title = "授予目录与悬浮窗权限",
-                description = "前往「设置」启用 Root、Shizuku 或内置无线 ADB（免装 Shizuku，配对激活后可关无线调试离线保活），并开启悬浮窗权限。"
+                title = "配置目录读写权限（选一种即可）",
+                description = "前往「设置 → 权限引擎」，按手机情况任选一种：免 Root 推荐「内置无线 ADB（离线保活）」或「Shizuku」；已 Root 直接选「Root」。配置成功后右上角状态胶囊会变绿。"
             ),
             GuideStepSpec(
                 number = "2",
-                title = "导入手游包或转换 PC 端游包",
-                description = "首页点「导入」选择 ZIP / .bank；若是 PC 端游语音包，系统会自动识别并引导进入「PC 适配」无损移植到手游。"
+                title = "开启悬浮窗权限",
+                description = "用于在游戏中显示边缘悬浮按钮，让你进入主大厅后一键替换语音（若暂不开启，也可以在进大厅后下拉系统通知栏点击「立即替换语音」）。"
             ),
             GuideStepSpec(
                 number = "3",
-                title = "安全启动 War Thunder Mobile",
-                description = "首页选中语音包后点「安全启动」，工具会先确保游戏目录处于原版状态，避免开屏触发完整性校验。"
+                title = "导入手游语音包或转换 PC 端游包",
+                description = "在首页点击「导入」选择 ZIP / 文件夹 / .bank 文件；若导入的是 PC 端游语音包，系统会自动识别并引导进入「PC 适配」无损移植。外语端游包可在顶部勾选「强制映射中文 (_zh)」让手游中文界面直接发声。"
             ),
             GuideStepSpec(
                 number = "4",
-                title = "进大厅后轻点边缘「替换语音」",
-                description = "等游戏进入主大厅后，轻点屏幕边缘悬浮按钮完成替换（成功 2 秒自动隐藏，退出游戏自动还原原版）。"
+                title = "点击「安全启动」并等待进入游戏主大厅",
+                description = "首页选中语音包后点「安全启动 War Thunder Mobile」。此时工具会以原版语音启动游戏以顺利通过开屏校验——请耐心等加载完成、看到车库与战斗按钮界面后再执行下一步（加载界面不要提前点悬浮窗）。",
+                highlight = true
+            ),
+            GuideStepSpec(
+                number = "5",
+                title = "在游戏主大厅轻点边缘「进大厅后点我替换」",
+                description = "看到车库/主大厅界面后，轻点屏幕左/右边缘的悬浮胶囊。按钮变绿显示「替换成功」并在 2 秒后自动隐藏，说明语音包已生效，直接开局即可！退出游戏后后台守护会自动还原原版语音。",
+                highlight = true
             )
         )
     }
@@ -90,24 +99,28 @@ fun QuickGuideBottomSheet(
     val faqs = remember {
         listOf(
             GuideFaqSpec(
+                question = "为什么替换成功了，进对局还是原版语音或没声音？",
+                answer = "请按以下 3 点依次排查：\n1. 替换时机：是否还没进主大厅、在开屏加载条时就提前点了替换？提前替换会被客户端开屏校验重新下载原版覆盖，请务必看到车库主大厅后再点悬浮窗。\n2. 游戏内语言设置：War Thunder Mobile 目前支持中/英/俄/德/日/法 6 国成员组语音，请确保游戏内「音频设置」所选语言与语音包覆盖的语言槽位一致（如强制映射 _zh 请在游戏里选中文成员组语音）。\n3. 语音音量偏小：可在首页语音包右侧「...」菜单中使用「音量增强」提高响度。"
+            ),
+            GuideFaqSpec(
                 question = "为什么不能启动游戏前直接替换？",
-                answer = "War Thunder Mobile 在启动加载阶段会校验本地音频文件，若提前替换会被客户端自动下载原版覆盖。通过「安全启动」进入主大厅后再点悬浮按钮替换即可稳定生效。"
+                answer = "War Thunder Mobile 在启动加载阶段会校验本地音频文件完整性，提前写入会被游戏自动覆盖回原版。通过「安全启动 → 进主大厅 → 点悬浮窗替换」即可稳定生效。"
+            ),
+            GuideFaqSpec(
+                question = "如果游戏已经打开在主大厅里了，怎么换语音？",
+                answer = "不需要重开游戏！切回本工具首页，选中想换的语音包，点击「游戏已开？仅挂悬浮按钮」，再切回游戏大厅轻点边缘悬浮窗即可直接热替换。"
             ),
             GuideFaqSpec(
                 question = "如何把 PC 端游语音包转给手游用？",
-                answer = "请先确保「设置」中已授权 Root / Shizuku（用于读取手机原版音频作为模板）。随后直接导入 PC 端游 ZIP，进入「PC 适配」选择目标语言槽位并点击生成，引擎将保留手游 GUID 与索引表，免转码无损移植匹配的音轨。"
+                answer = "确保「设置」中已就绪任意一种读写权限（用于读取手机原版 `.bank` 作为结构模板）。首页直接导入 PC 端游 ZIP，按提示进入「PC 适配」，确认顶部覆盖语言（常用「强制映射中文 (_zh)」）后点击生成即可免转码无损移植。"
             ),
             GuideFaqSpec(
-                question = "端游语音包是外语，怎么让手游中文界面播放？",
-                answer = "在「PC 适配」页顶部的语言槽位栏中选择「强制中文 (_zh)」，工具会把端游外语包自动移植到手游中文语音槽位，游戏中选择中文语音即可听到。"
+                question = "内置无线 ADB 激活后可以关闭无线调试和 Wi-Fi 吗？",
+                answer = "可以。完成配对并点「一键激活保活」后，应用会拉起独立离线守护进程，之后可立刻关闭「无线调试」与 Wi-Fi 离线使用；仅在手机重启后需重新打开一次无线调试点「一键激活」（无需重新配对）。"
             ),
             GuideFaqSpec(
-                question = "内置无线 ADB 激活后可以关闭无线调试吗？",
-                answer = "可以。点击「通知栏配对」或「一键激活保活」后，应用会拉起独立后台守护进程，随后可立即关闭「无线调试」和 Wi-Fi 离线使用；仅在手机重启后需重新打开一次无线调试点「一键激活」（无需重新配对）。"
-            ),
-            GuideFaqSpec(
-                question = "悬浮按钮怎么移动或隐藏？",
-                answer = "按住悬浮按钮即可自由拖动，松手后自动吸附到屏幕左/右边缘；长按按钮约 0.8 秒可手动隐藏；不开启悬浮窗时也可直接下拉通知栏点击「立即替换语音」。"
+                question = "悬浮按钮挡住了按键怎么移动或隐藏？",
+                answer = "按住悬浮按钮可拖动到屏幕任意高度，松手自动吸附左/右边缘；长按按钮约 0.8 秒可手动隐藏；不方便用悬浮窗时，也可下拉通知栏点「立即替换语音」。"
             )
         )
     }
@@ -138,13 +151,13 @@ fun QuickGuideBottomSheet(
                 )
                 Column {
                     Text(
-                        text = "使用指引与常见问题",
+                        text = "新手完整指引与常见问题",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = WtmColors.TextPrimary
                     )
                     Text(
-                        text = "4 步完成防校验大厅热替换",
+                        text = "5 步掌握防校验大厅热替换流程",
                         fontSize = 12.sp,
                         color = WtmColors.TextSecondary
                     )
@@ -154,10 +167,43 @@ fun QuickGuideBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Key Rule Callout Banner
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ObsidianShapes.CardMedium)
+                        .background(WtmColors.TechYellow.copy(alpha = 0.12f))
+                        .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.42f), ObsidianShapes.CardMedium)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Warning,
+                        contentDescription = null,
+                        tint = WtmColors.TechYellow,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "核心口诀：先原版进游戏 → 看到主大厅 → 再点悬浮窗替换",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WtmColors.TextPrimary
+                        )
+                        Text(
+                            text = "点击「安全启动」并不会立刻替换语音，而是先原版过校验；请务必等进入游戏车库/主大厅后再点击屏幕边缘的「进大厅后点我替换」按钮。",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.5.sp,
+                            color = WtmColors.TextSecondary
+                        )
+                    }
+                }
+
                 GlassCard(
                     containerColor = WtmColors.SurfaceDark,
                     shape = ObsidianShapes.CardMedium
@@ -167,6 +213,7 @@ fun QuickGuideBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         steps.forEachIndexed { idx, step ->
+                            val badgeColor = if (step.highlight) WtmColors.SignalGreen else WtmColors.TechYellow
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -176,27 +223,36 @@ fun QuickGuideBottomSheet(
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clip(CircleShape)
-                                        .background(WtmColors.TechYellow.copy(alpha = 0.16f))
-                                        .border(1.dp, WtmColors.TechYellow.copy(alpha = 0.45f), CircleShape),
+                                        .background(badgeColor.copy(alpha = 0.16f))
+                                        .border(1.dp, badgeColor.copy(alpha = 0.48f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = step.number,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = WtmColors.TechYellow
+                                        color = badgeColor
                                     )
                                 }
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Text(
-                                        text = step.title,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = WtmColors.TextPrimary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = step.title,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (step.highlight) WtmColors.SignalGreen else WtmColors.TextPrimary,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (step.highlight) {
+                                            StatusPill(text = "关键步骤", color = WtmColors.SignalGreen)
+                                        }
+                                    }
                                     Text(
                                         text = step.description,
                                         fontSize = 12.sp,
@@ -213,7 +269,7 @@ fun QuickGuideBottomSheet(
                 }
 
                 Text(
-                    text = "常见问题",
+                    text = "常见问题与排障",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = WtmColors.TextPrimary,
@@ -243,7 +299,7 @@ fun QuickGuideBottomSheet(
                     Text("前往权限设置", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 ObsidianGradientButton(
-                    text = "知道了",
+                    text = "我明白了",
                     onClick = onDismiss,
                     height = 44.dp,
                     modifier = Modifier.weight(1f)

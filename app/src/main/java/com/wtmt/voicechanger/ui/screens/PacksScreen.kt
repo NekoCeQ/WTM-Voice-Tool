@@ -123,6 +123,7 @@ fun PacksScreen(
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onDismissOnboarding: () -> Unit,
+    onMarkLaunchGuideShown: () -> Unit,
     onDismissIntegrityBannerPermanently: () -> Unit,
     onOpenOfficialRepo: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
@@ -155,6 +156,7 @@ fun PacksScreen(
     var confirmRestore by remember { mutableStateOf(false) }
     var confirmDirectApplyPack by remember { mutableStateOf<VoicePack?>(null) }
     var overlayGuidePack by remember { mutableStateOf<Pair<VoicePack, Boolean>?>(null) }
+    var firstLaunchGuidePack by remember { mutableStateOf<Pair<VoicePack, Boolean>?>(null) }
     var packSearchQuery by remember { mutableStateOf("") }
     var integrityBannerDismissedSession by remember { mutableStateOf(false) }
 
@@ -180,6 +182,8 @@ fun PacksScreen(
     fun handleLaunchRequest(pack: VoicePack, launchGame: Boolean) {
         if (config.enableFloatingOverlay && !hasOverlayPermission) {
             overlayGuidePack = pack to launchGame
+        } else if (!config.launchGuideShown) {
+            firstLaunchGuidePack = pack to launchGame
         } else {
             onStartHotSwap(pack.id, launchGame)
         }
@@ -221,6 +225,7 @@ fun PacksScreen(
                 onOverlayOnly = { pack -> handleLaunchRequest(pack, false) },
                 onOpenSettings = onOpenSettings,
                 onOpenImport = { showImportSheet = true },
+                onOpenGuide = onOpenGuide,
                 onRequestRestore = { confirmRestore = true }
             )
         }
@@ -581,7 +586,11 @@ fun PacksScreen(
                 OutlinedButton(
                     onClick = {
                         overlayGuidePack = null
-                        onStartHotSwap(pack.id, launchGame)
+                        if (!config.launchGuideShown) {
+                            firstLaunchGuidePack = pack to launchGame
+                        } else {
+                            onStartHotSwap(pack.id, launchGame)
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -590,6 +599,114 @@ fun PacksScreen(
                 ) {
                     Text("暂不开悬浮窗，直接启动", fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+    }
+
+    // 3.5 First-Time Safe Launch In-Lobby Replace Guide Sheet (shown once)
+    firstLaunchGuidePack?.let { (pack, launchGame) ->
+        ModalBottomSheet(
+            onDismissRequest = { firstLaunchGuidePack = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = WtmColors.SurfaceElevated,
+            shape = ObsidianShapes.SheetTop
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RocketLaunch,
+                        contentDescription = null,
+                        tint = WtmColors.TechYellow,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "首次启动必看：大厅替换步骤",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = WtmColors.TextPrimary
+                        )
+                        Text(
+                            text = "本次提示仅展示一次，以后点击启动将直接执行",
+                            fontSize = 11.5.sp,
+                            color = WtmColors.TextSecondary
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ObsidianShapes.CardMedium)
+                        .background(WtmColors.AlertCrimson.copy(alpha = 0.11f))
+                        .border(0.75.dp, WtmColors.AlertCrimson.copy(alpha = 0.38f), ObsidianShapes.CardMedium)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "重要：点击启动后游戏会以「原版语音」进入，以通过开屏文件校验。加载界面时请不要点悬浮窗，务必等进入主大厅（看到车库界面）后再点！",
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = WtmColors.AlertCrimson
+                    )
+                }
+
+                GlassCard(
+                    containerColor = WtmColors.SurfaceDark,
+                    shape = ObsidianShapes.CardMedium
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FirstLaunchStepLine(
+                            step = "1",
+                            title = if (launchGame) "等待进入游戏主大厅" else "切回已打开的游戏主大厅",
+                            detail = "游戏启动过完加载条、看到车库 / 战斗按钮界面后，再进行下一步。"
+                        )
+                        HorizontalDivider(color = WtmColors.BorderSubtle)
+                        FirstLaunchStepLine(
+                            step = "2",
+                            title = "轻点边缘悬浮窗「进大厅后点我替换」",
+                            detail = "悬浮按钮贴在屏幕左/右边缘（可自由拖动）；若未开悬浮窗，可下拉通知栏点击「立即替换语音」。"
+                        )
+                        HorizontalDivider(color = WtmColors.BorderSubtle)
+                        FirstLaunchStepLine(
+                            step = "3",
+                            title = "看到变绿「替换成功」即可开玩",
+                            detail = "按钮变绿并在 2 秒后自动隐藏，直接进局即可听到「${pack.name}」；退出游戏后会自动还原原版。"
+                        )
+                    }
+                }
+
+                Text(
+                    text = "提示：若语音包映射到中文 (_zh)，请确保游戏设置中的成员组语音已选择中文或对应国籍。",
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.5.sp,
+                    color = WtmColors.TextSecondary
+                )
+
+                ObsidianGradientButton(
+                    text = if (launchGame) "我明白了，立即启动游戏" else "我明白了，挂起悬浮按钮",
+                    icon = Icons.Rounded.RocketLaunch,
+                    onClick = {
+                        firstLaunchGuidePack = null
+                        onMarkLaunchGuideShown()
+                        onStartHotSwap(pack.id, launchGame)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -890,11 +1007,16 @@ private fun LauncherHeroCard(
     onOverlayOnly: (VoicePack) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenImport: () -> Unit,
+    onOpenGuide: () -> Unit,
     onRequestRestore: () -> Unit
 ) {
+    val isActiveNow = activePack != null
+    val isSelectedActive = activePack != null && activePack.id == selectedPack?.id
+
     GlassCard(
         borderColor = when {
             !storageOverview.isReady -> WtmColors.AlertCrimson.copy(alpha = 0.45f)
+            isActiveNow -> WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.55f else 0.72f)
             WtmColors.IsLight -> WtmColors.BorderGlass
             else -> WtmColors.BorderBright
         },
@@ -906,7 +1028,11 @@ private fun LauncherHeroCard(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            WtmColors.TechYellow.copy(alpha = if (WtmColors.IsLight) 0.04f else 0.08f),
+                            if (isActiveNow) {
+                                WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.09f else 0.14f)
+                            } else {
+                                WtmColors.TechYellow.copy(alpha = if (WtmColors.IsLight) 0.04f else 0.08f)
+                            },
                             Color.Transparent
                         )
                     )
@@ -914,11 +1040,13 @@ private fun LauncherHeroCard(
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(13.dp)
             ) {
                 // Top telemetry strip
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -930,11 +1058,69 @@ private fun LauncherHeroCard(
                         },
                         color = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
                     )
+                    if (isActiveNow) {
+                        StatusPill(
+                            text = "已替换生效",
+                            color = WtmColors.SignalGreen
+                        )
+                    } else if (storageOverview.isReady) {
+                        StatusPill(
+                            text = "当前为原版语音",
+                            color = WtmColors.TextMuted
+                        )
+                    }
                     if (backupManifest.entries.isNotEmpty()) {
                         StatusPill(
                             text = "已备份 ${backupManifest.entries.size} 原版",
                             color = WtmColors.ElectricCyan
                         )
+                    }
+                }
+
+                // Prominent Active Replaced Status Banner
+                if (activePack != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.CardMedium)
+                            .background(WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.12f else 0.16f))
+                            .border(
+                                1.dp,
+                                WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.40f else 0.52f),
+                                ObsidianShapes.CardMedium
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AnimatedAudioWave(color = WtmColors.SignalGreen, isActive = true)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = if (isSelectedActive) {
+                                    "游戏内已替换生效 · ${activePack.name}"
+                                } else {
+                                    "当前游戏目录已替换：「${activePack.name}」"
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WtmColors.SignalGreen,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isSelectedActive) {
+                                    "已写入 ${activePack.files.size} 个文件 · 退出游戏自动还原，也可点下方「还原原版」"
+                                } else {
+                                    "已改选「${selectedPack?.name ?: ""}」，下次启动并在大厅替换后将切换为新语音"
+                                },
+                                fontSize = 11.sp,
+                                lineHeight = 15.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
                     }
                 }
 
@@ -945,31 +1131,55 @@ private fun LauncherHeroCard(
                         fontSize = 12.sp,
                         color = WtmColors.TextSecondary
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (activePack != null) {
-                            AnimatedAudioWave(color = WtmColors.SignalGreen, isActive = true)
-                        }
-                        Text(
-                            text = selectedPack?.name ?: "尚未导入任何语音包",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = WtmColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = selectedPack?.name ?: "尚未导入任何语音包",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = WtmColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = when {
                             selectedPack == null -> "导入 ZIP 或 .bank 语音包后，即可一键安全启动并在大厅热替换"
-                            activePack?.id == selectedPack.id -> "当前游戏目录已生效此语音 · 启动前会自动还原过开屏校验"
-                            else -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)} · 自动过开屏校验，退出自动还原"
+                            isSelectedActive -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)} · 下次安全启动会自动还原原版过开屏校验"
+                            else -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)} · 先原版进大厅，再点悬浮窗替换"
                         },
                         fontSize = 12.sp,
                         color = WtmColors.TextSecondary
                     )
+                }
+
+                // Compact 3-Step Visual Flow Strip (always clarifies in-lobby replace workflow)
+                if (storageOverview.isReady && selectedPack != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .background(WtmColors.SurfaceElevated.copy(alpha = if (WtmColors.IsLight) 0.9f else 0.65f))
+                            .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
+                            .clickable(onClick = onOpenGuide)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "1.安全启动(过校验)  →  2.进游戏主大厅  →  3.点悬浮窗替换",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = WtmColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.HelpOutline,
+                            contentDescription = "查看指引",
+                            tint = WtmColors.TechYellow,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
 
                 // Primary 1-Tap Action
@@ -1737,7 +1947,7 @@ private fun QuickStartChecklistCard(
     onDismiss: () -> Unit
 ) {
     val doneCount = listOf(storageReady, overlayReady, hasPacks).count { it }
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(doneCount < 3) }
 
     GlassCard(
         borderColor = WtmColors.ElectricCyan.copy(alpha = 0.35f),
@@ -1840,6 +2050,14 @@ private fun QuickStartChecklistCard(
                         done = hasPacks,
                         actionText = "去导入",
                         onClick = onOpenImport
+                    )
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+                    ChecklistStepRow(
+                        title = "4. 启动进入游戏主大厅再点悬浮窗替换",
+                        subtitle = "配完前三步后点上方「安全启动」→ 等进入车库主大厅 → 点边缘「进大厅后点我替换」变绿即生效",
+                        done = false,
+                        actionText = "看指引",
+                        onClick = onOpenGuide
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1962,6 +2180,52 @@ private fun ChecklistStepRow(
                     modifier = Modifier.size(16.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun FirstLaunchStepLine(
+    step: String,
+    title: String,
+    detail: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(WtmColors.TechYellow.copy(alpha = 0.16f))
+                .border(1.dp, WtmColors.TechYellow.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = step,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = WtmColors.TechYellow
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = WtmColors.TextPrimary
+            )
+            Text(
+                text = detail,
+                fontSize = 11.5.sp,
+                lineHeight = 17.sp,
+                color = WtmColors.TextSecondary
+            )
         }
     }
 }

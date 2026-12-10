@@ -76,7 +76,7 @@ class HotSwapService : Service() {
     private var currentPackName: String = ""
     private var stage: HotSwapStage = HotSwapStage.IDLE
     private var detailText: String = ""
-    private var pillLabelText: String = "替换语音"
+    private var pillLabelText: String = "进大厅后点我替换"
     private var isBusy: Boolean = false
 
     private var watcherJob: Job? = null
@@ -179,7 +179,7 @@ class HotSwapService : Service() {
 
                 // Step 2: Launch War Thunder Mobile if requested
                 isBusy = false
-                pillLabelText = "替换语音"
+                pillLabelText = "进大厅后点我替换"
                 if (shouldLaunchGame) {
                     val launchIntent = packageManager.getLaunchIntentForPackage(cfg.packageName)
                     if (launchIntent != null) {
@@ -300,8 +300,8 @@ class HotSwapService : Service() {
                     if (stopAfter) {
                         stopSelfSafely()
                     } else {
-                        pillLabelText = "替换语音"
-                        updateState(HotSwapStage.WAITING_FOR_LOBBY, "已还原为原版，随时可再次替换")
+                        pillLabelText = "进大厅后点我替换"
+                        updateState(HotSwapStage.WAITING_FOR_LOBBY, "已还原为原版，进入大厅后可再次点击替换")
                     }
                 }.onFailure { e ->
                     pillLabelText = "还原失败 · 重试"

@@ -6,6 +6,7 @@ import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.ConfigStore
 import com.wtmt.voicechanger.data.VoicePackRepository
 import com.wtmt.voicechanger.storage.StorageManager
+import com.wtmt.voicechanger.util.AppLogger
 
 class WtmVoiceApp : Application() {
 
@@ -21,6 +22,7 @@ class WtmVoiceApp : Application() {
     override fun onCreate() {
         super.onCreate()
         configStore = ConfigStore(this)
+        AppLogger.init(this, configStore.current.enableDiagnosticLogging)
         storageManager = StorageManager(this, configStore)
         voicePackRepository = VoicePackRepository(this, configStore, storageManager)
         pcVoicePackAdapter = PcVoicePackAdapter(this, storageManager, configStore, voicePackRepository)

@@ -54,7 +54,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +72,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -91,6 +99,7 @@ import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.paletteForAccent
+import com.wtmt.voicechanger.util.DiagnosticLogStats
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,6 +110,8 @@ fun SettingsScreen(
     hasOverlayPermission: Boolean,
     adbPairingState: AdbPairingUiState,
     updateState: UpdateUiState,
+    logStats: DiagnosticLogStats,
+    logPreviewText: String?,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     onRefreshAll: () -> Unit,
     onSelectAccessMode: (AccessMode) -> Unit,
@@ -125,7 +136,12 @@ fun SettingsScreen(
     onSaveGamePath: (String, String, String) -> Unit,
     onResetGamePath: () -> Unit,
     onToggleAutoBackup: (Boolean) -> Unit,
-    onClearBackupVault: () -> Unit
+    onClearBackupVault: () -> Unit,
+    onToggleDiagnosticLogging: (Boolean) -> Unit,
+    onOpenLogPreview: () -> Unit,
+    onDismissLogPreview: () -> Unit,
+    onExportDiagnosticLogs: () -> Unit,
+    onClearDiagnosticLogs: () -> Unit
 ) {
     var pkgText by remember(config.packageName) { mutableStateOf(config.packageName) }
     var subPathText by remember(config.soundSubPath) { mutableStateOf(config.soundSubPath) }
@@ -570,7 +586,86 @@ fun SettingsScreen(
             }
         }
 
-        // 4. About & Updates Sub-Menu Entry
+        // 4. Diagnostic Logging
+        item {
+            Spacer(Modifier.size(2.dp))
+            SectionHeader(
+                title = "诊断日志",
+                subtitle = "遇到权限异常、导入失败或闪退时可开启并导出日志以便排查"
+            )
+        }
+
+        item {
+            GlassCard(
+                containerColor = WtmColors.SurfaceElevated,
+                borderColor = if (logStats.hasCrashLog) {
+                    WtmColors.AlertCrimson.copy(alpha = 0.45f)
+                } else {
+                    WtmColors.BorderGlass
+                }
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsSwitchRow(
+                        title = "开启诊断日志记录",
+                        subtitle = when {
+                            logStats.hasCrashLog ->
+                                "检测到上次闪退堆栈记录 · 当前占用 ${formatFileSize(logStats.totalBytes)}（自动限容 2 MB，不含隐私）"
+                            config.enableDiagnosticLogging ->
+                                "正在记录权限、适配、增强与热替换节点 · 已占用 ${formatFileSize(logStats.totalBytes)}（上限 2 MB）"
+                            else ->
+                                "默认关闭（零后台写入）；若发生意外闪退仍会自动保留崩溃堆栈"
+                        },
+                        checked = config.enableDiagnosticLogging,
+                        onCheckedChange = onToggleDiagnosticLogging
+                    )
+
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenLogPreview,
+                            shape = ObsidianShapes.ButtonCompact,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("查看", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                        OutlinedButton(
+                            onClick = onExportDiagnosticLogs,
+                            shape = ObsidianShapes.ButtonCompact,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("导出", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                        OutlinedButton(
+                            onClick = onClearDiagnosticLogs,
+                            enabled = logStats.hasAnyLogs,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson),
+                            shape = ObsidianShapes.ButtonCompact,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("清空", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. About & Updates Sub-Menu Entry
         item {
             Spacer(Modifier.size(2.dp))
             GlassCard(
@@ -690,6 +785,137 @@ fun SettingsScreen(
                 onActivateAdbDaemon(host, port)
             }
         )
+    }
+
+    if (logPreviewText != null) {
+        DiagnosticLogPreviewSheet(
+            logText = logPreviewText,
+            logStats = logStats,
+            onDismiss = onDismissLogPreview,
+            onExport = {
+                onDismissLogPreview()
+                onExportDiagnosticLogs()
+            },
+            onClear = {
+                onClearDiagnosticLogs()
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiagnosticLogPreviewSheet(
+    logText: String,
+    logStats: DiagnosticLogStats,
+    onDismiss: () -> Unit,
+    onExport: () -> Unit,
+    onClear: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    var copiedHint by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = WtmColors.SurfaceElevated,
+        shape = ObsidianShapes.SheetTop
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BugReport,
+                        contentDescription = null,
+                        tint = WtmColors.TechYellow,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "诊断日志预览",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = WtmColors.TextPrimary
+                        )
+                        Text(
+                            text = if (logStats.hasAnyLogs) {
+                                "当前大小 ${formatFileSize(logStats.totalBytes)} · 仅展示最新部分，导出可查看完整记录"
+                            } else {
+                                "暂无日志文件"
+                            },
+                            fontSize = 11.5.sp,
+                            color = WtmColors.TextSecondary
+                        )
+                    }
+                }
+                if (logStats.hasCrashLog) {
+                    StatusPill(text = "含闪退记录", color = WtmColors.AlertCrimson)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 160.dp, max = 360.dp)
+                    .clip(ObsidianShapes.CardMedium)
+                    .background(WtmColors.BgDark)
+                    .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.CardMedium)
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = logText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = WtmColors.TextSecondary
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ObsidianGradientButton(
+                    text = "导出 .txt 分享",
+                    icon = Icons.Rounded.Share,
+                    onClick = onExport,
+                    height = 44.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(logText))
+                        copiedHint = true
+                    },
+                    shape = ObsidianShapes.ButtonCompact
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (copiedHint) "已复制" else "复制", fontSize = 12.sp)
+                }
+                if (logStats.hasAnyLogs) {
+                    TextButton(onClick = onClear) {
+                        Text("清空", fontSize = 12.sp, color = WtmColors.AlertCrimson)
+                    }
+                }
+            }
+        }
     }
 }
 

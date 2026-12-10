@@ -47,6 +47,7 @@ data class AppConfig(
     val onboardingDismissed: Boolean = false,
     val disclaimerAccepted: Boolean = false,
     val integrityBannerDismissed: Boolean = false,
+    val enableDiagnosticLogging: Boolean = false,
     val adbDaemonPort: Int = 41937,
     val adbDaemonToken: String = "",
     val adbPairedOnce: Boolean = false

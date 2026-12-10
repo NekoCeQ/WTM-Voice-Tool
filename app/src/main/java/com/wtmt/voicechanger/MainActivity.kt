@@ -256,6 +256,14 @@ class MainActivity : ComponentActivity() {
                 val studioState by viewModel.studioState.collectAsStateWithLifecycle()
                 val busyTask by viewModel.busyTask.collectAsStateWithLifecycle()
                 val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+                val logStats by viewModel.logStats.collectAsStateWithLifecycle()
+                val logPreviewText by viewModel.logPreviewText.collectAsStateWithLifecycle()
+
+                LaunchedEffect(selectedTab) {
+                    if (selectedTab == AppTab.SETTINGS) {
+                        viewModel.refreshLogStats()
+                    }
+                }
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 val hazeState = remember { HazeState() }
@@ -423,6 +431,8 @@ class MainActivity : ComponentActivity() {
                                         hasOverlayPermission = hasOverlayPermission,
                                         adbPairingState = adbPairingState,
                                         updateState = updateState,
+                                        logStats = logStats,
+                                        logPreviewText = logPreviewText,
                                         contentPadding = screenInsets,
                                         onRefreshAll = { viewModel.refreshStorageAndGameDir() },
                                         onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
@@ -455,7 +465,12 @@ class MainActivity : ComponentActivity() {
                                         onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
                                         onResetGamePath = { viewModel.resetGamePathToDefault() },
                                         onToggleAutoBackup = { viewModel.setAutoBackup(it) },
-                                        onClearBackupVault = { viewModel.clearBackupVault() }
+                                        onClearBackupVault = { viewModel.clearBackupVault() },
+                                        onToggleDiagnosticLogging = { viewModel.setDiagnosticLoggingEnabled(it) },
+                                        onOpenLogPreview = { viewModel.openLogPreview() },
+                                        onDismissLogPreview = { viewModel.dismissLogPreview() },
+                                        onExportDiagnosticLogs = { viewModel.exportDiagnosticLogs() },
+                                        onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() }
                                     )
                                 }
                             }

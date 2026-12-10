@@ -31,6 +31,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.wtmt.voicechanger.MainActivity
 import com.wtmt.voicechanger.WtmVoiceApp
+import com.wtmt.voicechanger.util.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -152,6 +153,7 @@ class HotSwapService : Service() {
         actionJob?.cancel()
         actionJob = serviceScope.launch {
             isBusy = true
+            AppLogger.i("HotSwap", "startSession: pack=$currentPackName, launchGame=$shouldLaunchGame")
             try {
                 val cfg = app.configStore.current
                 if (cfg.enableFloatingOverlay && Settings.canDrawOverlays(this@HotSwapService)) {
@@ -167,6 +169,7 @@ class HotSwapService : Service() {
                     }
                     if (restoreRes.isFailure) {
                         val err = restoreRes.exceptionOrNull()?.message ?: "未知错误"
+                        AppLogger.e("HotSwap", "pre-launch restore failed: $err", restoreRes.exceptionOrNull())
                         isBusy = false
                         pillLabelText = "准备失败 · 重试"
                         updateState(HotSwapStage.ERROR, "启动前还原失败: $err")
@@ -228,6 +231,7 @@ class HotSwapService : Service() {
         actionJob?.cancel()
         actionJob = serviceScope.launch {
             isBusy = true
+            AppLogger.i("HotSwap", "triggerReplace: pack=$currentPackName")
             try {
                 pillLabelText = "替换中..."
                 updateState(HotSwapStage.REPLACING, "正在替换「$currentPackName」...")
@@ -240,6 +244,7 @@ class HotSwapService : Service() {
                 }
                 isBusy = false
                 res.onSuccess { r ->
+                    AppLogger.i("HotSwap", "replace ok: pack=$currentPackName, replaced=${r.replacedCount}, backedUp=${r.backedUpCount}")
                     val autoWatch = app.configStore.current.autoRestoreOnGameExit
                     pillLabelText = "替换成功"
                     val autoMsg = if (autoWatch) {
@@ -256,6 +261,7 @@ class HotSwapService : Service() {
                         stopSelfSafely()
                     }
                 }.onFailure { e ->
+                    AppLogger.e("HotSwap", "replace failed: pack=$currentPackName", e)
                     pillLabelText = "替换失败 · 重试"
                     val errMsg = e.message ?: "未知错误"
                     updateState(HotSwapStage.ERROR, "替换失败: $errMsg")
@@ -273,6 +279,7 @@ class HotSwapService : Service() {
         actionJob?.cancel()
         actionJob = serviceScope.launch {
             isBusy = true
+            AppLogger.i("HotSwap", "triggerRestore: stopAfter=$stopAfter")
             try {
                 pillLabelText = "还原中..."
                 updateState(HotSwapStage.RESTORING, "正在还原游戏原版语音...")
@@ -332,10 +339,17 @@ class HotSwapService : Service() {
                         val needsRestore = stage == HotSwapStage.REPLACED ||
                             app.configStore.current.activePackId != null
                         if (needsRestore) {
+                            AppLogger.i("HotSwap", "game exit detected ($packageName), triggering auto-restore")
                             withContext(Dispatchers.Main) {
                                 updateState(HotSwapStage.RESTORING, "检测到游戏已退出，正在自动还原原版...")
                             }
                             val res = app.voicePackRepository.restoreOriginal()
+                            if (res.isSuccess) {
+                                val r = res.getOrNull()
+                                AppLogger.i("HotSwap", "auto-restore ok: restored=${r?.restoredCount}, deletedAdded=${r?.deletedAddedCount}")
+                            } else {
+                                AppLogger.e("HotSwap", "auto-restore failed", res.exceptionOrNull())
+                            }
                             withContext(Dispatchers.Main) {
                                 val msg = if (res.isSuccess) {
                                     "检测到游戏已退出，已自动还原原版语音"

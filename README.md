@@ -88,7 +88,7 @@
 
 ### 下载安装
 
-1. 前往本仓库的 [Releases](https://github.com/NekoCeQ/WTM-Voice-Tool/releases) 页面下载最新的 **`WTMVoiceTool-v*-release.apk`**（页面同时附带 `SHA256SUMS.txt` 可校验完整性）。
+1. 前往本仓库的 [Releases](https://github.com/NekoCeQ/WTM-Voice-Tool/releases) 页面下载最新的 **`WTMVoiceTool-v*-release.apk`**（页面同时附带 `SHA256SUMS.txt` 与官方签名公钥 SHA-256 指纹，可在应用「关于与更新」内一键验真核对）。
 2. 安装后打开应用，按以下 4 步完成替换：
    1. 在 **设置 → 权限引擎** 中点选并就绪任意一种权限（**Root** / **Shizuku** / **内置无线 ADB** / **SAF**）。
    2. 在 **首页** 点击右下角 **「导入」**，导入手游语音包（若是 PC 端游包，按底部提示一键进入 **工坊 → PC 适配** 完成映射保存）。
@@ -138,25 +138,31 @@
 app/src/main/
 ├── aidl/com/wtmt/voicechanger/shizuku/
 │   └── IFileService.aidl              # Shizuku UserService 跨进程文件与进程检测接口
+├── cpp/
+│   ├── CMakeLists.txt                 # Android NDK 原生音频加速库构建脚本 (libwtm_audio.so)
+│   ├── stb_vorbis.c                   # Public Domain / MIT Ogg Vorbis 音频解码库
+│   └── wtm_audio_jni.c                # Vorbis 解码、响度增益限幅与 FADPCM/PCM16 融合加速引擎
 └── java/com/wtmt/voicechanger/
     ├── MainActivity.kt                # Edge-to-Edge 主界面、Haze 液态玻璃顶栏与悬浮胶囊底栏
-    ├── WtmVoiceApp.kt                 # Application 单例初始化（Storage / Repository / Config）
+    ├── WtmVoiceApp.kt                 # Application 单例初始化（Storage / Repository / Config / Logger）
     ├── adb/
     │   ├── AdbDaemonMain.kt           # 独立运行于 UID 2000 的离线保活回环守护进程
     │   ├── AdbDaemonClient.kt         # 64KB 二进制流式回环客户端与 Token 鉴权
     │   ├── WtmAdbConnectionManager.kt # 基于 libadb-android 的无线 TLS 配对与守护进程激活器
     │   └── AdbPairingService.kt       # mDNS 监听与通知栏 RemoteInput 配对码输入服务
     ├── adapter/
-    │   └── PcVoicePackAdapter.kt      # PC 端游语音包扫描、文件名对齐与语言槽位映射引擎
+    │   └── PcVoicePackAdapter.kt      # PC 端游语音包扫描、文件名对齐与 6 国语言槽位映射引擎
     ├── data/
-    │   ├── AppConfig.kt               # 配置持久化（引擎偏好、路径、热替换、外观开关）
+    │   ├── AppConfig.kt               # 配置持久化（引擎偏好、路径、热替换、外观与日志开关）
     │   ├── VoicePackModels.kt         # 语音包、原版备份清单与游戏文件状态模型
     │   └── VoicePackRepository.kt     # 语音包库管理、ZIP/目录导入、安全备份还原与端游侦测
     ├── fmod/
     │   ├── FmodModels.kt              # RIFF/FEV 与 FSB5 数据结构定义
     │   ├── FmodBankParser.kt          # .bank / .fsb 二进制解析器
+    │   ├── FmodEventGraphResolver.kt  # PC 端游自定义事件图与字符串树映射解析器
     │   ├── FsbAudioCodec.kt           # 纯 Kotlin FADPCM / PCM16 / IMA-ADPCM 编解码与 WAV 封装
     │   ├── FsbVorbisRebuilder.kt      # FSB5 Vorbis 码本查表与标准 Ogg Vorbis 实时重建器
+    │   ├── NativeAudioBridge.kt       # 原生 C 音频加速引擎 JNI 桥接与自动回退层
     │   ├── AudioLoudnessProcessor.kt  # 语音响度均衡、多档音量增益与防破音限幅
     │   ├── AudioDecoder.kt            # Android MediaCodec 通用音频解码与重采样
     │   └── FmodBankRepacker.kt        # FSB5 重建、无损音轨移植与 .bank 重打包器
@@ -173,9 +179,12 @@ app/src/main/
     │   └── SafStorageProvider.kt      # SAF DocumentFile 引擎实现
     ├── update/
     │   └── UpdateChecker.kt           # GitHub Releases 版本比对与更新检查引擎
+    ├── util/
+    │   ├── AppIntegrityVerifier.kt    # 官方构建签名 SHA-256 验真工具
+    │   └── AppLogger.kt               # 可选本地诊断日志（自动限容轮转）与闪退堆栈捕获
     └── ui/
         ├── MainViewModel.kt           # 统一状态管理与异步任务编排
-        ├── theme/Theme.kt             # 主题色彩、圆角与排版规范
+        ├── theme/Theme.kt             # 主题色彩、浅/深色模式、圆角与排版规范
         ├── components/
         │   ├── CommonComponents.kt    # 通用卡片、分段切换、自定义 Snackbar 与加载窗
         │   ├── DisclaimerDialog.kt    # 首次启动强制确认免责声明弹窗
@@ -185,8 +194,8 @@ app/src/main/
             ├── PcAdapterScreen.kt     # 工坊 - PC 端游语音包适配页
             ├── VoiceStudioScreen.kt   # 工坊 - FMOD 自制语音工作台
             ├── GameFilesScreen.kt     # 独立游戏音频目录浏览器
-            ├── SettingsAndFilesScreen.kt # 设置页（权限引擎、热替换、外观与备份保险箱）
-            └── AboutScreen.kt         # 全屏关于与更新页（版本号、更新检查、制作人员与开源致谢）
+            ├── SettingsAndFilesScreen.kt # 设置页（权限引擎、热替换、外观、备份库与诊断日志）
+            └── AboutScreen.kt         # 全屏关于与更新页（版本号、签名验真、制作人员与开源致谢）
 ```
 
 ### 核心技术栈
@@ -206,7 +215,7 @@ app/src/main/
 
 ### 方式一：本地构建（Android Studio / CLI）
 
-环境要求：**JDK 17**、**Android SDK 35**。
+环境要求：**JDK 17**、**Android SDK 35**、**Android NDK 与 CMake**（用于编译原生 C 音频加速库）。
 
 ```bash
 git clone https://github.com/NekoCeQ/WTM-Voice-Tool.git
@@ -225,7 +234,7 @@ cd WTM-Voice-Tool
 
 本仓库内置 [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml)，Fork 本项目后无需本地环境即可云端构建：
 
-1. 推送代码到 `main` 分支，或在 **Actions** 页面手动触发 `Build & Release Android APK`。
+1. 推送代码到 `main` 分支，或在 **Actions** 页面手动触发 `构建与发布 APK`。
 2. 工作流会自动执行单元测试并打包 `Debug` 与 `Release` APK，同时生成 `SHA256SUMS.txt` 校验文件并上传至 **Artifacts**。
 3. 当 `app/build.gradle.kts` 中的 `versionName` 升级为新版本（或推送 `v*` 标签 / 手动勾选发布开关）时，工作流会自动创建并发布对应的 **GitHub Release**，附带安装包与 SHA-256 校验表。
 4. **（可选）配置固定正式签名**：在仓库 `Settings -> Secrets and variables -> Actions` 中添加以下 4 个 Secret（未配置时自动使用 Debug 签名构建）：

@@ -34,6 +34,7 @@ import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.FsbAudioCodec
 import com.wtmt.voicechanger.fmod.FsbVorbisBatchDecoder
 import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
+import com.wtmt.voicechanger.fmod.NativeAudioBridge
 import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.service.HotSwapService
@@ -45,6 +46,8 @@ import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.update.AppReleaseInfo
 import com.wtmt.voicechanger.update.UpdateCheckOutcome
 import com.wtmt.voicechanger.update.UpdateChecker
+import com.wtmt.voicechanger.util.AppLogger
+import com.wtmt.voicechanger.util.DiagnosticLogStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -168,6 +171,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
+    private val _logStats = MutableStateFlow(DiagnosticLogStats())
+    val logStats: StateFlow<DiagnosticLogStats> = _logStats.asStateFlow()
+
+    private val _logPreviewText = MutableStateFlow<String?>(null)
+    val logPreviewText: StateFlow<String?> = _logPreviewText.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
@@ -178,6 +187,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.reloadAll()
             refreshStorageAndGameDir()
+            refreshLogStats()
         }
         if (configStore.current.autoCheckUpdates) {
             checkForUpdates(manual = false)
@@ -228,6 +238,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun toast(msg: String) {
+        AppLogger.i("UI", msg)
         _snackbarEvents.tryEmit(msg)
     }
 
@@ -236,6 +247,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshStorageAndGameDir() {
         viewModelScope.launch {
             val overview = storageManager.refreshStatuses()
+            val selectedStatus = overview.statuses[overview.selectedMode]
+            AppLogger.i(
+                "Storage",
+                "refreshStatuses: selected=${overview.selectedMode.name}, ready=${overview.isReady}, " +
+                    "state=${selectedStatus?.state}, msg=${selectedStatus?.message}"
+            )
             if (overview.isReady) {
                 scanGameSoundDir(silent = true)
             } else {
@@ -438,6 +455,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configStore.update { it.copy(integrityBannerDismissed = true) }
     }
 
+    // ==================== Diagnostic Logging ====================
+
+    fun setDiagnosticLoggingEnabled(enabled: Boolean) {
+        configStore.update { it.copy(enableDiagnosticLogging = enabled) }
+        AppLogger.setEnabled(enabled)
+        refreshLogStats()
+        toast(if (enabled) "已开启诊断日志记录（复现问题后可在此导出）" else "已关闭诊断日志记录")
+    }
+
+    fun refreshLogStats() {
+        viewModelScope.launch {
+            _logStats.value = withContext(Dispatchers.IO) { AppLogger.getStats() }
+        }
+    }
+
+    fun openLogPreview() {
+        viewModelScope.launch {
+            val preview = withContext(Dispatchers.IO) { AppLogger.readPreview() }
+            _logStats.value = withContext(Dispatchers.IO) { AppLogger.getStats() }
+            _logPreviewText.value = preview.ifBlank {
+                "当前暂无日志记录。\n\n如需排查问题，请先开启「诊断日志」，复现一次遇到的问题后再点击查看或导出。"
+            }
+        }
+    }
+
+    fun dismissLogPreview() {
+        _logPreviewText.value = null
+    }
+
+    fun exportDiagnosticLogs() {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cfg = configStore.current
+                    val ov = storageOverview.value
+                    val extra = buildString {
+                        appendLine("权限引擎: ${cfg.preferredAccessMode.name} (就绪=${ov.isReady})")
+                        appendLine("目标路径: ${cfg.resolvedSoundDir}")
+                        appendLine("原生音频引擎: ${if (NativeAudioBridge.isAvailable) "libwtm_audio.so 已加载" else "未加载 (回退模式)"}")
+                        appendLine("语音包数量: ${packs.value.size} | 备份文件数: ${backupManifest.value.entries.size} | 诊断日志开关: ${cfg.enableDiagnosticLogging}")
+                    }
+                    val outDir = File(app.filesDir, "exports").apply { mkdirs() }
+                    AppLogger.exportToFile(outDir, extra)
+                }
+            }
+            refreshLogStats()
+            res.onSuccess { file ->
+                _shareFileEvent.tryEmit(file to "text/plain")
+            }.onFailure { e ->
+                AppLogger.e("Log", "导出日志失败", e)
+                toast("导出日志失败: ${e.message}")
+            }
+        }
+    }
+
+    fun clearDiagnosticLogs() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { AppLogger.clearAll() }
+            _logPreviewText.value = null
+            refreshLogStats()
+            toast("已清空所有诊断日志")
+        }
+    }
+
     fun dismissUpdateSheet() {
         _updateState.value = _updateState.value.copy(showReleaseSheet = false)
     }
@@ -529,8 +610,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isScanningGameDir.value = false
             res.onSuccess { items ->
                 _gameFiles.value = items
+                AppLogger.i("Storage", "scanGameSoundDir ok: ${items.size} files in ${configStore.current.resolvedSoundDir}")
                 if (!silent) toast("扫描完成：共 ${items.size} 个文件")
             }.onFailure { err ->
+                AppLogger.e("Storage", "scanGameSoundDir failed", err)
                 if (!silent) toast("扫描目录失败: ${err.message}")
             }
         }
@@ -595,9 +678,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { r ->
+                AppLogger.i("Pack", "applyPack ok: ${r.packName}, replaced=${r.replacedCount}, backedUp=${r.backedUpCount}")
                 toast("已应用「${r.packName}」：替换 ${r.replacedCount} 个，新备份 ${r.backedUpCount} 个原版文件")
                 scanGameSoundDir(silent = true)
             }.onFailure { e ->
+                AppLogger.e("Pack", "applyPack failed: packId=$packId", e)
                 toast("应用失败: ${e.message}")
             }
         }
@@ -611,9 +696,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { r ->
+                AppLogger.i("Pack", "restoreOriginal ok: restored=${r.restoredCount}, deletedAdded=${r.deletedAddedCount}")
                 toast("还原完成：恢复 ${r.restoredCount} 个原版文件，清理 ${r.deletedAddedCount} 个新增文件")
                 scanGameSoundDir(silent = true)
             }.onFailure { e ->
+                AppLogger.e("Pack", "restoreOriginal failed", e)
                 toast("还原失败: ${e.message}")
             }
         }
@@ -673,6 +760,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cancelFlag = AtomicBoolean(false)
         activeCancelFlag = cancelFlag
         activeCancellableJob = viewModelScope.launch {
+            val startMs = System.currentTimeMillis()
+            AppLogger.i(
+                "Boost",
+                "start: packId=$packId, preset=${preset.name}, overwrite=$overwriteExisting, " +
+                    "selected=${selectedRelativePaths?.size ?: -1}, native=${NativeAudioBridge.isAvailable}"
+            )
             _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f, cancellable = true)
             val res = withContext(Dispatchers.IO) {
                 FsbVorbisRebuilder.ensureLoaded(app)
@@ -698,11 +791,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (cancelFlag.get()) return@launch
             res.onSuccess { boostedPack ->
+                val elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0
+                AppLogger.i("Boost", "done: pack=${boostedPack.name}, elapsed=${"%.1f".format(elapsedSec)}s")
                 configStore.update { it.copy(selectedPackId = boostedPack.id) }
                 val modeTip = if (overwriteExisting) "已覆盖原语音包" else "已另存为新语音包并设为当前选中"
                 toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
             }.onFailure { e ->
                 if (e !is CancellationException) {
+                    AppLogger.e("Boost", "failed: packId=$packId", e)
                     toast("音量增强失败: ${e.message ?: "未知错误"}")
                 }
             }
@@ -734,8 +830,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _busyTask.value = null
             res.onSuccess { session ->
                 _pcSession.value = session
+                val enabledCount = session.items.count { it.enabled }
+                AppLogger.i(
+                    "PcAdapter",
+                    "inspectZip ok: source=${session.sourceName}, banks=${session.items.size}, " +
+                        "enabled=$enabledCount, skipped=${session.skippedFilesCount}, eventGraph=${session.eventOverrides != null}"
+                )
                 toast("已识别 ${session.items.size} 个 .bank 文件（已自动忽略 ${session.skippedFilesCount} 个端游非音频文件）")
             }.onFailure { e ->
+                AppLogger.e("PcAdapter", "inspectZip failed", e)
                 toast("解析 PC 语音包失败: ${e.message}")
             }
         }
@@ -825,6 +928,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (cancelFlag.get()) return@launch
             res.onSuccess { pack ->
+                AppLogger.i("PcAdapter", "buildMobilePack ok: name=${pack.name}, files=${pack.files.size}, desc=${pack.description}")
                 pcAdapter.disposeSession(session)
                 _pcSession.value = null
                 configStore.update { it.copy(selectedPackId = pack.id) }
@@ -833,6 +937,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 toast("已生成「${pack.name}」$summary")
             }.onFailure { e ->
                 if (e !is CancellationException) {
+                    AppLogger.e("PcAdapter", "buildMobilePack failed", e)
                     toast("生成失败: ${e.message}")
                 }
             }

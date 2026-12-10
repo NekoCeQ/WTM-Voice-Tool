@@ -96,11 +96,11 @@ class FmodTransplantTest {
         assertEquals(21000L, outBlock.samples[0].numSamples)
         assertArrayEquals(mobAudio0, FmodBankParser.extractSampleRawBytes(outputFile, outBlock, outBlock.samples[0]).getOrThrow())
 
-        // Slot 1 transplanted losslessly from PC (including sampleRate, numSamples, VORBISDATA + PEAKVOLUME chunks, and raw payload!)
+        // Slot 1 transplanted losslessly from PC (preserving VORBISDATA chunk 11 and raw payload; stripping chunk 13 absent from mobile template)
         assertEquals("voice_message_artillery_open_fire_v1", outBlock.samples[1].name)
         assertEquals(48000, outBlock.samples[1].sampleRate)
         assertEquals(135609L, outBlock.samples[1].numSamples)
-        assertEquals(listOf(11, 13), outBlock.samples[1].rawExtraChunks.map { it.type })
+        assertEquals(listOf(11), outBlock.samples[1].rawExtraChunks.map { it.type })
         assertArrayEquals(pcChunk11, outBlock.samples[1].rawExtraChunks[0].data)
         assertArrayEquals(pcAudio1, FmodBankParser.extractSampleRawBytes(outputFile, outBlock, outBlock.samples[1]).getOrThrow())
 

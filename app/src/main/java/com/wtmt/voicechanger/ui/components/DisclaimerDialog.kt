@@ -74,7 +74,7 @@ fun FirstLaunchDisclaimerDialog(
             ),
             DisclaimerClause(
                 title = "5. 开源协议与无担保声明",
-                body = "本软件基于 GNU GPL-3.0 协议开源，按「现状」提供，不附带任何明示或默示的适用性担保。"
+                body = "本软件基于 GNU GPL-3.0 协议完全免费开源，按「现状」提供，不附带任何明示或默示的适用性担保；请勿轻信任何付费倒卖渠道，请前往官方 GitHub 仓库免费获取。"
             )
         )
     }

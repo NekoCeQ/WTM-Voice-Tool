@@ -324,4 +324,71 @@ class PcAdapterAndPathTest {
         // Unrelated slot returns null
         assertEquals(null, overrides.findSampleIndicesForMobileSlot("voice_message_driver_reverse_v1"))
     }
+
+    @Test
+    fun detectsLanguagesFromFilenamesAndSummarizesCoveredLanguages() {
+        assertEquals("zh", PcVoicePackAdapter.detectLanguageFromFilename("_crew_dialogs_ground_new_zh.assets.bank")?.canonicalCode)
+        assertEquals("中文", PcVoicePackAdapter.detectLanguageFromFilename("_crew_dialogs_ground_zh_cn.assets.bank")?.displayName)
+        assertEquals("en", PcVoicePackAdapter.detectLanguageFromFilename("_crew_dialogs_ground_en_au.assets.bank")?.canonicalCode)
+        assertEquals("de", PcVoicePackAdapter.detectLanguageFromFilename("_crew_dialogs_ground_de.assets.bank")?.canonicalCode)
+        assertEquals("cs", PcVoicePackAdapter.detectLanguageFromFilename("_crew_dialogs_ground_cz.assets.bank")?.canonicalCode)
+        assertEquals("es", PcVoicePackAdapter.detectLanguageFromFilename("_crew_dialogs_ground_sp.assets.bank")?.canonicalCode)
+        assertEquals("il", PcVoicePackAdapter.detectLanguageFromFilename("_crew_dialogs_ground_he.assets.bank")?.canonicalCode)
+        assertEquals("zh", PcVoicePackAdapter.detectLanguageFromFilename("_crew_dialogs_ground_zh_new.assets.bank")?.canonicalCode)
+        assertEquals(null, PcVoicePackAdapter.detectLanguageFromFilename("aircraft_gui.assets.bank"))
+
+        // Bidirectional _new matching in AUTO_MATCH
+        val reverseMatch = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_ground_new_zh.assets.bank",
+            installedGameBanks = sampleInstalledWtmBanks,
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        assertEquals("crew_dialogs_ground_zh.assets.bank", reverseMatch.targetRelativePath)
+        assertEquals(MatchConfidence.NORMALIZED, reverseMatch.confidence)
+
+        // Covered language summary respects enabled items only and orders zh first
+        val summary = PcVoicePackAdapter.summarizeCoveredLanguages(
+            listOf(
+                BankMappingItem(
+                    id = "1",
+                    sourceRelativePath = "_crew_dialogs_ground_de.assets.bank",
+                    sourceFile = File("de.bank"),
+                    targetRelativePath = "_crew_dialogs_ground_new_de.assets.bank",
+                    confidence = MatchConfidence.NORMALIZED,
+                    bankInfo = null,
+                    enabled = true
+                ),
+                BankMappingItem(
+                    id = "2",
+                    sourceRelativePath = "_crew_dialogs_ground_zh.assets.bank",
+                    sourceFile = File("zh.bank"),
+                    targetRelativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                    confidence = MatchConfidence.EXACT,
+                    bankInfo = null,
+                    enabled = true
+                ),
+                BankMappingItem(
+                    id = "3",
+                    sourceRelativePath = "_crew_dialogs_ground_ru.assets.bank",
+                    sourceFile = File("ru.bank"),
+                    targetRelativePath = "_crew_dialogs_ground_new_ru.assets.bank",
+                    confidence = MatchConfidence.NORMALIZED,
+                    bankInfo = null,
+                    enabled = false
+                ),
+                BankMappingItem(
+                    id = "4",
+                    sourceRelativePath = "aircraft_gui.assets.bank",
+                    sourceFile = File("gui.bank"),
+                    targetRelativePath = "aircraft_gui.assets.bank",
+                    confidence = MatchConfidence.EXACT,
+                    bankInfo = null,
+                    enabled = true
+                )
+            )
+        )
+        assertEquals(listOf("zh", "de"), summary.languages.map { it.canonicalCode })
+        assertTrue(summary.coversChinese)
+        assertEquals(1, summary.nonLanguageFileCount)
+    }
 }

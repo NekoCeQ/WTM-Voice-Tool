@@ -55,6 +55,7 @@ import com.wtmt.voicechanger.adapter.BankMappingItem
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcAdaptSession
+import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
@@ -280,6 +281,67 @@ fun PcAdapterScreen(
                             }
                             IconButton(onClick = onClearSession) {
                                 Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = WtmColors.TextSecondary)
+                            }
+                        }
+
+                        val coveredSummary = remember(session.items) {
+                            PcVoicePackAdapter.summarizeCoveredLanguages(session.items)
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "当前将覆盖语言 (${coveredSummary.languages.size} 种)",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WtmColors.TextPrimary
+                                )
+                                if (coveredSummary.nonLanguageFileCount > 0) {
+                                    Text(
+                                        text = "另含 ${coveredSummary.nonLanguageFileCount} 个通用/音效文件",
+                                        fontSize = 11.sp,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (coveredSummary.languages.isEmpty() && coveredSummary.nonLanguageFileCount == 0) {
+                                    StatusPill(text = "尚未勾选任何有效文件", color = WtmColors.TextMuted)
+                                } else {
+                                    coveredSummary.languages.forEach { lang ->
+                                        StatusPill(
+                                            text = lang.chipLabel,
+                                            color = if (lang.canonicalCode == "zh") WtmColors.SignalGreen else WtmColors.ElectricCyan
+                                        )
+                                    }
+                                    if (coveredSummary.nonLanguageFileCount > 0 && coveredSummary.languages.isEmpty()) {
+                                        StatusPill(
+                                            text = "仅通用/非语种文件 (${coveredSummary.nonLanguageFileCount})",
+                                            color = WtmColors.TechYellow
+                                        )
+                                    }
+                                }
+                            }
+                            if (session.languageTarget == LanguageTarget.AUTO_MATCH &&
+                                coveredSummary.languages.isNotEmpty() &&
+                                !coveredSummary.coversChinese
+                            ) {
+                                Text(
+                                    text = "提示：当前勾选结果未覆盖中文 (_zh)；如手游车组语音设为中文，请点击下方「强制映射中文 (_zh)」。",
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = WtmColors.TechYellow
+                                )
                             }
                         }
 
@@ -606,8 +668,20 @@ private fun BankMappingCard(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val targetLang = remember(item.targetRelativePath) {
+                    PcVoicePackAdapter.detectLanguageFromFilename(item.targetRelativePath)
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     StatusPill(text = item.confidence.label, color = confColor)
+                    if (targetLang != null) {
+                        StatusPill(
+                            text = targetLang.displayName,
+                            color = if (targetLang.canonicalCode == "zh") WtmColors.SignalGreen else WtmColors.ElectricCyan
+                        )
+                    }
                     StatusPill(
                         text = "${formatFileSize(item.sourceFile.length())} · ${item.bankInfo?.summaryLine() ?: "未知"}",
                         color = WtmColors.TextSecondary

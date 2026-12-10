@@ -743,7 +743,8 @@ class VoicePackRepository(
                         val gamePath = "$targetRoot/$safeStaleRel"
                         val backupEntry = updatedEntries[safeStaleRel]
                         val backupFile = File(backupRoot, safeStaleRel)
-                        if (backupEntry != null && backupFile.exists()) {
+                        if (backupEntry != null) {
+                            verifyBackupFileIntegrity(backupFile, backupEntry).getOrThrow()
                             provider.copyToGame(backupFile, gamePath).getOrThrow()
                             cleanedOldCount++
                         } else if (safeStaleRel in updatedAdded) {
@@ -857,18 +858,26 @@ class VoicePackRepository(
 
                 val remainingAdded = manifest.addedFiles.toMutableSet()
                 val remainingInstalled = manifest.installedFileHashes.toMutableMap()
+                val failedRestores = mutableListOf<String>()
                 var manifestDirty = false
 
                 try {
                     for (entry in entriesToRestore) {
                         val safeRel = PathSafetyGuard.sanitizeRelativePath(entry.relativePath) ?: continue
-                        onProgress(done.toFloat() / totalOps, "还原原版: $safeRel")
+                        onProgress(done.toFloat() / totalOps, "校验并还原原版: $safeRel")
                         val backupFile = File(backupRoot, safeRel)
-                        if (backupFile.exists()) {
+                        val integrity = verifyBackupFileIntegrity(backupFile, entry)
+                        if (integrity.isSuccess) {
                             provider.copyToGame(backupFile, "$targetRoot/$safeRel").getOrThrow()
                             restoredCount++
                             remainingInstalled.remove(safeRel)
                             manifestDirty = true
+                        } else {
+                            failedRestores.add(integrity.exceptionOrNull()?.message ?: "备份校验失败: $safeRel")
+                            if (safeRel !in remainingInstalled) {
+                                remainingInstalled[safeRel] = "pending_restore_failed"
+                                manifestDirty = true
+                            }
                         }
                         done++
                     }
@@ -895,6 +904,12 @@ class VoicePackRepository(
                             )
                         )
                     }
+                }
+
+                if (failedRestores.isNotEmpty()) {
+                    val summary = failedRestores.take(3).joinToString("；")
+                    val extra = if (failedRestores.size > 3) " 等 ${failedRestores.size} 项" else ""
+                    error("还原未完成（已保留待处理状态，未写入异常备份）：$summary$extra")
                 }
 
                 // Preserve backup files on disk so user stays protected, clear active mod tracking
@@ -1015,6 +1030,24 @@ class VoicePackRepository(
             // Rule 4: Backup exists -> refresh only if game officially updated the original file
             return !currentGameFileHash.isNullOrBlank() &&
                 currentGameFileHash != existingBackup.originalSha256
+        }
+
+        fun verifyBackupFileIntegrity(backupFile: File, entry: BackupEntry): Result<Unit> = runCatching {
+            require(backupFile.exists() && backupFile.isFile) {
+                "备份文件缺失 (${entry.relativePath})"
+            }
+            if (entry.originalSize > 0L) {
+                val actualSize = backupFile.length()
+                require(actualSize == entry.originalSize) {
+                    "备份文件大小不匹配 (${entry.relativePath}，期望 ${entry.originalSize} B，实际 $actualSize B)"
+                }
+            }
+            if (entry.originalSha256.isNotBlank()) {
+                val actualSha = computeFileSha256(backupFile)
+                require(actualSha.equals(entry.originalSha256, ignoreCase = true)) {
+                    "备份文件 SHA-256 校验失败 (${entry.relativePath})"
+                }
+            }
         }
 
         fun computeFileSha256(file: File): String {

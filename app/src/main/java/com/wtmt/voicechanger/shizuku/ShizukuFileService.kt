@@ -3,11 +3,13 @@ package com.wtmt.voicechanger.shizuku
 import android.content.Context
 import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
+import com.wtmt.voicechanger.storage.PathSafetyGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 import kotlin.system.exitProcess
 
@@ -27,7 +29,8 @@ class ShizukuFileService : IFileService.Stub {
 
     override fun exists(path: String): Boolean {
         return try {
-            File(path).exists()
+            val f = PathSafetyGuard.resolveSafePrivilegedFile(path).getOrNull() ?: return false
+            f.exists()
         } catch (_: Throwable) {
             false
         }
@@ -35,7 +38,8 @@ class ShizukuFileService : IFileService.Stub {
 
     override fun isDirectory(path: String): Boolean {
         return try {
-            File(path).isDirectory
+            val f = PathSafetyGuard.resolveSafePrivilegedFile(path).getOrNull() ?: return false
+            f.isDirectory
         } catch (_: Throwable) {
             false
         }
@@ -43,7 +47,8 @@ class ShizukuFileService : IFileService.Stub {
 
     override fun mkdirs(path: String): Boolean {
         return try {
-            val f = File(path)
+            val f = PathSafetyGuard.resolveSafePrivilegedFile(path, rejectSymlinkTarget = true).getOrNull()
+                ?: return false
             f.exists() && f.isDirectory || f.mkdirs()
         } catch (_: Throwable) {
             false
@@ -53,7 +58,8 @@ class ShizukuFileService : IFileService.Stub {
     override fun listFilesJson(dirPath: String, recursive: Boolean): String {
         val array = JSONArray()
         try {
-            val root = File(dirPath)
+            val root = PathSafetyGuard.resolveSafePrivilegedFile(dirPath).getOrNull()
+                ?: return array.toString()
             if (!root.exists() || !root.isDirectory) return array.toString()
             val rootPrefix = root.absolutePath.trimEnd('/') + "/"
 
@@ -89,7 +95,8 @@ class ShizukuFileService : IFileService.Stub {
     override fun copyFromFd(srcFd: ParcelFileDescriptor?, destPath: String): Boolean {
         if (srcFd == null) return false
         return try {
-            val dest = File(destPath)
+            val dest = PathSafetyGuard.resolveSafePrivilegedFile(destPath, rejectSymlinkTarget = true).getOrNull()
+                ?: return false
             dest.parentFile?.let { parent ->
                 if (!parent.exists()) parent.mkdirs()
             }
@@ -131,7 +138,8 @@ class ShizukuFileService : IFileService.Stub {
     override fun copyToFd(srcPath: String, destFd: ParcelFileDescriptor?): Boolean {
         if (destFd == null) return false
         return try {
-            val src = File(srcPath)
+            val src = PathSafetyGuard.resolveSafePrivilegedFile(srcPath, rejectSymlinkTarget = true).getOrNull()
+                ?: return false
             if (!src.exists() || !src.isFile) return false
             destFd.use { pfd ->
                 FileInputStream(src).use { input ->
@@ -154,9 +162,11 @@ class ShizukuFileService : IFileService.Stub {
 
     override fun deletePath(path: String): Boolean {
         return try {
-            val f = File(path)
+            val f = PathSafetyGuard.resolveSafePrivilegedFile(path, rejectSymlinkTarget = true).getOrNull()
+                ?: return false
             if (!f.exists()) return true
-            if (f.isDirectory) f.deleteRecursively() else f.delete()
+            if (Files.isSymbolicLink(f.toPath()) || f.isDirectory) return false
+            f.delete()
         } catch (_: Throwable) {
             false
         }
@@ -164,7 +174,7 @@ class ShizukuFileService : IFileService.Stub {
 
     override fun sha256(path: String): String {
         return try {
-            val f = File(path)
+            val f = PathSafetyGuard.resolveSafePrivilegedFile(path).getOrNull() ?: return ""
             if (!f.exists() || !f.isFile) return ""
             val digest = MessageDigest.getInstance("SHA-256")
             FileInputStream(f).use { input ->
@@ -183,7 +193,7 @@ class ShizukuFileService : IFileService.Stub {
 
     override fun fileSize(path: String): Long {
         return try {
-            val f = File(path)
+            val f = PathSafetyGuard.resolveSafePrivilegedFile(path).getOrNull() ?: return -1L
             if (f.exists() && f.isFile) f.length() else -1L
         } catch (_: Throwable) {
             -1L

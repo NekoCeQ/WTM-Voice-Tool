@@ -111,14 +111,16 @@ class WtmAdbConnectionManager private constructor(
                 val safeApk = "'" + apkPath.replace("'", "'\\''") + "'"
                 val safeToken = "'" + daemonToken.replace("'", "'\\''") + "'"
                 val appProcCmd =
-                    "app_process -Djava.class.path=$safeApk /system/bin --nice-name=wtmt_adb_daemon ${AdbDaemonMain::class.java.name} $daemonPort $safeToken"
+                    "app_process -Djava.class.path=$safeApk /system/bin --nice-name=wtmt_adb_daemon ${AdbDaemonMain::class.java.name} $daemonPort"
 
                 // Ignore SIGHUP and double-fork / setsid so the daemon survives PTY & ADB disconnect
+                // Pass daemon token via environment variable instead of CLI args to keep it out of /proc/cmdline
                 val startCmd = buildString {
                     append("trap '' HUP\n")
                     append("pkill -f wtmt_adb_daemon 2>/dev/null || true\n")
                     append("sleep 0.2\n")
                     append("export CLASSPATH=").append(safeApk).append("\n")
+                    append("export WTMT_DAEMON_TOKEN=").append(safeToken).append("\n")
                     append("((if command -v setsid >/dev/null 2>&1; then setsid ")
                     append(appProcCmd)
                     append("; elif command -v nohup >/dev/null 2>&1; then nohup ")

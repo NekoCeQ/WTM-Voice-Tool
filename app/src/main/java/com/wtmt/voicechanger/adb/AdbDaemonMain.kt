@@ -1,6 +1,7 @@
 package com.wtmt.voicechanger.adb
 
 import androidx.annotation.Keep
+import com.wtmt.voicechanger.storage.PathSafetyGuard
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -12,6 +13,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -58,6 +60,7 @@ internal object AdbDaemonProtocol {
 class AdbDaemonServer(
     requestedPort: Int,
     private val secretToken: String,
+    private val allowedRoots: List<String>? = null,
     private val onShutdownRequested: (() -> Unit)? = null
 ) {
     private val running = AtomicBoolean(false)
@@ -138,7 +141,8 @@ class AdbDaemonServer(
 
                 AdbDaemonProtocol.CMD_EXISTS -> {
                     val path = args.getOrNull(0).orEmpty()
-                    val exists = path.isNotBlank() && runCatching { File(path).exists() }.getOrDefault(false)
+                    val safe = PathSafetyGuard.resolveSafePrivilegedFile(path, allowedRoots = allowedRoots).getOrNull()
+                    val exists = safe != null && runCatching { safe.exists() }.getOrDefault(false)
                     out.writeBoolean(true)
                     AdbDaemonProtocol.writeString(out, if (exists) "1" else "0")
                     out.flush()
@@ -146,22 +150,36 @@ class AdbDaemonServer(
 
                 AdbDaemonProtocol.CMD_MKDIRS -> {
                     val path = args.getOrNull(0).orEmpty()
-                    val ok = runCatching {
-                        val f = File(path)
+                    val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
+                        path,
+                        allowedRoots = allowedRoots,
+                        rejectSymlinkTarget = true
+                    )
+                    val ok = safeRes.mapCatching { f ->
                         (f.exists() && f.isDirectory) || f.mkdirs()
                     }.getOrDefault(false)
                     out.writeBoolean(ok)
-                    AdbDaemonProtocol.writeString(out, if (ok) "ok" else "mkdirs failed")
+                    AdbDaemonProtocol.writeString(
+                        out,
+                        if (ok) "ok" else (safeRes.exceptionOrNull()?.message ?: "mkdirs failed")
+                    )
                     out.flush()
                 }
 
                 AdbDaemonProtocol.CMD_LIST -> {
                     val dirPath = args.getOrNull(0).orEmpty()
                     val recursive = args.getOrNull(1) == "1"
-                    val json = listFilesJson(dirPath, recursive)
-                    out.writeBoolean(true)
-                    AdbDaemonProtocol.writeString(out, json)
-                    out.flush()
+                    val safe = PathSafetyGuard.resolveSafePrivilegedFile(dirPath, allowedRoots = allowedRoots)
+                    if (safe.isFailure) {
+                        out.writeBoolean(false)
+                        AdbDaemonProtocol.writeString(out, safe.exceptionOrNull()?.message ?: "forbidden path")
+                        out.flush()
+                    } else {
+                        val json = listFilesJson(safe.getOrThrow().path, recursive)
+                        out.writeBoolean(true)
+                        AdbDaemonProtocol.writeString(out, json)
+                        out.flush()
+                    }
                 }
 
                 AdbDaemonProtocol.CMD_PUT_FILE -> {
@@ -175,8 +193,17 @@ class AdbDaemonServer(
 
                 AdbDaemonProtocol.CMD_GET_FILE -> {
                     val srcPath = args.getOrNull(0).orEmpty()
-                    val src = File(srcPath)
-                    if (!src.exists() || !src.isFile) {
+                    val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
+                        srcPath,
+                        allowedRoots = allowedRoots,
+                        rejectSymlinkTarget = true
+                    )
+                    val src = safeRes.getOrNull()
+                    if (src == null) {
+                        out.writeBoolean(false)
+                        AdbDaemonProtocol.writeString(out, safeRes.exceptionOrNull()?.message ?: "forbidden path")
+                        out.flush()
+                    } else if (!src.exists() || !src.isFile) {
                         out.writeBoolean(false)
                         AdbDaemonProtocol.writeString(out, "file not found: $srcPath")
                         out.flush()
@@ -202,24 +229,39 @@ class AdbDaemonServer(
 
                 AdbDaemonProtocol.CMD_DELETE -> {
                     val target = args.getOrNull(0).orEmpty().trim()
-                    val f = if (target.length > 4 && !target.contains("..")) File(target) else null
+                    val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
+                        target,
+                        allowedRoots = allowedRoots,
+                        rejectSymlinkTarget = true
+                    )
+                    val f = safeRes.getOrNull()
                     val ok = if (f != null && f.isAbsolute) {
                         runCatching {
-                            if (!f.exists()) true else if (f.isFile) f.delete() else false
+                            if (!f.exists()) true
+                            else if (!Files.isSymbolicLink(f.toPath()) && f.isFile) f.delete()
+                            else false
                         }.getOrDefault(false)
                     } else {
                         false
                     }
                     out.writeBoolean(ok)
-                    AdbDaemonProtocol.writeString(out, if (ok) "ok" else "delete failed")
+                    AdbDaemonProtocol.writeString(
+                        out,
+                        if (ok) "ok" else (safeRes.exceptionOrNull()?.message ?: "delete failed")
+                    )
                     out.flush()
                 }
 
                 AdbDaemonProtocol.CMD_SHA256 -> {
                     val path = args.getOrNull(0).orEmpty()
-                    val hash = computeSha256(path)
+                    val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(path, allowedRoots = allowedRoots)
+                    val safeFile = safeRes.getOrNull()
+                    val hash = if (safeFile != null) computeSha256(safeFile.path) else ""
                     out.writeBoolean(hash.isNotBlank())
-                    AdbDaemonProtocol.writeString(out, hash.ifBlank { "sha256 failed" })
+                    AdbDaemonProtocol.writeString(
+                        out,
+                        hash.ifBlank { safeRes.exceptionOrNull()?.message ?: "sha256 failed" }
+                    )
                     out.flush()
                 }
 
@@ -250,9 +292,25 @@ class AdbDaemonServer(
 
     private fun receiveFile(input: DataInputStream, destPath: String, size: Long): Pair<Boolean, String> {
         if (destPath.isBlank() || size < 0L) return false to "invalid dest or size"
+        val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
+            destPath,
+            allowedRoots = allowedRoots,
+            rejectSymlinkTarget = true
+        )
+        val dest = safeRes.getOrElse { err ->
+            // Drain incoming stream bytes so client doesn't hit broken pipe before reading our error reply
+            var remaining = size
+            val drainBuf = ByteArray(16 * 1024)
+            while (remaining > 0L) {
+                val r = runCatching { input.read(drainBuf, 0, minOf(drainBuf.size.toLong(), remaining).toInt()) }
+                    .getOrDefault(-1)
+                if (r <= 0) break
+                remaining -= r
+            }
+            return false to (err.message ?: "forbidden path")
+        }
         var tmpFile: File? = null
         return try {
-            val dest = File(destPath)
             dest.parentFile?.let { parent ->
                 if (!parent.exists()) parent.mkdirs()
             }
@@ -389,7 +447,7 @@ object AdbDaemonMain {
     @JvmStatic
     fun main(args: Array<String>) {
         val port = args.getOrNull(0)?.toIntOrNull() ?: AdbDaemonProtocol.DEFAULT_PORT
-        val token = args.getOrNull(1).orEmpty()
+        val token = System.getenv("WTMT_DAEMON_TOKEN").orEmpty().ifBlank { args.getOrNull(1).orEmpty() }
         if (token.isBlank()) {
             exitProcess(2)
         }

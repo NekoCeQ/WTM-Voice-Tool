@@ -69,13 +69,14 @@ class RootStorageProvider : StorageProvider {
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
-        Shell.cmd("[ -e ${quote(path)} ]").exec().isSuccess
+        val safePath = PathSafetyGuard.validateGameSoundPath(path).getOrNull() ?: return@withContext false
+        Shell.cmd("[ -e ${quote(safePath)} ]").exec().isSuccess
     }
 
     override suspend fun listFiles(dirPath: String, recursive: Boolean): Result<List<GameFileEntry>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val cleanRoot = dirPath.trimEnd('/')
+                val cleanRoot = PathSafetyGuard.validateGameSoundPath(dirPath).getOrThrow()
                 val maxDepthArg = if (recursive) "" else "-maxdepth 1"
                 val cmd = """
                     if [ -d ${quote(cleanRoot)} ]; then
@@ -117,19 +118,22 @@ class RootStorageProvider : StorageProvider {
         withContext(Dispatchers.IO) {
             runCatching {
                 require(localSource.exists()) { "本地源文件不存在: ${localSource.absolutePath}" }
-                val destParent = File(gameDestPath).parent ?: error("无效目标路径: $gameDestPath")
+                val safeDest = PathSafetyGuard.validateGameSoundPath(gameDestPath).getOrThrow()
+                val destParent = File(safeDest).parent ?: error("无效目标路径: $safeDest")
                 val tmpPath = "$destParent/.tmp_wtmt_${System.nanoTime()}"
                 val cmd = """
+                    if [ -L ${quote(safeDest)} ] || [ -L ${quote(destParent)} ]; then exit 91; fi &&
                     mkdir -p ${quote(destParent)} &&
                     cp -f ${quote(localSource.absolutePath)} ${quote(tmpPath)} &&
                     chmod 0664 ${quote(tmpPath)} &&
                     (chown --reference=${quote(destParent)} ${quote(tmpPath)} 2>/dev/null || true) &&
                     (restorecon ${quote(tmpPath)} 2>/dev/null || true) &&
-                    mv -f ${quote(tmpPath)} ${quote(gameDestPath)}
+                    mv -f ${quote(tmpPath)} ${quote(safeDest)}
                 """.trimIndent()
                 val res = Shell.cmd(cmd).exec()
                 if (!res.isSuccess) {
                     Shell.cmd("rm -f ${quote(tmpPath)}").exec()
+                    if (res.code == 91) error("安全拦截：禁止向符号链接路径写入 ($safeDest)")
                     error("Root 写入失败 (code=${res.code}): ${res.err.joinToString("\n")}")
                 }
             }
@@ -138,15 +142,18 @@ class RootStorageProvider : StorageProvider {
     override suspend fun copyFromGame(gameSourcePath: String, localDest: File): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val safeSrc = PathSafetyGuard.validateGameSoundPath(gameSourcePath).getOrThrow()
                 localDest.parentFile?.mkdirs()
                 val uid = Process.myUid()
                 val cmd = """
-                    cp -f ${quote(gameSourcePath)} ${quote(localDest.absolutePath)} &&
+                    if [ -L ${quote(safeSrc)} ]; then exit 91; fi &&
+                    cp -f ${quote(safeSrc)} ${quote(localDest.absolutePath)} &&
                     chown $uid:$uid ${quote(localDest.absolutePath)} 2>/dev/null;
                     chmod 0644 ${quote(localDest.absolutePath)}
                 """.trimIndent()
                 val res = Shell.cmd(cmd).exec()
                 if (!res.isSuccess || !localDest.exists()) {
+                    if (res.code == 91) error("安全拦截：禁止读取符号链接目标 ($safeSrc)")
                     error("Root 读取失败 (code=${res.code}): ${res.err.joinToString("\n")}")
                 }
             }
@@ -155,12 +162,11 @@ class RootStorageProvider : StorageProvider {
     override suspend fun deleteGameFile(gamePath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val trimmed = gamePath.trim()
-                require(trimmed.startsWith("/") && trimmed.length > 4 && !trimmed.contains("..")) {
-                    "安全拦截：拒绝删除非法路径 $gamePath"
-                }
-                val res = Shell.cmd("rm -f ${quote(trimmed)}").exec()
+                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath).getOrThrow()
+                val cmd = "if [ -L ${quote(safePath)} ] || [ -d ${quote(safePath)} ]; then exit 91; fi && rm -f ${quote(safePath)}"
+                val res = Shell.cmd(cmd).exec()
                 if (!res.isSuccess) {
+                    if (res.code == 91) error("安全拦截：拒绝删除目录或符号链接 ($safePath)")
                     error("Root 删除失败 (code=${res.code}): ${res.err.joinToString("\n")}")
                 }
             }
@@ -169,8 +175,11 @@ class RootStorageProvider : StorageProvider {
     override suspend fun ensureDirectory(dirPath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val res = Shell.cmd("mkdir -p ${quote(dirPath)}").exec()
+                val safeDir = PathSafetyGuard.validateGameSoundPath(dirPath).getOrThrow()
+                val cmd = "if [ -L ${quote(safeDir)} ]; then exit 91; fi && mkdir -p ${quote(safeDir)}"
+                val res = Shell.cmd(cmd).exec()
                 if (!res.isSuccess) {
+                    if (res.code == 91) error("安全拦截：禁止操作符号链接目录 ($safeDir)")
                     error("Root 创建目录失败: ${res.err.joinToString("\n")}")
                 }
             }
@@ -179,7 +188,8 @@ class RootStorageProvider : StorageProvider {
     override suspend fun computeSha256(gamePath: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val res = Shell.cmd("sha256sum ${quote(gamePath)}").exec()
+                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath).getOrThrow()
+                val res = Shell.cmd("sha256sum ${quote(safePath)}").exec()
                 if (!res.isSuccess || res.out.isEmpty()) {
                     error("计算 SHA-256 失败: ${res.err.joinToString("\n")}")
                 }

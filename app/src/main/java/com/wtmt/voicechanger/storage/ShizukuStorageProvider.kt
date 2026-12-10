@@ -353,19 +353,21 @@ class ShizukuStorageProvider(
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
+        val safePath = PathSafetyGuard.validateGameSoundPath(path).getOrNull() ?: return@withContext false
         val svc = tryGetUserService(allowRetryBind = false)
         if (svc != null) {
-            return@withContext runCatching { svc.exists(path) }.getOrDefault(false)
+            return@withContext runCatching { svc.exists(safePath) }.getOrDefault(false)
         }
-        existsViaShell(path)
+        existsViaShell(safePath)
     }
 
     override suspend fun listFiles(dirPath: String, recursive: Boolean): Result<List<GameFileEntry>> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val safeDir = PathSafetyGuard.validateGameSoundPath(dirPath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
-                    val jsonStr = svc.listFilesJson(dirPath, recursive)
+                    val jsonStr = svc.listFilesJson(safeDir, recursive)
                     val arr = JSONArray(jsonStr)
                     val list = ArrayList<GameFileEntry>(arr.length())
                     for (i in 0 until arr.length()) {
@@ -387,7 +389,7 @@ class ShizukuStorageProvider(
                 }
 
                 // Shell fallback
-                val cleanRoot = dirPath.trimEnd('/')
+                val cleanRoot = safeDir
                 val maxDepthArg = if (recursive) "" else "-maxdepth 1"
                 val cmd = """
                     if [ -d ${quote(cleanRoot)} ]; then
@@ -431,17 +433,20 @@ class ShizukuStorageProvider(
         withContext(Dispatchers.IO) {
             runCatching {
                 require(localSource.exists()) { "本地源文件不存在: ${localSource.absolutePath}" }
+                val safeDest = PathSafetyGuard.validateGameSoundPath(gameDestPath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
                     ParcelFileDescriptor.open(localSource, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                        val ok = svc.copyFromFd(pfd, gameDestPath)
-                        if (!ok) error("Shizuku 写入目标文件失败: $gameDestPath")
+                        val ok = svc.copyFromFd(pfd, safeDest)
+                        if (!ok) error("Shizuku 写入目标文件失败: $safeDest")
                     }
                     return@runCatching
                 }
 
                 // Shell binary streaming fallback (no Base64 overhead, atomic temp rename)
-                val destParent = File(gameDestPath).parent ?: error("无效目标路径: $gameDestPath")
+                val destParent = File(safeDest).parent ?: error("无效目标路径: $safeDest")
+                val linkCheck = execShell("if [ -L ${quote(safeDest)} ] || [ -L ${quote(destParent)} ]; then exit 91; fi")
+                if (linkCheck.exitCode == 91) error("安全拦截：禁止向符号链接路径写入 ($safeDest)")
                 val tmpPath = "$destParent/.tmp_wtmt_${System.nanoTime()}"
                 val writeCmd = "mkdir -p ${quote(destParent)} && cat > ${quote(tmpPath)}"
                 val proc = startRemoteShell(writeCmd)
@@ -479,7 +484,7 @@ class ShizukuStorageProvider(
 
                 val moveCmd = """
                     (chmod 0664 ${quote(tmpPath)} 2>/dev/null || true) &&
-                    mv -f ${quote(tmpPath)} ${quote(gameDestPath)}
+                    mv -f ${quote(tmpPath)} ${quote(safeDest)}
                 """.trimIndent()
                 val mvRes = execShell(moveCmd)
                 if (mvRes.exitCode != 0) {
@@ -492,6 +497,7 @@ class ShizukuStorageProvider(
     override suspend fun copyFromGame(gameSourcePath: String, localDest: File): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val safeSrc = PathSafetyGuard.validateGameSoundPath(gameSourcePath).getOrThrow()
                 localDest.parentFile?.mkdirs()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
@@ -499,15 +505,17 @@ class ShizukuStorageProvider(
                         ParcelFileDescriptor.MODE_WRITE_ONLY or
                         ParcelFileDescriptor.MODE_TRUNCATE
                     ParcelFileDescriptor.open(localDest, modeFlags).use { pfd ->
-                        val ok = svc.copyToFd(gameSourcePath, pfd)
-                        if (!ok) error("Shizuku 读取游戏文件失败: $gameSourcePath")
+                        val ok = svc.copyToFd(safeSrc, pfd)
+                        if (!ok) error("Shizuku 读取游戏文件失败: $safeSrc")
                     }
                     return@runCatching
                 }
 
                 // Shell binary streaming read fallback
+                val linkCheck = execShell("if [ -L ${quote(safeSrc)} ]; then exit 91; fi")
+                if (linkCheck.exitCode == 91) error("安全拦截：禁止读取符号链接目标 ($safeSrc)")
                 val tmpLocal = File(localDest.parentFile, ".tmp_read_${System.nanoTime()}_${localDest.name}")
-                val proc = startRemoteShell("cat ${quote(gameSourcePath)}")
+                val proc = startRemoteShell("cat ${quote(safeSrc)}")
                 val (code, errText) = try {
                     coroutineScope {
                         val errJob = async(Dispatchers.IO) {
@@ -546,19 +554,17 @@ class ShizukuStorageProvider(
     override suspend fun deleteGameFile(gamePath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val trimmed = gamePath.trim()
-                require(trimmed.startsWith("/") && trimmed.length > 4 && !trimmed.contains("..")) {
-                    "安全拦截：拒绝删除非法路径 $gamePath"
-                }
+                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
-                    val ok = svc.deletePath(trimmed)
-                    if (!ok) error("Shizuku 删除失败: $trimmed")
+                    val ok = svc.deletePath(safePath)
+                    if (!ok) error("Shizuku 删除失败: $safePath")
                     return@runCatching
                 }
 
-                val res = execShell("rm -f ${quote(trimmed)}")
+                val res = execShell("if [ -L ${quote(safePath)} ] || [ -d ${quote(safePath)} ]; then exit 91; fi && rm -f ${quote(safePath)}")
                 if (res.exitCode != 0) {
+                    if (res.exitCode == 91) error("安全拦截：拒绝删除目录或符号链接 ($safePath)")
                     error("Shizuku 删除失败 (code=${res.exitCode}): ${res.stderr.trim()}")
                 }
             }
@@ -567,15 +573,17 @@ class ShizukuStorageProvider(
     override suspend fun ensureDirectory(dirPath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val safeDir = PathSafetyGuard.validateGameSoundPath(dirPath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
-                    val ok = svc.mkdirs(dirPath)
-                    if (!ok) error("Shizuku 创建目录失败: $dirPath")
+                    val ok = svc.mkdirs(safeDir)
+                    if (!ok) error("Shizuku 创建目录失败: $safeDir")
                     return@runCatching
                 }
 
-                val res = execShell("mkdir -p ${quote(dirPath)}")
+                val res = execShell("if [ -L ${quote(safeDir)} ]; then exit 91; fi && mkdir -p ${quote(safeDir)}")
                 if (res.exitCode != 0) {
+                    if (res.exitCode == 91) error("安全拦截：禁止操作符号链接目录 ($safeDir)")
                     error("Shizuku 创建目录失败 (code=${res.exitCode}): ${res.stderr.trim()}")
                 }
             }
@@ -584,14 +592,15 @@ class ShizukuStorageProvider(
     override suspend fun computeSha256(gamePath: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
-                    val hash = svc.sha256(gamePath)
-                    if (hash.isBlank()) error("Shizuku 计算哈希失败: $gamePath")
+                    val hash = svc.sha256(safePath)
+                    if (hash.isBlank()) error("Shizuku 计算哈希失败: $safePath")
                     return@runCatching hash
                 }
 
-                val res = execShell("sha256sum ${quote(gamePath)}")
+                val res = execShell("sha256sum ${quote(safePath)}")
                 val firstLine = res.stdout.lineSequence().firstOrNull()?.trim().orEmpty()
                 if (res.exitCode != 0 || firstLine.isBlank()) {
                     error("Shizuku 计算哈希失败: ${res.stderr.trim()}")

@@ -8,9 +8,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class PathSafetyGuardTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun `accepts legitimate War Thunder Mobile sound directories`() {
@@ -38,11 +44,56 @@ class PathSafetyGuardTest {
             "/storage/emulated/0/Android/data",
             "/storage/emulated/0/Android/data/com.gaijingames.wtm",
             "/storage/emulated/0/Android/data/com.gaijingames.wtm/../../Download",
+            "/storage/emulated/0/CustomRandomDir/sound",
+            "/data/local/tmp/sound",
+            "/storage/emulated/0/Android/data/notapackage/files/sound",
             "relative/sound"
         )
         for (p in blocked) {
             assertTrue("Expected blocked path: $p", PathSafetyGuard.validateGameSoundPath(p).isFailure)
         }
+
+        // Package name enforcement when expectedPackageName is provided
+        assertTrue(
+            PathSafetyGuard.validateGameSoundPath(
+                "/storage/emulated/0/Android/data/com.gaijingames.wtm/files/sound",
+                expectedPackageName = "com.gaijingames.wtm"
+            ).isSuccess
+        )
+        assertTrue(
+            PathSafetyGuard.validateGameSoundPath(
+                "/storage/emulated/0/Android/data/com.other.app/files/sound",
+                expectedPackageName = "com.gaijingames.wtm"
+            ).isFailure
+        )
+    }
+
+    @Test
+    fun `verifies backup file existence, size, and SHA-256 before restore`() {
+        val backupFile = tempFolder.newFile("orig.bank")
+        val content = "original-fmod-bank-bytes".toByteArray()
+        backupFile.writeBytes(content)
+        val expectedSha = VoicePackRepository.computeFileSha256(backupFile)
+
+        val validEntry = BackupEntry(
+            relativePath = "orig.bank",
+            originalSha256 = expectedSha,
+            originalSize = content.size.toLong(),
+            backedUpAt = 1000L
+        )
+        assertTrue(VoicePackRepository.verifyBackupFileIntegrity(backupFile, validEntry).isSuccess)
+
+        // Size mismatch must fail
+        val wrongSizeEntry = validEntry.copy(originalSize = content.size.toLong() + 10L)
+        assertTrue(VoicePackRepository.verifyBackupFileIntegrity(backupFile, wrongSizeEntry).isFailure)
+
+        // SHA-256 mismatch must fail
+        val wrongHashEntry = validEntry.copy(originalSha256 = "0".repeat(64))
+        assertTrue(VoicePackRepository.verifyBackupFileIntegrity(backupFile, wrongHashEntry).isFailure)
+
+        // Missing file must fail
+        val missingFile = File(tempFolder.root, "missing.bank")
+        assertTrue(VoicePackRepository.verifyBackupFileIntegrity(missingFile, validEntry).isFailure)
     }
 
     @Test

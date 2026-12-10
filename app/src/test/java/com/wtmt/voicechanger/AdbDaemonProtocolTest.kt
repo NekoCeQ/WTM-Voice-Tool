@@ -22,7 +22,13 @@ class AdbDaemonProtocolTest {
     @Test
     fun `loopback daemon enforces token auth and supports full file lifecycle`() {
         val secret = "test_secret_token_256bit_hex_0123456789abcdef"
-        val server = AdbDaemonServer(requestedPort = 0, secretToken = secret)
+        val allowedRoot = tempFolder.newFolder("allowed_game_root")
+        val outsideDir = tempFolder.newFolder("outside_dir")
+        val server = AdbDaemonServer(
+            requestedPort = 0,
+            secretToken = secret,
+            allowedRoots = listOf(allowedRoot.canonicalPath)
+        )
         server.startAsync()
         try {
             val port = server.boundPort
@@ -41,10 +47,18 @@ class AdbDaemonProtocolTest {
             val payload = ByteArray(200 * 1024) { ((it * 31) and 0xFF).toByte() }
             srcFile.writeBytes(payload)
 
-            val gameDir = File(tempFolder.root, "game_sound")
+            val gameDir = File(allowedRoot, "game_sound")
             val destFile = File(gameDir, "_crew_dialogs_ground_new_zh.assets.bank")
 
-            // Put file via binary streaming
+            // Out-of-bounds paths must be rejected
+            val outsideFile = File(outsideDir, "secret.txt").apply { writeText("sensitive") }
+            assertTrue(goodClient.putFile(srcFile, File(outsideDir, "evil.bank").absolutePath).isFailure)
+            assertTrue(goodClient.getFile(outsideFile.absolutePath, File(tempFolder.root, "stolen.txt")).isFailure)
+            assertTrue(goodClient.deletePath(outsideFile.absolutePath).isFailure)
+            assertTrue(outsideFile.exists())
+            assertTrue(goodClient.listFiles(outsideDir.absolutePath, recursive = false).isFailure)
+
+            // Put file via binary streaming inside allowed root
             goodClient.putFile(srcFile, destFile.absolutePath).getOrThrow()
             assertTrue(goodClient.exists(destFile.absolutePath))
             assertArrayEquals(payload, destFile.readBytes())

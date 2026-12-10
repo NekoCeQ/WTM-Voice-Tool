@@ -57,11 +57,17 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            val requireReleaseSigning = (
+                System.getenv("REQUIRE_RELEASE_SIGNING")
+                    ?: project.findProperty("requireReleaseSigning")?.toString()
+            )?.trim()?.equals("true", ignoreCase = true) == true
             val customRelease = signingConfigs.getByName("release")
-            signingConfig = if (customRelease.storeFile != null) {
-                customRelease
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                customRelease.storeFile != null -> customRelease
+                requireReleaseSigning -> throw org.gradle.api.GradleException(
+                    "Release signing is required (REQUIRE_RELEASE_SIGNING=true), but KEYSTORE_PATH is not configured or does not exist."
+                )
+                else -> signingConfigs.getByName("debug")
             }
         }
         debug {

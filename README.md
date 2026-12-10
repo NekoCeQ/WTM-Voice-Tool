@@ -18,7 +18,7 @@
 
 ## 简介
 
-`WTMVoiceTool` 是一款专为 **《战争雷霆手游》（War Thunder Mobile, `com.gaijingames.wtm`）** 设计的 Android 原生语音包工具，集 **防校验热替换启动器**、**PC 端游语音包一键适配**、**FMOD `.bank` 自制语音工坊** 与 **游戏音频目录浏览器** 于一体。
+`WTMVoiceTool` 是一款专为 **《战争雷霆手游》（War Thunder Mobile, `com.gaijingames.wtm`）** 设计的 Android 原生语音包工具，集 **启动前还原与大厅热替换启动器**、**PC 端游语音包一键适配**、**FMOD `.bank` 自制语音工坊** 与 **游戏音频目录浏览器** 于一体。
 
 默认管理的游戏音频目录：
 
@@ -32,14 +32,14 @@
 
 ## 核心特性
 
-### 1. 防完整性校验 · 大厅一键热替换
+### 1. 启动前还原 · 大厅一键热替换
 
-《战争雷霆手游》在启动加载阶段会校验本地音频文件，若在启动前直接修改 `.bank` 文件，客户端会自动下载原版文件将其覆盖。`WTMVoiceTool` 提供全自动的**防校验热替换流程**：
+《战争雷霆手游》在启动加载阶段通常会检查本地音频文件，若在启动前直接修改 `.bank` 文件，客户端可能会重新下载原版文件将其覆盖。`WTMVoiceTool` 通过在特定时序备份、还原与替换本地音频文件来协助管理语音包（受系统后台限制与游戏版本策略影响，**无法保证**游戏侧校验结果或守护进程在所有机型上持续存活）：
 
-1. **启动前自动确保原版**：点击首页「安全启动 War Thunder Mobile」前，自动备份原版音频并确保游戏目录处于原版状态，顺利通过开屏校验。
-2. **边缘自动吸边悬浮胶囊**：进入游戏主大厅后，轻点贴边单按钮「替换语音」即可实时替换（支持拖动并松手自动贴合屏幕左/右边缘，不遮挡按键）。
+1. **启动前尝试还原原版**：点击首页「安全启动 War Thunder Mobile」前，检查并尝试将已修改的音频还原为经 SHA-256 与大小校验的原版备份，使启动阶段目录尽量保持原版状态。
+2. **边缘自动吸边悬浮胶囊**：进入游戏主大厅后，轻点贴边单按钮「替换语音」即可执行文件替换（支持拖动并松手自动贴合屏幕左/右边缘，不遮挡按键）。
 3. **静默收起与失败重试**：替换成功后胶囊变绿提示并在 2 秒后自动隐藏；若发生异常则保留重试按钮，随时可一键重试。
-4. **退出游戏自动还原**：后台进程守护检测到游戏退出后，自动将目录还原为原版文件，确保下次启动无感通过校验。
+4. **退出游戏尝试自动还原**：后台进程守护检测到游戏进程退出后，自动尝试将目录还原为原版文件（若系统强杀后台守护进程，下次启动前可再次手动或通过安全启动触发还原）。
 
 ### 2. 多引擎存储权限支持（Root / Shizuku / 内置无线 ADB / SAF）
 
@@ -88,7 +88,9 @@
 
 ### 下载安装
 
-1. 前往本仓库的 [Releases](https://github.com/NekoCeQ/WTM-Voice-Tool/releases) 页面下载最新的 **`WTMVoiceTool-v*-release.apk`**（页面同时附带 `SHA256SUMS.txt` 与官方签名公钥 SHA-256 指纹，可在应用「关于与更新」内一键验真核对）。
+1. 前往本仓库的 [Releases](https://github.com/NekoCeQ/WTM-Voice-Tool/releases) 页面下载最新的 **`WTMVoiceTool-v*-release.apk`**。
+   - 页面附带的 `SHA256SUMS.txt` 用于校验下载文件是否完整、未被传输损坏，**不等同于验证发布者身份**。
+   - 安装完成后，可在应用「关于与更新」内读取**当前已安装应用**的签名证书 SHA-256 指纹，并与 Release 页面公布的官方签名指纹比对（应用内更新检查仅读取 GitHub Release 元数据，不会在下载安装前自动对 APK 验签）。
 2. 安装后打开应用，按以下 4 步完成替换：
    1. 在 **设置 → 权限引擎** 中点选并就绪任意一种权限（**Root** / **Shizuku** / **内置无线 ADB** / **SAF**）。
    2. 在 **首页** 点击右下角 **「导入」**，导入手游语音包（若是 PC 端游包，按底部提示一键进入 **工坊 → PC 适配** 完成映射保存）。
@@ -125,7 +127,7 @@
 <details>
 <summary><strong>4. Release 版与 Debug 版有什么区别？</strong></summary>
 
-- `WTMVoiceTool-v*-release.apk`：正式发布包，包名 `com.wtmt.voicechanger`，使用固定签名，后续版本可直接覆盖升级不丢数据。
+- `WTMVoiceTool-v*-release.apk`：正式发布包，包名 `com.wtmt.voicechanger`。官方 GitHub Release 强制使用发布者配置的固定签名密钥构建，官方正式版之间可直接覆盖升级不丢数据；若本地或 Fork 构建未配置签名密钥，则会回退为 Debug 签名（无法与官方正式版直接覆盖安装）。
 - `WTMVoiceTool-v*-debug.apk`：调试构建包，包名 `com.wtmt.voicechanger.debug`，可与正式版并存测试。
 
 </details>
@@ -235,9 +237,9 @@ cd WTM-Voice-Tool
 本仓库内置 [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml)，Fork 本项目后无需本地环境即可云端构建：
 
 1. 推送代码到 `main` 分支，或在 **Actions** 页面手动触发 `Build & Release Android APK`。
-2. 工作流会自动执行单元测试并打包 `Debug` 与 `Release` APK，同时生成 `SHA256SUMS.txt` 校验文件并上传至 **Artifacts**。
-3. 当 `app/build.gradle.kts` 中的 `versionName` 升级为新版本（或推送 `v*` 标签 / 手动勾选发布开关）时，工作流会自动创建并发布对应的 **GitHub Release**，附带安装包与 SHA-256 校验表。
-4. **（可选）配置固定正式签名**：在仓库 `Settings -> Secrets and variables -> Actions` 中添加以下 4 个 Secret（未配置时自动使用 Debug 签名构建）：
+2. 工作流采用权限隔离设计：Pull Request 仅运行只读、无密钥的单元测试与 Debug 构建检查；推送至 `main` / `v*` 标签或手动触发时才运行完整构建并上传 Artifacts。
+3. 当 `app/build.gradle.kts` 中的 `versionName` 升级为新版本（或推送 `v*` 标签 / 手动勾选发布开关）时，工作流会创建并发布 **GitHub Release**，附带安装包与 `SHA256SUMS.txt`（仅用于校验文件完整性）。**正式发布强制要求配置下方签名 Secret，缺失时将中止发布而不会静默回退 Debug 签名。**
+4. **配置正式签名密钥**（本地/非发布测试构建未配置时回退为 Debug 签名；正式 Release 必需）：在仓库 `Settings -> Secrets and variables -> Actions` 中添加以下 4 个 Secret：
    - `KEYSTORE_BASE64`：PKCS12 (`.p12` / `.jks`) 签名文件的 Base64 编码
    - `KEYSTORE_PASSWORD`：Keystore 密码
    - `KEY_ALIAS`：密钥别名
@@ -263,7 +265,7 @@ cd WTM-Voice-Tool
 - [libsu](https://github.com/topjohnwu/libsu) — 稳定高效的 Android Root Shell 解决方案
 - [Haze](https://github.com/chrisbanes/haze) — 优雅流畅的 Jetpack Compose 实时背景模糊引擎
 - [libadb-android](https://github.com/MuntashirAkon/libadb-android) — Android 原生无线 ADB 配对与 TLS 通信库
-- [vgmstream](https://github.com/vgmstream/vgmstream) & [python-fsb5](https://github.com/HearthSim/python-fsb5) — 开源 FSB5 Vorbis 码本查表数据与格式规范参考
+- [vgmstream](https://github.com/vgmstream/vgmstream)（ISC License）& [python-fsb5](https://github.com/HearthSim/python-fsb5)（MIT License）— 仓库内打包的 `app/src/main/res/raw/fsb_vorbis_codebooks.fvcbz` 为基于上述开源项目整理的 FSB5 Vorbis 编解码器初始化码本查表数据（gzip 压缩的 `FVCB` 索引表），仅包含标准 Vorbis setup 码本参数，不含任何游戏音频素材
 - [stb_vorbis](https://github.com/nothings/stb) — Public Domain / MIT 原生 C 高速 Ogg Vorbis 音频解码引擎
 - **Antigravity (Google DeepMind)** — 架构设计、界面实现与全流程代码构建协作
 
@@ -281,4 +283,4 @@ cd WTM-Voice-Tool
 2. **技术中立、音频版权与端游原作者免打扰说明**：本工具仅作为纯本地运行的文件管理与格式适配工具，**不内置、不托管、不提供任何游戏原版音频或第三方语音包资源**。所有第三方 PC/手游语音包及角色音频素材的版权均归各自原版权方（含相关游戏厂商及 IP 权利人）与语音包制作者所有；使用本工具适配、转换或重打包他人作品**仅限个人学习与本地自用**，如需二次发布、分享或用于其他用途，请务必事先获得相关授权并保留原始署名，严禁未经授权搬运或用于任何商业倒卖。因用户擅自分发第三方资源引发的版权纠纷由使用者自行承担。**PC 端游语音包适配属于本工具提供的跨端移植功能，与端游语音包原作者无任何关联；如遇无法导入、部分槽位无声或手游版本更新导致失效，请统一在本仓库 Issues 反馈，切勿因此去打扰端游语音包原作者。**
 3. **非作弊声明与官方协议风险**：本项目仅读写本地音频资源文件并用于 FMOD 格式研究，**不修改任何游戏可执行代码、内存数据或网络通信**。文中提及的 *War Thunder*、*War Thunder Mobile*（Gaijin Entertainment）与 *FMOD*（Firelight Technologies）等商标均归各自权利人所有，本项目与上述官方无任何关联。鉴于移动端尚未开放官方 Sound Mod 接口，修改客户端本地资源可能受游戏用户协议（EULA）或反作弊/完整性校验机制限制，存在不可预知的账号风险，请自行评估并承担使用后果。
 4. **高权限操作提示**：本工具在 Root / Shizuku / 内置无线 ADB 模式下拥有较高文件读写权限。在「设置」中修改自定义目标目录前，请务必确认路径准确指向游戏音频目录，并妥善备份重要数据；开发者不对因错误配置路径或不当操作导致的数据丢失承担责任。
-5. **隐私与网络权限说明**：本应用申请的网络相关权限**仅用于两项本地/公开用途**：① 向 GitHub Releases 公开接口查询最新版本（可在「设置 → 关于与更新」随时关闭）；② 通过本机回环地址与无线调试 mDNS / 离线保活守护进程通信。不接入任何第三方统计或广告 SDK，不收集也不上传任何设备信息、账号信息或本地音频文件。
+5. **隐私与网络权限说明**：本应用申请的网络相关权限**仅用于两项本地/公开用途**：① 向 GitHub Releases 公开接口查询最新版本（可在「设置 → 关于与更新」随时关闭）；② 通过本机回环地址与无线调试 mDNS / 离线保活守护进程通信。本应用不接入任何第三方统计或广告 SDK，**不会自动收集或上传**设备信息、账号信息或本地音频文件；仅在用户主动开启或手动导出本地诊断日志时，导出的文本中会包含设备型号、Android 版本、ABI、当前权限引擎、目标目录路径及异常堆栈，向外分享日志前请自行检查内容。

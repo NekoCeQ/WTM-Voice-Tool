@@ -303,7 +303,7 @@ class MainActivity : ComponentActivity() {
                                         config = config,
                                         storageOverview = storageOverview,
                                         packs = packs,
-                                        gameFiles = gameFiles,
+                                        gameFiles = gameFiles.map { it.entry },
                                         backupManifest = backupManifest,
                                         hotSwapStatus = hotSwapStatus,
                                         hasOverlayPermission = hasOverlayPermission,

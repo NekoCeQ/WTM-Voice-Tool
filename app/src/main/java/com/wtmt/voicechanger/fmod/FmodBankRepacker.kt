@@ -99,7 +99,16 @@ object FmodBankRepacker {
                     return buf
                 }
 
-                fun processOne(idx: Int, raf: RandomAccessFile, session: SampleDecoderSession?) {
+                fun encodeBoostedPcm(pcm: ShortArray, channels: Int): ByteArray {
+                    if (NativeAudioBridge.isAvailable) {
+                        NativeAudioBridge.boostAndEncodePcm16(pcm, channels, volumeBoost, outputMode)
+                            ?.let { return it }
+                    }
+                    val finalPcm = AudioLoudnessProcessor.processPcm16(pcm, volumeBoost)
+                    return FsbAudioCodec.encodeFromPcm16(finalPcm, channels, outputMode)
+                }
+
+                fun processOne(idx: Int, raf: RandomAccessFile, getFallbackSession: () -> SampleDecoderSession?) {
                     if (isCancelled()) throw CancellationException("操作已终止")
                     val sampleInfo = targetBlock.samples[idx]
                     val customAudio = replacements[sampleInfo.index]
@@ -110,8 +119,7 @@ object FmodBankRepacker {
                             targetSampleRate = sampleInfo.sampleRate,
                             targetChannels = sampleInfo.channels
                         )
-                        val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
-                        val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
+                        val encoded = encodeBoostedPcm(converted.pcm, converted.channels)
                         val (off, len) = appendToSpool(encoded)
                         replacedCount.incrementAndGet()
                         SpooledSample(
@@ -146,66 +154,100 @@ object FmodBankRepacker {
                                 channels = sampleInfo.channels,
                                 numFrames = sampleInfo.numSamples.toInt()
                             ).getOrThrow()
-                            val finalPcm = AudioLoudnessProcessor.processPcm16(pcm, volumeBoost)
-                            val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, sampleInfo.channels, outputMode)
+                            val encoded = encodeBoostedPcm(pcm, sampleInfo.channels)
                             val (off, len) = appendToSpool(encoded)
                             preservedCount.incrementAndGet()
                             SpooledSample(
                                 name = sampleInfo.name,
                                 sampleRate = sampleInfo.sampleRate,
                                 channels = sampleInfo.channels,
-                                numFrames = (finalPcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
+                                numFrames = (pcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
                                 loopStart = sampleInfo.loopStart,
                                 loopEnd = sampleInfo.loopEnd,
                                 spoolOffset = off,
                                 encodedLength = len
                             )
                         } else {
-                            val decodedViaExternal = if (raw != null) {
-                                when {
-                                    session != null -> runCatching { session.decode(sampleInfo, raw) }.getOrNull()
-                                    externalSampleDecoder != null -> runCatching { externalSampleDecoder(sampleInfo, raw) }.getOrNull()
-                                    else -> null
+                            // Fast fused C/JNI path for FSB5 Vorbis (stb_vorbis -> limiter -> FADPCM/PCM16)
+                            val nativeVorbisRes = if (
+                                raw != null &&
+                                targetBlock.mode == Fsb5Mode.VORBIS &&
+                                NativeAudioBridge.isAvailable &&
+                                FsbVorbisRebuilder.hasCodebookFor(sampleInfo)
+                            ) {
+                                FsbVorbisRebuilder.rebuildOggVorbis(sampleInfo, raw).getOrNull()?.let { oggBytes ->
+                                    NativeAudioBridge.transcodeOggVorbisBoosted(
+                                        oggBytes = oggBytes,
+                                        targetSampleRate = sampleInfo.sampleRate,
+                                        targetChannels = sampleInfo.channels,
+                                        preset = volumeBoost,
+                                        outputMode = outputMode
+                                    )
                                 }
-                            } else null
+                            } else {
+                                null
+                            }
 
-                            if (decodedViaExternal != null && decodedViaExternal.pcm.isNotEmpty()) {
-                                val converted = AudioDecoder.convertFormat(
-                                    audio = decodedViaExternal,
-                                    targetSampleRate = sampleInfo.sampleRate,
-                                    targetChannels = sampleInfo.channels
-                                )
-                                val finalPcm = AudioLoudnessProcessor.processPcm16(converted.pcm, volumeBoost)
-                                val encoded = FsbAudioCodec.encodeFromPcm16(finalPcm, converted.channels, outputMode)
-                                val (off, len) = appendToSpool(encoded)
+                            if (nativeVorbisRes != null) {
+                                val (off, len) = appendToSpool(nativeVorbisRes.encodedBytes)
                                 preservedCount.incrementAndGet()
                                 SpooledSample(
                                     name = sampleInfo.name,
-                                    sampleRate = converted.sampleRate,
-                                    channels = converted.channels,
-                                    numFrames = converted.numFrames.toLong(),
+                                    sampleRate = nativeVorbisRes.sampleRate,
+                                    channels = nativeVorbisRes.channels,
+                                    numFrames = nativeVorbisRes.numFrames.toLong(),
                                     loopStart = sampleInfo.loopStart,
                                     loopEnd = sampleInfo.loopEnd,
                                     spoolOffset = off,
                                     encodedLength = len
                                 )
                             } else {
-                                val ch = sampleInfo.channels.coerceAtLeast(1)
-                                val silenceFrames = 256
-                                val silentPcm = ShortArray(silenceFrames * ch)
-                                val encoded = FsbAudioCodec.encodeFromPcm16(silentPcm, ch, outputMode)
-                                val (off, len) = appendToSpool(encoded)
-                                silenceFallbackCount.incrementAndGet()
-                                SpooledSample(
-                                    name = sampleInfo.name,
-                                    sampleRate = sampleInfo.sampleRate,
-                                    channels = ch,
-                                    numFrames = silenceFrames.toLong(),
-                                    loopStart = null,
-                                    loopEnd = null,
-                                    spoolOffset = off,
-                                    encodedLength = len
-                                )
+                                val decodedViaExternal = if (raw != null) {
+                                    val session = getFallbackSession()
+                                    when {
+                                        session != null -> runCatching { session.decode(sampleInfo, raw) }.getOrNull()
+                                        externalSampleDecoder != null -> runCatching { externalSampleDecoder(sampleInfo, raw) }.getOrNull()
+                                        else -> null
+                                    }
+                                } else null
+
+                                if (decodedViaExternal != null && decodedViaExternal.pcm.isNotEmpty()) {
+                                    val converted = AudioDecoder.convertFormat(
+                                        audio = decodedViaExternal,
+                                        targetSampleRate = sampleInfo.sampleRate,
+                                        targetChannels = sampleInfo.channels
+                                    )
+                                    val encoded = encodeBoostedPcm(converted.pcm, converted.channels)
+                                    val (off, len) = appendToSpool(encoded)
+                                    preservedCount.incrementAndGet()
+                                    SpooledSample(
+                                        name = sampleInfo.name,
+                                        sampleRate = converted.sampleRate,
+                                        channels = converted.channels,
+                                        numFrames = converted.numFrames.toLong(),
+                                        loopStart = sampleInfo.loopStart,
+                                        loopEnd = sampleInfo.loopEnd,
+                                        spoolOffset = off,
+                                        encodedLength = len
+                                    )
+                                } else {
+                                    val ch = sampleInfo.channels.coerceAtLeast(1)
+                                    val silenceFrames = 256
+                                    val silentPcm = ShortArray(silenceFrames * ch)
+                                    val encoded = FsbAudioCodec.encodeFromPcm16(silentPcm, ch, outputMode)
+                                    val (off, len) = appendToSpool(encoded)
+                                    silenceFallbackCount.incrementAndGet()
+                                    SpooledSample(
+                                        name = sampleInfo.name,
+                                        sampleRate = sampleInfo.sampleRate,
+                                        channels = ch,
+                                        numFrames = silenceFrames.toLong(),
+                                        loopStart = null,
+                                        loopEnd = null,
+                                        spoolOffset = off,
+                                        encodedLength = len
+                                    )
+                                }
                             }
                         }
                     }
@@ -216,7 +258,8 @@ object FmodBankRepacker {
                     val progressStep = maxOf(8, totalSamples / 100)
                     if (done % progressStep == 0 || done == totalSamples) {
                         val progress = 0.05f + 0.72f * (done.toFloat() / maxOf(1, totalSamples))
-                        onProgress(progress, "多核流式处理 $done/$totalSamples: ${sampleInfo.name}")
+                        val engineTag = if (NativeAudioBridge.isAvailable) "原生加速处理" else "多核流式处理"
+                        onProgress(progress, "$engineTag $done/$totalSamples: ${sampleInfo.name}")
                     }
                 }
 
@@ -224,8 +267,9 @@ object FmodBankRepacker {
                     (volumeBoost.isActive || externalSampleDecoderFactory != null || targetBlock.mode != outputMode)
 
                 if (shouldParallelize) {
+                    val maxWorkers = if (NativeAudioBridge.isAvailable) 6 else 4
                     val workerCount = minOf(
-                        4,
+                        maxWorkers,
                         Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
                         totalSamples
                     )
@@ -235,19 +279,27 @@ object FmodBankRepacker {
                     try {
                         val futures = (0 until workerCount).map {
                             pool.submit {
-                                val session = externalSampleDecoderFactory?.invoke()
+                                var lazySession: SampleDecoderSession? = null
+                                var sessionInitAttempted = false
+                                val getFallback: () -> SampleDecoderSession? = {
+                                    if (!sessionInitAttempted) {
+                                        sessionInitAttempted = true
+                                        lazySession = externalSampleDecoderFactory?.invoke()
+                                    }
+                                    lazySession
+                                }
                                 val raf = RandomAccessFile(sourceBankFile, "r")
                                 try {
                                     while (firstError.get() == null && !isCancelled()) {
                                         val idx = nextIdx.getAndIncrement()
                                         if (idx >= totalSamples) break
-                                        processOne(idx, raf, session)
+                                        processOne(idx, raf, getFallback)
                                     }
                                 } catch (t: Throwable) {
                                     firstError.compareAndSet(null, t)
                                 } finally {
                                     runCatching { raf.close() }
-                                    runCatching { session?.close() }
+                                    runCatching { lazySession?.close() }
                                 }
                             }
                         }
@@ -258,16 +310,24 @@ object FmodBankRepacker {
                         pool.shutdownNow()
                     }
                 } else {
-                    val session = externalSampleDecoderFactory?.invoke()
+                    var lazySession: SampleDecoderSession? = null
+                    var sessionInitAttempted = false
+                    val getFallback: () -> SampleDecoderSession? = {
+                        if (!sessionInitAttempted) {
+                            sessionInitAttempted = true
+                            lazySession = externalSampleDecoderFactory?.invoke()
+                        }
+                        lazySession
+                    }
                     val raf = RandomAccessFile(sourceBankFile, "r")
                     try {
                         for (i in 0 until totalSamples) {
                             if (isCancelled()) throw CancellationException("操作已终止")
-                            processOne(i, raf, session)
+                            processOne(i, raf, getFallback)
                         }
                     } finally {
                         runCatching { raf.close() }
-                        runCatching { session?.close() }
+                        runCatching { lazySession?.close() }
                     }
                 }
                 spoolOut.flush()

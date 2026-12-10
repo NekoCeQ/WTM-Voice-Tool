@@ -7,6 +7,9 @@
 -keep class com.wtmt.voicechanger.adb.AdbDaemonServer { *; }
 -keep class com.wtmt.voicechanger.adb.AdbDaemonProtocol { *; }
 
+# Keep JNI native audio bridge
+-keep class com.wtmt.voicechanger.fmod.NativeAudioBridge { *; }
+
 # Keep libsu
 -keep class com.topjohnwu.superuser.** { *; }
 

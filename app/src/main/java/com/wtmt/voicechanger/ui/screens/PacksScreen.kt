@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
@@ -82,8 +84,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
+import com.wtmt.voicechanger.data.GameFileEntry
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
+import com.wtmt.voicechanger.data.VoicePackFile
+import com.wtmt.voicechanger.fmod.NativeAudioBridge
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.service.HotSwapStage
 import com.wtmt.voicechanger.service.HotSwapStatus
@@ -106,6 +111,7 @@ fun PacksScreen(
     config: AppConfig,
     storageOverview: StorageOverview,
     packs: List<VoicePack>,
+    gameFiles: List<GameFileEntry>,
     backupManifest: BackupManifest,
     hotSwapStatus: HotSwapStatus,
     hasOverlayPermission: Boolean,
@@ -131,7 +137,7 @@ fun PacksScreen(
     onUpdatePackMeta: (String, String, String, String, String) -> Unit,
     onDeletePack: (String) -> Unit,
     onExportPack: (String) -> Unit,
-    onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?) -> Unit,
+    onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?, Set<String>?) -> Unit,
     onOpenPackFileInStudio: (String, String) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -806,12 +812,23 @@ fun PacksScreen(
     }
 
     boostingPack?.let { pack ->
+        val installedSoundPaths = remember(gameFiles) {
+            gameFiles.filter { !it.isDirectory }
+                .flatMap {
+                    listOf(
+                        it.relativePath.replace('\\', '/').trimStart('/').lowercase(),
+                        it.name.lowercase()
+                    )
+                }
+                .toSet()
+        }
         VolumeBoostBottomSheet(
             pack = pack,
+            installedSoundPaths = installedSoundPaths,
             onDismiss = { boostingPack = null },
-            onConfirm = { preset, overwrite, newName ->
+            onConfirm = { preset, overwrite, newName, selectedFiles ->
                 boostingPack = null
-                onBoostPackVolume(pack.id, preset, overwrite, newName)
+                onBoostPackVolume(pack.id, preset, overwrite, newName, selectedFiles)
             }
         )
     }
@@ -1218,8 +1235,9 @@ private fun EditPackDialog(
 @Composable
 private fun VolumeBoostBottomSheet(
     pack: VoicePack,
+    installedSoundPaths: Set<String>,
     onDismiss: () -> Unit,
-    onConfirm: (preset: VolumeBoostPreset, overwriteExisting: Boolean, newPackName: String?) -> Unit
+    onConfirm: (preset: VolumeBoostPreset, overwriteExisting: Boolean, newPackName: String?, selectedFiles: Set<String>) -> Unit
 ) {
     val presets = remember {
         listOf(
@@ -1230,11 +1248,46 @@ private fun VolumeBoostBottomSheet(
             VolumeBoostPreset.BOOST_12DB
         )
     }
+    fun isFileInSoundDir(pf: VoicePackFile): Boolean {
+        if (installedSoundPaths.isEmpty()) return false
+        val rel = pf.relativePath.replace('\\', '/').trimStart('/').lowercase()
+        val fileName = rel.substringAfterLast('/')
+        return rel in installedSoundPaths || fileName in installedSoundPaths
+    }
+
+    val sortedFiles = remember(pack.id, pack.files, installedSoundPaths) {
+        pack.files.sortedWith(
+            compareByDescending<VoicePackFile> { isFileInSoundDir(it) }
+                .thenByDescending { it.size }
+                .thenBy { it.relativePath.lowercase() }
+        )
+    }
+    val inSoundFiles = remember(sortedFiles, installedSoundPaths) {
+        sortedFiles.filter { isFileInSoundDir(it) }.map { it.relativePath }.toSet()
+    }
+    val zhFiles = remember(sortedFiles) {
+        sortedFiles.filter {
+            val low = it.relativePath.lowercase()
+            low.contains("_zh.") || low.contains("_zh_") || low.contains("_cn.")
+        }.map { it.relativePath }.toSet()
+    }
+
     var selectedPreset by remember { mutableStateOf(VolumeBoostPreset.AUTO_BALANCE) }
     var overwriteExisting by remember { mutableStateOf(false) }
+    var selectedRelPaths by remember(pack.id, installedSoundPaths) {
+        mutableStateOf(
+            if (inSoundFiles.isNotEmpty()) inSoundFiles
+            else sortedFiles.map { it.relativePath }.toSet()
+        )
+    }
     var customNewName by remember(pack.id, selectedPreset) {
         mutableStateOf("${pack.name} (${selectedPreset.shortLabel})")
     }
+
+    val selectedBytes = remember(sortedFiles, selectedRelPaths) {
+        sortedFiles.filter { it.relativePath in selectedRelPaths }.sumOf { it.size }
+    }
+    val nativeReady = remember { NativeAudioBridge.isAvailable }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1245,6 +1298,7 @@ private fun VolumeBoostBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -1274,6 +1328,9 @@ private fun VolumeBoostBottomSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (nativeReady) {
+                    StatusPill(text = "原生加速", color = WtmColors.SignalGreen)
                 }
             }
 
@@ -1321,6 +1378,145 @@ private fun VolumeBoostBottomSheet(
                 }
             }
 
+            // Per-file selector with game sound/ folder existence badges
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "选择增强文件 (${selectedRelPaths.size}/${sortedFiles.size} · ${formatFileSize(selectedBytes)})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WtmColors.TextPrimary
+                    )
+                    if (installedSoundPaths.isNotEmpty() && inSoundFiles.isNotEmpty()) {
+                        StatusPill(
+                            text = "sound 已有 ${inSoundFiles.size} 个",
+                            color = WtmColors.SignalGreen
+                        )
+                    }
+                }
+
+                if (sortedFiles.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (inSoundFiles.isNotEmpty() && inSoundFiles.size < sortedFiles.size) {
+                            FilterChip(
+                                selected = selectedRelPaths == inSoundFiles,
+                                onClick = { selectedRelPaths = inSoundFiles },
+                                shape = ObsidianShapes.Pill,
+                                label = { Text("仅选 sound 已有 (${inSoundFiles.size})", fontSize = 11.5.sp) }
+                            )
+                        }
+                        if (zhFiles.isNotEmpty() && zhFiles.size < sortedFiles.size) {
+                            FilterChip(
+                                selected = selectedRelPaths == zhFiles,
+                                onClick = { selectedRelPaths = zhFiles },
+                                shape = ObsidianShapes.Pill,
+                                label = { Text("仅选中文 (_zh)", fontSize = 11.5.sp) }
+                            )
+                        }
+                        val allSet = sortedFiles.map { it.relativePath }.toSet()
+                        FilterChip(
+                            selected = selectedRelPaths.size == sortedFiles.size,
+                            onClick = {
+                                selectedRelPaths = if (selectedRelPaths.size == sortedFiles.size) emptySet() else allSet
+                            },
+                            shape = ObsidianShapes.Pill,
+                            label = {
+                                Text(
+                                    text = if (selectedRelPaths.size == sortedFiles.size) "取消全选" else "全选 (${sortedFiles.size})",
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 188.dp)
+                        .clip(ObsidianShapes.ButtonCompact)
+                        .background(WtmColors.BgDark)
+                        .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp)
+                ) {
+                    sortedFiles.forEachIndexed { idx, pf ->
+                        val checked = pf.relativePath in selectedRelPaths
+                        val existsInSound = isFileInSoundDir(pf)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedRelPaths = if (checked) {
+                                        selectedRelPaths - pf.relativePath
+                                    } else {
+                                        selectedRelPaths + pf.relativePath
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (checked) WtmColors.TechYellow else WtmColors.TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = pf.relativePath.substringAfterLast('/'),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (checked) WtmColors.TextPrimary else WtmColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = formatFileSize(pf.size),
+                                    fontSize = 10.5.sp,
+                                    color = WtmColors.TextMuted
+                                )
+                            }
+                            when {
+                                existsInSound -> StatusPill(text = "已在 sound 目录", color = WtmColors.SignalGreen)
+                                installedSoundPaths.isNotEmpty() -> StatusPill(text = "sound 无此文件", color = WtmColors.TextMuted)
+                                else -> StatusPill(text = "未扫描目录", color = WtmColors.TextMuted)
+                            }
+                        }
+                        if (idx < sortedFiles.lastIndex) {
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = when {
+                        installedSoundPaths.isEmpty() ->
+                            "提示：尚未读取游戏 sound 目录；授权权限后将自动标注 sound 文件夹已有的 .bank 文件。未勾选文件将原样保留。"
+                        inSoundFiles.isNotEmpty() ->
+                            "提示：绿色标注为手机游戏 sound 文件夹已有文件（已优先默认勾选），只处理需要的文件可大幅缩短耗时；未勾选文件将原样保留。"
+                        else ->
+                            "提示：当前游戏 sound 文件夹未发现同名文件，请手动勾选需要增强的 .bank 文件；未勾选文件将原样保留。"
+                    },
+                    fontSize = 10.5.sp,
+                    lineHeight = 15.sp,
+                    color = WtmColors.TextMuted
+                )
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "保存方式",
@@ -1354,20 +1550,30 @@ private fun VolumeBoostBottomSheet(
             }
 
             Text(
-                text = "说明：将使用多核并行解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音。",
+                text = if (nativeReady) {
+                    "引擎：原生 C/C++ 多核音频加速已启用，重编码为手游原生 FADPCM 并自带软限幅防破音。"
+                } else {
+                    "说明：将使用多核并行解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音。"
+                },
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = WtmColors.TextMuted
             )
 
             ObsidianGradientButton(
-                text = if (overwriteExisting) "开始增强并覆盖原包" else "开始增强并另存为新包",
+                text = when {
+                    selectedRelPaths.isEmpty() -> "请至少勾选 1 个文件"
+                    overwriteExisting -> "增强 ${selectedRelPaths.size} 个文件并覆盖原包"
+                    else -> "增强 ${selectedRelPaths.size} 个文件并另存为新包"
+                },
                 icon = Icons.Rounded.VolumeUp,
+                enabled = selectedRelPaths.isNotEmpty(),
                 onClick = {
                     onConfirm(
                         selectedPreset,
                         overwriteExisting,
-                        if (overwriteExisting) null else customNewName.trim()
+                        if (overwriteExisting) null else customNewName.trim(),
+                        selectedRelPaths
                     )
                 },
                 modifier = Modifier.fillMaxWidth()

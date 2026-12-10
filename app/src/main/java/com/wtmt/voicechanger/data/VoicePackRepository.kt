@@ -398,6 +398,7 @@ class VoicePackRepository(
         preset: VolumeBoostPreset,
         overwriteExisting: Boolean,
         newPackName: String? = null,
+        selectedRelativePaths: Set<String>? = null,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
         isCancelled: () -> Boolean = { false },
@@ -409,13 +410,25 @@ class VoicePackRepository(
                 ?: error("找不到目标语音包")
             require(pack.files.isNotEmpty()) { "该语音包没有任何音频文件" }
 
+            val normalizedSelection = selectedRelativePaths
+                ?.map { it.replace('\\', '/').trimStart('/').lowercase() }
+                ?.toSet()
+            fun isFileSelected(relPath: String): Boolean {
+                if (normalizedSelection == null) return true
+                val norm = relPath.replace('\\', '/').trimStart('/').lowercase()
+                return norm in normalizedSelection
+            }
+            val selectedCount = pack.files.count { isFileSelected(it.relativePath) }
+            require(selectedCount > 0) { "请至少勾选一个需要增强的 .bank 文件" }
+
             val stagingDir = File(context.cacheDir, "vol_boost_${System.nanoTime()}").apply { mkdirs() }
             try {
                 val stagedMap = linkedMapOf<String, File>()
                 var totalBoostedTracks = 0
                 var boostedBanks = 0
+                var processedSelectedIdx = 0
 
-                pack.files.forEachIndexed { idx, pf ->
+                pack.files.forEach { pf ->
                     if (isCancelled()) throw CancellationException("用户已终止音量增强")
                     val safeRel = PathSafetyGuard.sanitizeRelativePath(pf.relativePath)
                         ?: error("安全拦截：语音包条目路径非法 (${pf.relativePath})")
@@ -425,8 +438,15 @@ class VoicePackRepository(
                     val outFile = File(stagingDir, safeRel)
                     outFile.parentFile?.mkdirs()
 
-                    val baseP = idx.toFloat() / maxOf(1, pack.files.size)
-                    val span = 0.85f / maxOf(1, pack.files.size)
+                    if (!isFileSelected(safeRel)) {
+                        srcFile.copyTo(outFile, overwrite = true)
+                        stagedMap[safeRel] = outFile
+                        return@forEach
+                    }
+
+                    val curIdx = processedSelectedIdx++
+                    val baseP = curIdx.toFloat() / maxOf(1, selectedCount)
+                    val span = 0.85f / maxOf(1, selectedCount)
 
                     val parsed = FmodBankParser.parse(srcFile).getOrNull()
                     if (parsed != null && parsed.totalSubsounds > 0) {
@@ -441,7 +461,7 @@ class VoicePackRepository(
                             onProgress = { subP, subMsg ->
                                 onProgress(
                                     baseP * 0.85f + span * subP,
-                                    "[${idx + 1}/${pack.files.size}] ${srcFile.name}: $subMsg"
+                                    "[${curIdx + 1}/$selectedCount] ${srcFile.name}: $subMsg"
                                 )
                             }
                         ).getOrThrow()
@@ -455,10 +475,11 @@ class VoicePackRepository(
 
                 if (isCancelled()) throw CancellationException("用户已终止音量增强")
                 require(totalBoostedTracks > 0) {
-                    "该语音包中没有可增强的 FMOD 音频轨道"
+                    "所选文件中没有可增强的 FMOD 音频轨道"
                 }
 
-                val boostTag = "音量增强: ${preset.shortLabel} ($totalBoostedTracks 条语音 · FADPCM)"
+                val fileScopeText = if (boostedBanks < pack.files.size) "$boostedBanks/${pack.files.size} 文件 · " else ""
+                val boostTag = "音量增强: ${preset.shortLabel} (${fileScopeText}$totalBoostedTracks 条语音 · FADPCM)"
                 val baseDesc = pack.description
                     .replace(Regex("\\s*·?\\s*音量增强:[^·]+"), "")
                     .trim()

@@ -102,6 +102,7 @@ private val OPEN_SOURCE_CREDITS = listOf(
     OpenSourceCredit("Shizuku API", "免 Root Binder / UserService 权限通道", "Apache-2.0"),
     OpenSourceCredit("libadb-android", "内置无线 ADB TLS 配对与调试协议", "GPL-3.0"),
     OpenSourceCredit("vgmstream / python-fsb5", "FMOD FSB5 Vorbis 码本与容器结构参考", "MIT / ISC"),
+    OpenSourceCredit("stb_vorbis", "原生 C 高速 Ogg Vorbis 音频解码引擎", "Public Domain / MIT"),
     OpenSourceCredit("BouncyCastle & Conscrypt", "TLS 证书生成与安全传输", "MIT / Apache-2.0")
 )
 

@@ -659,7 +659,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         packId: String,
         preset: VolumeBoostPreset,
         overwriteExisting: Boolean,
-        newPackName: String? = null
+        newPackName: String? = null,
+        selectedRelativePaths: Set<String>? = null
     ) {
         if (!preset.isActive) {
             toast("请选择需要增强的音量档位")
@@ -676,6 +677,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     preset = preset,
                     overwriteExisting = overwriteExisting,
                     newPackName = newPackName,
+                    selectedRelativePaths = selectedRelativePaths,
                     externalSampleDecoderFactory = { FsbVorbisBatchDecoder() },
                     isCancelled = { cancelFlag.get() },
                     onProgress = { p, msg ->

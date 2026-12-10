@@ -303,6 +303,7 @@ class MainActivity : ComponentActivity() {
                                         config = config,
                                         storageOverview = storageOverview,
                                         packs = packs,
+                                        gameFiles = gameFiles,
                                         backupManifest = backupManifest,
                                         hotSwapStatus = hotSwapStatus,
                                         hasOverlayPermission = hasOverlayPermission,
@@ -331,8 +332,8 @@ class MainActivity : ComponentActivity() {
                                         onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
                                         onDeletePack = { viewModel.deletePack(it) },
                                         onExportPack = { viewModel.exportPackZip(it) },
-                                        onBoostPackVolume = { id, preset, overwrite, newName ->
-                                            viewModel.boostVoicePackVolume(id, preset, overwrite, newName)
+                                        onBoostPackVolume = { id, preset, overwrite, newName, selectedFiles ->
+                                            viewModel.boostVoicePackVolume(id, preset, overwrite, newName, selectedFiles)
                                         },
                                         onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) }
                                     )

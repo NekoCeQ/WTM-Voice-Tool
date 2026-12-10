@@ -131,4 +131,62 @@ class PcAdapterAndPathTest {
             )
         )
     }
+
+    @Test
+    fun unmatchedPcBankStaysUnmatchedAndSkippedUnderForcedLanguageOrKeepOriginal() {
+        val wtmInstalled = listOf(
+            "_crew_dialogs_common_zh.assets.bank",
+            "_crew_dialogs_ground_new_zh.assets.bank"
+        )
+        // PC-only file under forced ZH language target must still be UNMATCHED when absent from mobile dir
+        val forcedZhUnmatched = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_aircraft_en.assets.bank",
+            installedGameBanks = wtmInstalled,
+            languageTarget = LanguageTarget.ZH
+        )
+        assertEquals(MatchConfidence.UNMATCHED, forcedZhUnmatched.confidence)
+        assertFalse(
+            PcVoicePackAdapter.shouldAutoEnableMapping(
+                sourceFileName = "_crew_dialogs_aircraft_en.assets.bank",
+                isValidFmodFile = true,
+                isMetadataOnlyStub = false,
+                confidence = forcedZhUnmatched.confidence,
+                hasScannedGameDir = true
+            )
+        )
+
+        // KEEP_ORIGINAL must also detect missing files as UNMATCHED
+        val keepOrigUnmatched = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_aircraft_zh.assets.bank",
+            installedGameBanks = wtmInstalled,
+            languageTarget = LanguageTarget.KEEP_ORIGINAL
+        )
+        assertEquals(MatchConfidence.UNMATCHED, keepOrigUnmatched.confidence)
+        assertFalse(
+            PcVoicePackAdapter.shouldAutoEnableMapping(
+                sourceFileName = "_crew_dialogs_aircraft_zh.assets.bank",
+                isValidFmodFile = true,
+                isMetadataOnlyStub = false,
+                confidence = keepOrigUnmatched.confidence,
+                hasScannedGameDir = true
+            )
+        )
+
+        // KEEP_ORIGINAL still matches exact files present in mobile dir
+        val keepOrigExact = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "_crew_dialogs_common_zh.assets.bank",
+            installedGameBanks = wtmInstalled,
+            languageTarget = LanguageTarget.KEEP_ORIGINAL
+        )
+        assertEquals(MatchConfidence.EXACT, keepOrigExact.confidence)
+        assertTrue(
+            PcVoicePackAdapter.shouldAutoEnableMapping(
+                sourceFileName = "_crew_dialogs_common_zh.assets.bank",
+                isValidFmodFile = true,
+                isMetadataOnlyStub = false,
+                confidence = keepOrigExact.confidence,
+                hasScannedGameDir = true
+            )
+        )
+    }
 }

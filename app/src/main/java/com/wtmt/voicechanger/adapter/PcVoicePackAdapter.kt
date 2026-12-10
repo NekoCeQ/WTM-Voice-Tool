@@ -565,12 +565,22 @@ class PcVoicePackAdapter(
             val ext = if (isAssetsBank) ".assets.bank" else ".bank"
             val stem = sourceFileName.dropLast(ext.length)
 
-            if (languageTarget == LanguageTarget.KEEP_ORIGINAL) {
-                return MatchDecision(sourceFileName, MatchConfidence.EXACT)
-            }
-
             // Build lookup maps of installed game banks (case-insensitive)
             val byFileNameLower = installedGameBanks.associateBy { it.substringAfterLast('/').lowercase() }
+
+            if (languageTarget == LanguageTarget.KEEP_ORIGINAL) {
+                if (installedGameBanks.isEmpty()) {
+                    return MatchDecision(sourceFileName, MatchConfidence.EXACT)
+                }
+                byFileNameLower[sourceFileName.lowercase()]?.let { exactPath ->
+                    return MatchDecision(exactPath, MatchConfidence.EXACT)
+                }
+                return MatchDecision(
+                    targetRelativePath = sourceFileName,
+                    confidence = MatchConfidence.UNMATCHED,
+                    note = "游戏目录未找到同名文件，可点击手动指定"
+                )
+            }
 
             // Parse stem into (baseWithoutLeadingUnderscore, langCode?)
             val cleanStem = stem.trimStart('_')
@@ -671,7 +681,9 @@ class PcVoicePackAdapter(
                 sourceFileName
             }
 
-            val conf = if (!languageTarget.code.isNullOrEmpty() && desiredLang != rawLang) {
+            // When game directory was scanned and Step 1/2 found no matching mobile bank,
+            // it MUST stay UNMATCHED (even under forced language targets like ZH/EN) so it defaults to skipped.
+            val conf = if (installedGameBanks.isEmpty() && !languageTarget.code.isNullOrEmpty() && desiredLang != rawLang) {
                 MatchConfidence.LANGUAGE_REMAPPED
             } else {
                 MatchConfidence.UNMATCHED

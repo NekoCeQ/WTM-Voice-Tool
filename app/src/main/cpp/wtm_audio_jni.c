@@ -5,8 +5,7 @@
 #include <string.h>
 #include <math.h>
 
-#define STB_VORBIS_NO_STDIO
-#define STB_VORBIS_NO_PUSHDATA_API
+#define STB_VORBIS_HEADER_ONLY
 #include "stb_vorbis.c"
 
 #define WTM_MODE_PCM16  2

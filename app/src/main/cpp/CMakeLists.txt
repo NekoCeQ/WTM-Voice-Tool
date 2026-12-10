@@ -3,6 +3,12 @@ project("wtm_audio" LANGUAGES C)
 
 add_library(wtm_audio SHARED
     wtm_audio_jni.c
+    stb_vorbis.c
+)
+
+target_compile_definitions(wtm_audio PRIVATE
+    STB_VORBIS_NO_STDIO
+    STB_VORBIS_NO_PUSHDATA_API
 )
 
 target_compile_options(wtm_audio PRIVATE

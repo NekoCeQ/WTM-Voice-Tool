@@ -84,7 +84,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
-import com.wtmt.voicechanger.data.GameFileEntry
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackFile
@@ -92,6 +91,7 @@ import com.wtmt.voicechanger.fmod.NativeAudioBridge
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.service.HotSwapStage
 import com.wtmt.voicechanger.service.HotSwapStatus
+import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.SmartZipPrompt
 import com.wtmt.voicechanger.ui.components.AnimatedAudioWave

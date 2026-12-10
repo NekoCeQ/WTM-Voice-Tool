@@ -190,7 +190,7 @@ fun QuickGuideBottomSheet(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "核心口诀：先原版进游戏 → 看到主大厅 → 再点悬浮窗替换",
+                            text = "操作步骤：先原版进游戏 → 看到主大厅 → 再点悬浮窗替换",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = WtmColors.TextPrimary

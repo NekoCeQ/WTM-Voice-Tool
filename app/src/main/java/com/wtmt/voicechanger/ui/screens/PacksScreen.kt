@@ -83,6 +83,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.PackSourceType
@@ -124,6 +125,7 @@ fun PacksScreen(
     onOpenGuide: () -> Unit,
     onDismissOnboarding: () -> Unit,
     onMarkLaunchGuideShown: () -> Unit,
+    onDismissHeroFlowTipPermanently: () -> Unit,
     onDismissIntegrityBannerPermanently: () -> Unit,
     onOpenOfficialRepo: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
@@ -141,6 +143,7 @@ fun PacksScreen(
     onStopHotSwap: () -> Unit,
     onRestoreOriginal: () -> Unit,
     onUpdatePackMeta: (String, String, String, String, String) -> Unit,
+    onDismissPackReAdapt: (String) -> Unit,
     onDeletePack: (String) -> Unit,
     onExportPack: (String) -> Unit,
     onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?, Set<String>?) -> Unit,
@@ -157,6 +160,7 @@ fun PacksScreen(
     var confirmDirectApplyPack by remember { mutableStateOf<VoicePack?>(null) }
     var overlayGuidePack by remember { mutableStateOf<Pair<VoicePack, Boolean>?>(null) }
     var firstLaunchGuidePack by remember { mutableStateOf<Pair<VoicePack, Boolean>?>(null) }
+    var confirmDismissHeroFlowTip by remember { mutableStateOf(false) }
     var packSearchQuery by remember { mutableStateOf("") }
     var integrityBannerDismissedSession by remember { mutableStateOf(false) }
 
@@ -221,11 +225,14 @@ fun PacksScreen(
                 selectedPack = selectedPack,
                 activePack = activePack,
                 backupManifest = backupManifest,
+                showFlowTip = !config.heroFlowTipDismissed,
                 onSafeLaunch = { pack -> handleLaunchRequest(pack, true) },
                 onOverlayOnly = { pack -> handleLaunchRequest(pack, false) },
                 onOpenSettings = onOpenSettings,
                 onOpenImport = { showImportSheet = true },
                 onOpenGuide = onOpenGuide,
+                onOpenSelectedPackMenu = { selectedPack?.let { menuPack = it } },
+                onRequestDismissFlowTip = { confirmDismissHeroFlowTip = true },
                 onRequestRestore = { confirmRestore = true }
             )
         }
@@ -713,6 +720,12 @@ fun PacksScreen(
 
     // 4. Pack Overflow Actions BottomSheet
     menuPack?.let { pack ->
+        val menuLangBadge = remember(pack.id, pack.files) {
+            PcVoicePackAdapter.formatPackLanguagesBadge(pack.files.map { it.relativePath })
+        }
+        val menuNeedsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
+        val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
+
         ModalBottomSheet(
             onDismissRequest = { menuPack = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -722,6 +735,7 @@ fun PacksScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(horizontal = 14.dp)
                     .padding(bottom = 20.dp),
@@ -735,10 +749,70 @@ fun PacksScreen(
                         color = WtmColors.TextPrimary
                     )
                     Text(
-                        text = "${pack.files.size} 个文件 · ${formatFileSize(pack.totalSize)} · ${pack.sourceType.label}",
+                        text = buildString {
+                            append("${pack.files.size} 个文件 · ${formatFileSize(pack.totalSize)} · ${pack.sourceType.label}")
+                            if (menuLangBadge != null) append(" · 覆盖 $menuLangBadge")
+                        },
                         fontSize = 12.sp,
                         color = WtmColors.TextSecondary
                     )
+                }
+                if (menuNeedsReAdapt) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .clip(ObsidianShapes.CardMedium)
+                            .background(amberColor.copy(alpha = 0.12f))
+                            .border(0.75.dp, amberColor.copy(alpha = 0.45f), ObsidianShapes.CardMedium)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = amberColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "由旧版适配引擎生成 · 建议重新适配",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = amberColor
+                            )
+                        }
+                        Text(
+                            text = "新版已修复部分端游语音包无声与事件映射兼容性问题" +
+                                (if (pack.builtByAppVersion.isNotBlank()) "（此包生成于 v${pack.builtByAppVersion}）" else "") +
+                                "。若游戏内出现无声或异常，建议用端游原包重新适配一次；若正常使用可忽略。",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.5.sp,
+                            color = WtmColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    menuPack = null
+                                    onDismissPackReAdapt(pack.id)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "此包正常，忽略提醒",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = amberColor
+                                )
+                            }
+                        }
+                    }
                 }
                 HorizontalDivider(color = WtmColors.BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
                 SheetActionRow(
@@ -908,6 +982,36 @@ fun PacksScreen(
         )
     }
 
+    if (confirmDismissHeroFlowTip) {
+        AlertDialog(
+            onDismissRequest = { confirmDismissHeroFlowTip = false },
+            shape = ObsidianShapes.CardLarge,
+            containerColor = WtmColors.SurfaceElevated,
+            title = { Text("永久关闭主卡片提示？", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "关闭后首页主卡片不再显示该步骤条。\n\n你随时可以点击顶部右上角「?」帮助按钮，或在「设置 → 关于与更新 → 使用指引与常见问题」中重新查看完整操作步骤与排障说明。",
+                    style = MaterialTheme.typography.bodySmall,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    shape = ObsidianShapes.ButtonCompact,
+                    onClick = {
+                        confirmDismissHeroFlowTip = false
+                        onDismissHeroFlowTipPermanently()
+                    }
+                ) {
+                    Text("永久关闭", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDismissHeroFlowTip = false }) { Text("取消") }
+            }
+        )
+    }
+
     if (confirmRestore) {
         AlertDialog(
             onDismissRequest = { confirmRestore = false },
@@ -1003,15 +1107,23 @@ private fun LauncherHeroCard(
     selectedPack: VoicePack?,
     activePack: VoicePack?,
     backupManifest: BackupManifest,
+    showFlowTip: Boolean,
     onSafeLaunch: (VoicePack) -> Unit,
     onOverlayOnly: (VoicePack) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenSelectedPackMenu: () -> Unit,
+    onRequestDismissFlowTip: () -> Unit,
     onRequestRestore: () -> Unit
 ) {
     val isActiveNow = activePack != null
     val isSelectedActive = activePack != null && activePack.id == selectedPack?.id
+    val selectedLangBadge = remember(selectedPack?.id, selectedPack?.files) {
+        selectedPack?.let { PcVoicePackAdapter.formatPackLanguagesBadge(it.files.map { f -> f.relativePath }) }
+    }
+    val selectedNeedsReAdapt = selectedPack?.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION) == true
+    val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
 
     GlassCard(
         borderColor = when {
@@ -1074,6 +1186,14 @@ private fun LauncherHeroCard(
                             text = "已备份 ${backupManifest.entries.size} 原版",
                             color = WtmColors.ElectricCyan
                         )
+                    }
+                    if (selectedNeedsReAdapt) {
+                        Box(modifier = Modifier.clickable(onClick = onOpenSelectedPackMenu)) {
+                            StatusPill(
+                                text = "建议重新适配",
+                                color = amberColor
+                            )
+                        }
                     }
                 }
 
@@ -1142,6 +1262,7 @@ private fun LauncherHeroCard(
                     Text(
                         text = when {
                             selectedPack == null -> "导入 ZIP 或 .bank 语音包后，即可一键安全启动并在大厅热替换"
+                            selectedLangBadge != null -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)} · 覆盖 $selectedLangBadge"
                             else -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)}"
                         },
                         fontSize = 12.sp,
@@ -1149,35 +1270,56 @@ private fun LauncherHeroCard(
                     )
                 }
 
-                // Compact 3-Step Visual Flow Strip (always clarifies in-lobby replace workflow)
-                if (storageOverview.isReady && selectedPack != null) {
+                // Compact 3-Step Visual Flow Strip (permanently dismissible)
+                if (showFlowTip && storageOverview.isReady && selectedPack != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(ObsidianShapes.ButtonCompact)
                             .background(WtmColors.SurfaceElevated.copy(alpha = if (WtmColors.IsLight) 0.9f else 0.65f))
                             .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
-                            .clickable(onClick = onOpenGuide)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = "1.安全启动  →  2.进游戏主大厅  →  3.点悬浮窗替换",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = WtmColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.HelpOutline,
-                            contentDescription = "查看指引",
-                            tint = WtmColors.TechYellow,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(onClick = onOpenGuide)
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "1.安全启动  →  2.进游戏主大厅  →  3.点悬浮窗替换",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = WtmColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.HelpOutline,
+                                contentDescription = "查看指引",
+                                tint = WtmColors.TechYellow,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onRequestDismissFlowTip),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "永久关闭提示",
+                                tint = WtmColors.TextMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1301,6 +1443,14 @@ private fun SelectableVoicePackRow(
         PackSourceType.PC_ADAPTED -> WtmColors.PurpleTag
         PackSourceType.CUSTOM_STUDIO -> WtmColors.TechYellow
     }
+    val coveredSummary = remember(pack.id, pack.files) {
+        PcVoicePackAdapter.summarizePackCoveredLanguages(pack.files.map { it.relativePath })
+    }
+    val languageBadge = remember(pack.id, pack.files) {
+        PcVoicePackAdapter.formatPackLanguagesBadge(pack.files.map { it.relativePath })
+    }
+    val needsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
+    val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
 
     GlassCard(
         borderColor = when {
@@ -1347,25 +1497,29 @@ private fun SelectableVoicePackRow(
                     }
                 }
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     StatusPill(text = pack.sourceType.label, color = sourceColor)
-                    Text(
-                        text = "${pack.files.size} 文件 · ${formatFileSize(pack.totalSize)}",
-                        fontSize = 12.sp,
-                        color = WtmColors.TextSecondary
-                    )
+                    if (languageBadge != null) {
+                        StatusPill(
+                            text = languageBadge,
+                            color = if (coveredSummary.coversChinese) WtmColors.SignalGreen else WtmColors.ElectricCyan
+                        )
+                    }
+                    if (needsReAdapt) {
+                        StatusPill(text = "建议重新适配", color = amberColor)
+                    }
                 }
-                if (pack.description.isNotBlank()) {
-                    Text(
-                        text = pack.description,
-                        fontSize = 11.5.sp,
-                        color = WtmColors.TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "${pack.files.size} 文件 · ${formatFileSize(pack.totalSize)}" +
+                        if (pack.description.isNotBlank()) " · ${pack.description}" else "",
+                    fontSize = 11.5.sp,
+                    color = WtmColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             IconButton(onClick = onMoreClick) {
                 Icon(

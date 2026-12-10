@@ -14,6 +14,7 @@ import com.wtmt.voicechanger.adb.AdbPairingUiState
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcAdaptSession
+import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.GameSoundItem
@@ -451,6 +452,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configStore.update { it.copy(launchGuideShown = true) }
     }
 
+    fun dismissHeroFlowTipPermanently() {
+        configStore.update { it.copy(heroFlowTipDismissed = true) }
+        toast("已永久关闭主卡片提示，可随时点顶部「?」或「设置 -> 关于与更新」查看")
+    }
+
     fun acceptDisclaimer() {
         configStore.update { it.copy(disclaimerAccepted = true) }
     }
@@ -726,6 +732,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.updatePackMetadata(packId, name, author, version, desc)
                 .onSuccess { toast("已保存语音包信息") }
                 .onFailure { toast("保存失败: ${it.message}") }
+        }
+    }
+
+    fun dismissPackReAdaptNotice(packId: String) {
+        viewModelScope.launch {
+            repository.dismissPackReAdaptNotice(packId, PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
+                .onSuccess { toast("已忽略该语音包的重新适配提醒") }
+                .onFailure { toast("操作失败: ${it.message}") }
         }
     }
 

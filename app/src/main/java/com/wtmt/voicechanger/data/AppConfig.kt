@@ -46,6 +46,7 @@ data class AppConfig(
     val autoCheckUpdates: Boolean = true,
     val onboardingDismissed: Boolean = false,
     val launchGuideShown: Boolean = false,
+    val heroFlowTipDismissed: Boolean = false,
     val disclaimerAccepted: Boolean = false,
     val integrityBannerDismissed: Boolean = false,
     val enableDiagnosticLogging: Boolean = false,

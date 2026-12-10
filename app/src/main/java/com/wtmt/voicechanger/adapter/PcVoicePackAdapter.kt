@@ -560,6 +560,7 @@ class PcVoicePackAdapter(
                 description = desc,
                 sourceType = PackSourceType.PC_ADAPTED,
                 stagedMap = stagedMap,
+                adapterEngineVersion = CURRENT_ADAPTER_ENGINE_VERSION,
                 onProgress = { p, msg -> onProgress(0.75f + p * 0.25f, msg) }
             ).getOrThrow()
         }
@@ -778,12 +779,30 @@ class PcVoicePackAdapter(
             return DetectedLanguage(canonicalCode = canonical, displayName = display)
         }
 
+        /**
+         * Increment ONLY when a PC-to-Mobile bank adaptation/transplantation bugfix materially
+         * improves generated `.bank` compatibility so previously converted packs from older app
+         * versions display a dismissible "建议重新适配" hint.
+         *
+         * History:
+         * - 0: Legacy packs built before v2.11.0
+         * - 1: v2.11.0+ (event-graph resolver, empty-stub filter, collision deduplication, 6-lang slots)
+         */
+        const val CURRENT_ADAPTER_ENGINE_VERSION: Int = 1
+
         fun summarizeCoveredLanguages(items: List<BankMappingItem>): CoveredLanguagesSummary {
+            val activePaths = items
+                .filter { it.enabled && it.targetRelativePath.isNotBlank() }
+                .map { it.targetRelativePath }
+            return summarizePackCoveredLanguages(activePaths)
+        }
+
+        fun summarizePackCoveredLanguages(relativePaths: Collection<String>): CoveredLanguagesSummary {
             val seen = LinkedHashMap<String, DetectedLanguage>()
             var nonLangCount = 0
-            for (item in items) {
-                if (!item.enabled || item.targetRelativePath.isBlank()) continue
-                val detected = detectLanguageFromFilename(item.targetRelativePath)
+            for (rel in relativePaths) {
+                if (rel.isBlank()) continue
+                val detected = detectLanguageFromFilename(rel)
                 if (detected != null) {
                     seen.putIfAbsent(detected.canonicalCode, detected)
                 } else {
@@ -800,6 +819,16 @@ class PcVoicePackAdapter(
                 languages = ordered,
                 nonLanguageFileCount = nonLangCount
             )
+        }
+
+        fun formatPackLanguagesBadge(relativePaths: Collection<String>): String? {
+            val langs = summarizePackCoveredLanguages(relativePaths).languages
+            return when (langs.size) {
+                0 -> null
+                1 -> "${langs[0].displayName} (_${langs[0].canonicalCode})"
+                2 -> "${langs[0].displayName} / ${langs[1].displayName}"
+                else -> "${langs[0].displayName} / ${langs[1].displayName} 等${langs.size}语"
+            }
         }
 
         /**

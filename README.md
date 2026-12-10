@@ -234,7 +234,7 @@ cd WTM-Voice-Tool
 
 本仓库内置 [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml)，Fork 本项目后无需本地环境即可云端构建：
 
-1. 推送代码到 `main` 分支，或在 **Actions** 页面手动触发 `构建与发布 APK`。
+1. 推送代码到 `main` 分支，或在 **Actions** 页面手动触发 `Build & Release Android APK`。
 2. 工作流会自动执行单元测试并打包 `Debug` 与 `Release` APK，同时生成 `SHA256SUMS.txt` 校验文件并上传至 **Artifacts**。
 3. 当 `app/build.gradle.kts` 中的 `versionName` 升级为新版本（或推送 `v*` 标签 / 手动勾选发布开关）时，工作流会自动创建并发布对应的 **GitHub Release**，附带安装包与 SHA-256 校验表。
 4. **（可选）配置固定正式签名**：在仓库 `Settings -> Secrets and variables -> Actions` 中添加以下 4 个 Secret（未配置时自动使用 Debug 签名构建）：

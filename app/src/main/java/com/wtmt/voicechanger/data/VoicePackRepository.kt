@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import com.wtmt.voicechanger.BuildConfig
 import com.wtmt.voicechanger.fmod.DecodedAudio
 import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.fmod.FmodBankRepacker
@@ -337,6 +338,9 @@ class VoicePackRepository(
         sourceType: PackSourceType,
         stagedMap: Map<String, File>,
         version: String = "1.0",
+        adapterEngineVersion: Int = 0,
+        builtByAppVersion: String = BuildConfig.VERSION_NAME,
+        dismissedReAdaptVersion: Int = 0,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<VoicePack> = withContext(Dispatchers.IO) {
         runCatching {
@@ -383,7 +387,10 @@ class VoicePackRepository(
                 sourceType = sourceType,
                 createdAt = System.currentTimeMillis(),
                 totalSize = totalSize,
-                files = packFiles.sortedBy { it.relativePath.lowercase() }
+                files = packFiles.sortedBy { it.relativePath.lowercase() },
+                adapterEngineVersion = adapterEngineVersion,
+                builtByAppVersion = builtByAppVersion,
+                dismissedReAdaptVersion = dismissedReAdaptVersion
             )
 
             File(packDir, "manifest.json").writeText(json.encodeToString(pack))
@@ -542,6 +549,9 @@ class VoicePackRepository(
                         sourceType = pack.sourceType,
                         stagedMap = stagedMap,
                         version = pack.version,
+                        adapterEngineVersion = pack.adapterEngineVersion,
+                        builtByAppVersion = pack.builtByAppVersion.ifBlank { BuildConfig.VERSION_NAME },
+                        dismissedReAdaptVersion = pack.dismissedReAdaptVersion,
                         onProgress = { p, msg -> onProgress(0.85f + p * 0.15f, msg) }
                     ).getOrThrow()
                 }
@@ -570,6 +580,18 @@ class VoicePackRepository(
             File(File(packsRoot, packId), "manifest.json").writeText(json.encodeToString(updated))
             _packs.value = readPacksFromDisk()
             updated
+        }
+    }
+
+    suspend fun dismissPackReAdaptNotice(packId: String, engineVersion: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pack = _packs.value.firstOrNull { it.id == packId }
+                ?: error("找不到语音包: $packId")
+            val updated = pack.copy(
+                dismissedReAdaptVersion = maxOf(pack.dismissedReAdaptVersion, engineVersion)
+            )
+            File(File(packsRoot, packId), "manifest.json").writeText(json.encodeToString(updated))
+            _packs.value = readPacksFromDisk()
         }
     }
 

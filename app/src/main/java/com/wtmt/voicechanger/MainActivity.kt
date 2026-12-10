@@ -325,6 +325,7 @@ class MainActivity : ComponentActivity() {
                                         onOpenGuide = { showGuideSheet = true },
                                         onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
                                         onMarkLaunchGuideShown = { viewModel.markLaunchGuideShown() },
+                                        onDismissHeroFlowTipPermanently = { viewModel.dismissHeroFlowTipPermanently() },
                                         onDismissIntegrityBannerPermanently = { viewModel.dismissIntegrityBannerPermanently() },
                                         onOpenOfficialRepo = { openExternalUrl(UpdateChecker.REPO_URL) },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
@@ -345,6 +346,7 @@ class MainActivity : ComponentActivity() {
                                         onStopHotSwap = { viewModel.stopHotSwapSession() },
                                         onRestoreOriginal = { viewModel.restoreOriginalVoice() },
                                         onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
+                                        onDismissPackReAdapt = { viewModel.dismissPackReAdaptNotice(it) },
                                         onDeletePack = { viewModel.deletePack(it) },
                                         onExportPack = { viewModel.exportPackZip(it) },
                                         onBoostPackVolume = { id, preset, overwrite, newName, selectedFiles ->

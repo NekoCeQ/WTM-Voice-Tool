@@ -4,6 +4,8 @@ import com.wtmt.voicechanger.adapter.BankMappingItem
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
+import com.wtmt.voicechanger.data.PackSourceType
+import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackRepository
 import com.wtmt.voicechanger.fmod.FmodBankInfo
 import com.wtmt.voicechanger.fmod.Fsb5ContainerInfo
@@ -390,5 +392,60 @@ class PcAdapterAndPathTest {
         assertEquals(listOf("zh", "de"), summary.languages.map { it.canonicalCode })
         assertTrue(summary.coversChinese)
         assertEquals(1, summary.nonLanguageFileCount)
+    }
+
+    @Test
+    fun formatsPackLanguageBadgesAndTracksAdapterEngineUpgradePrompts() {
+        assertEquals(
+            "中文 (_zh)",
+            PcVoicePackAdapter.formatPackLanguagesBadge(listOf("_crew_dialogs_ground_new_zh.assets.bank"))
+        )
+        assertEquals(
+            "德语 (_de)",
+            PcVoicePackAdapter.formatPackLanguagesBadge(listOf("_crew_dialogs_ground_new_de.assets.bank"))
+        )
+        assertEquals(
+            "中文 / 德语",
+            PcVoicePackAdapter.formatPackLanguagesBadge(
+                listOf("_crew_dialogs_ground_new_de.assets.bank", "_crew_dialogs_ground_new_zh.assets.bank")
+            )
+        )
+        assertEquals(
+            "中文 / 英语 等3语",
+            PcVoicePackAdapter.formatPackLanguagesBadge(
+                listOf(
+                    "_crew_dialogs_ground_new_de.assets.bank",
+                    "_crew_dialogs_ground_new_en.assets.bank",
+                    "_crew_dialogs_ground_new_zh.assets.bank"
+                )
+            )
+        )
+        assertEquals(
+            null,
+            PcVoicePackAdapter.formatPackLanguagesBadge(listOf("aircraft_gui.assets.bank"))
+        )
+
+        val legacyPcPack = VoicePack(
+            id = "p1",
+            name = "Legacy PC Pack",
+            sourceType = PackSourceType.PC_ADAPTED,
+            adapterEngineVersion = 0
+        )
+        assertTrue(legacyPcPack.needsReAdaptPrompt(1))
+        assertFalse(legacyPcPack.copy(dismissedReAdaptVersion = 1).needsReAdaptPrompt(1))
+        assertTrue(legacyPcPack.copy(dismissedReAdaptVersion = 1).needsReAdaptPrompt(2))
+
+        val freshPcPack = legacyPcPack.copy(adapterEngineVersion = 1)
+        assertFalse(freshPcPack.needsReAdaptPrompt(1))
+        assertTrue(freshPcPack.needsReAdaptPrompt(2))
+
+        val mobilePack = VoicePack(
+            id = "p2",
+            name = "Mobile Pack",
+            sourceType = PackSourceType.MOBILE_IMPORT,
+            adapterEngineVersion = 0
+        )
+        assertFalse(mobilePack.needsReAdaptPrompt(1))
+        assertFalse(mobilePack.needsReAdaptPrompt(2))
     }
 }

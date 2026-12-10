@@ -1,4 +1,4 @@
-name: 构建与发布 APK
+name: Build & Release Android APK
 
 on:
   push:

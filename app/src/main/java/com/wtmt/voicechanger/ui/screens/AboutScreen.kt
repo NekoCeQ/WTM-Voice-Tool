@@ -405,7 +405,7 @@ fun AboutSubScreen(
                                 icon = Icons.Rounded.HelpOutline,
                                 iconTint = WtmColors.TextSecondary,
                                 title = "使用指引与常见问题",
-                                subtitle = "查看四步快速上手流程与权限配置说明",
+                                subtitle = "查看完整上手步骤与常见问题",
                                 trailingIcon = Icons.Rounded.ChevronRight,
                                 onClick = onOpenGuide
                             )

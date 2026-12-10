@@ -17,8 +17,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -83,13 +85,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -274,7 +280,7 @@ class MainActivity : ComponentActivity() {
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val topContentInset = statusBarTop + 68.dp
-                val bottomContentInset = navBarBottom + if (config.enableFloatingBottomBar) 94.dp else 68.dp
+                val bottomContentInset = navBarBottom + if (config.enableFloatingBottomBar) 96.dp else 72.dp
                 val screenInsets = PaddingValues(top = topContentInset, bottom = bottomContentInset)
 
                 CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
@@ -510,8 +516,8 @@ class MainActivity : ComponentActivity() {
                                     end = 16.dp,
                                     bottom = when {
                                         showAboutScreen -> 16.dp
-                                        config.enableFloatingBottomBar -> 92.dp
-                                        else -> 72.dp
+                                        config.enableFloatingBottomBar -> 94.dp
+                                        else -> 74.dp
                                     }
                                 )
                         ) { data ->
@@ -844,12 +850,12 @@ private fun LiquidBottomNavigation(
             modifier = modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 24.dp, vertical = 10.dp)
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(66.dp)
                     .shadow(
                         elevation = if (WtmColors.IsLight) 10.dp else 18.dp,
                         shape = ObsidianShapes.Pill,
@@ -865,7 +871,7 @@ private fun LiquidBottomNavigation(
                         ),
                         shape = ObsidianShapes.Pill
                     )
-                    .padding(6.dp)
+                    .padding(5.dp)
             ) {
                 val tabWidth = maxWidth / tabs.size
                 val indicatorOffset by animateDpAsState(
@@ -877,7 +883,7 @@ private fun LiquidBottomNavigation(
                     label = "floating_dock_indicator"
                 )
 
-                // Sliding Liquid Glass Bubble Indicator
+                // Sliding Liquid Glass Bubble Indicator (concentric with outer pill)
                 Box(
                     modifier = Modifier
                         .offset(x = indicatorOffset)
@@ -895,8 +901,8 @@ private fun LiquidBottomNavigation(
                             } else if (liquidEnabled) {
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.22f),
-                                        Color.White.copy(alpha = 0.07f)
+                                        Color.White.copy(alpha = 0.20f),
+                                        Color.White.copy(alpha = 0.08f)
                                     )
                                 )
                             } else {
@@ -927,6 +933,24 @@ private fun LiquidBottomNavigation(
                     tabs.forEach { spec ->
                         val isSelected = spec.tab == selectedTab
                         val interaction = remember { MutableInteractionSource() }
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1.06f else 1.0f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "dock_icon_scale"
+                        )
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "dock_icon_tint"
+                        )
+                        val labelColor by animateColorAsState(
+                            targetValue = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "dock_label_color"
+                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -939,19 +963,27 @@ private fun LiquidBottomNavigation(
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
                             ) {
                                 Icon(
                                     imageVector = spec.icon,
                                     contentDescription = spec.tab.label,
-                                    tint = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = iconTint,
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .scale(iconScale)
                                 )
                                 Text(
                                     text = spec.tab.label,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) WtmColors.TextPrimary else WtmColors.TextSecondary
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    style = TextStyle(
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = labelColor,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    )
                                 )
                             }
                         }
@@ -985,7 +1017,7 @@ private fun LiquidBottomNavigation(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
+                    .height(64.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -994,7 +1026,7 @@ private fun LiquidBottomNavigation(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(50.dp)
                             .clip(ObsidianShapes.Pill)
                             .background(
                                 if (isSelected) {
@@ -1009,19 +1041,25 @@ private fun LiquidBottomNavigation(
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
                         ) {
                             Icon(
                                 imageVector = spec.icon,
                                 contentDescription = spec.tab.label,
                                 tint = if (isSelected) WtmColors.TechYellow else WtmColors.TextMuted,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                             Text(
                                 text = spec.tab.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) WtmColors.TextPrimary else WtmColors.TextSecondary
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(
+                                    fontSize = 11.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                )
                             )
                         }
                     }

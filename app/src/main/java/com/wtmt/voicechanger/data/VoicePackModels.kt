@@ -92,6 +92,21 @@ object PackContentDetector {
             .filter { it in categories }
             .joinToString("/") { it.label }
     }
+
+    /**
+     * Pure cannon/SFX pack (e.g. mobile_base / mobile_tanks / mobile) without crew voice tracks.
+     * Can be stacked simultaneously alongside a regular voice pack in the dual-slot launcher.
+     */
+    fun isCannonOnlyPack(pack: VoicePack): Boolean {
+        val cats = detectFromPackFiles(pack.files)
+        return PackContentCategory.CANNON in cats &&
+            PackContentCategory.GROUND !in cats &&
+            PackContentCategory.AIR !in cats &&
+            PackContentCategory.NAVAL !in cats
+    }
+
+    fun hasCannonContent(pack: VoicePack): Boolean =
+        PackContentCategory.CANNON in detectFromPackFiles(pack.files)
 }
 
 @Serializable

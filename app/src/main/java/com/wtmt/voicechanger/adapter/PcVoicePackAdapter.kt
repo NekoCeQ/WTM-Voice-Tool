@@ -372,7 +372,13 @@ class PcVoicePackAdapter(
                 match.confidence != MatchConfidence.UNMATCHED
             ) {
                 if (isNotEmpty()) append(" · ")
-                append("将以手游原版为模板无损移植音轨")
+                val isPreloadedLobbyBank = match.targetRelativePath.substringAfterLast('/')
+                    .equals("mobile_base.assets.bank", ignoreCase = true)
+                if (isPreloadedLobbyBank) {
+                    append("原位等长替换（保留大厅按钮防爆音）")
+                } else {
+                    append("将以手游原版为模板无损移植音轨")
+                }
             }
         }.trim()
 
@@ -459,7 +465,16 @@ class PcVoicePackAdapter(
                 var producedFile: File? = item.sourceFile
                 var matchScore = 0
                 if (templateFile != null) {
-                    onProgress(baseP, "正在无损移植 ${target.substringAfterLast('/')}...")
+                    val isPreloadedLobbyBank = target.substringAfterLast('/')
+                        .equals("mobile_base.assets.bank", ignoreCase = true)
+                    onProgress(
+                        baseP,
+                        if (isPreloadedLobbyBank) {
+                            "正在原位替换 ${target.substringAfterLast('/')}（防大厅爆音）..."
+                        } else {
+                            "正在无损移植 ${target.substringAfterLast('/')}..."
+                        }
+                    )
                     val outBank = File(transplantedDir, "${idx}_${target.replace('/', '_')}")
                     val transplantRes = FmodBankRepacker.transplantMatchingSamples(
                         mobileTemplateFile = templateFile,
@@ -467,6 +482,7 @@ class PcVoicePackAdapter(
                         outputFile = outBank,
                         eventOverrides = applicableOverrides,
                         externalSampleDecoderFactory = vorbisDecoderFactory,
+                        preserveFixedOffsets = isPreloadedLobbyBank,
                         isCancelled = isCancelled,
                         onProgress = { subP, subMsg ->
                             onProgress(baseP + transplantSpan * subP, subMsg)

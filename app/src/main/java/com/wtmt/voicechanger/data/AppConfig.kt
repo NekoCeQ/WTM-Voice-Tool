@@ -35,6 +35,8 @@ data class AppConfig(
     val autoBackupBeforeApply: Boolean = true,
     val activePackId: String? = null,
     val selectedPackId: String? = null,
+    val activeCannonPackId: String? = null,
+    val selectedCannonPackId: String? = null,
     val customSoundRootOverride: String? = null,
     val enableFloatingOverlay: Boolean = true,
     val autoRestoreBeforeLaunch: Boolean = true,
@@ -54,6 +56,9 @@ data class AppConfig(
     val adbDaemonToken: String = "",
     val adbPairedOnce: Boolean = false
 ) {
+    val hasActiveReplacement: Boolean
+        get() = activePackId != null || activeCannonPackId != null
+
     val resolvedSoundDir: String
         get() {
             val override = customSoundRootOverride?.trim()?.trimEnd('/')

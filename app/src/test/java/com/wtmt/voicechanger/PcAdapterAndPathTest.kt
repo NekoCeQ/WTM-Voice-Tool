@@ -553,4 +553,34 @@ class PcAdapterAndPathTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `classifies cannon-only packs for dual-slot stacking alongside voice packs`() {
+        val cannonPack = com.wtmt.voicechanger.data.VoicePack(
+            id = "p_cannon",
+            name = "SEROKOV",
+            files = listOf(
+                com.wtmt.voicechanger.data.VoicePackFile("mobile_base.assets.bank", 50_000_000L, "h1", "FEV v142 · FADPCM · 821 条音频", true),
+                com.wtmt.voicechanger.data.VoicePackFile("mobile_tanks.assets.bank", 48_000_000L, "h2", "FEV v142 · FADPCM · 1069 条音频", true),
+                com.wtmt.voicechanger.data.VoicePackFile("mobile.assets.bank", 66_000_000L, "h3", "FEV v142 · FADPCM · 1089 条音频", true)
+            )
+        )
+        val voicePack = com.wtmt.voicechanger.data.VoicePack(
+            id = "p_voice",
+            name = "ATRI",
+            files = listOf(
+                com.wtmt.voicechanger.data.VoicePackFile("_crew_dialogs_ground_new_zh.assets.bank", 15_000_000L, "h4", "FEV v142 · Vorbis · 655 条音频", true)
+            )
+        )
+        val hybridPack = com.wtmt.voicechanger.data.VoicePack(
+            id = "p_hybrid",
+            name = "ALL_IN_ONE",
+            files = cannonPack.files + voicePack.files
+        )
+
+        assertTrue(com.wtmt.voicechanger.data.PackContentDetector.isCannonOnlyPack(cannonPack))
+        assertFalse(com.wtmt.voicechanger.data.PackContentDetector.isCannonOnlyPack(voicePack))
+        assertFalse(com.wtmt.voicechanger.data.PackContentDetector.isCannonOnlyPack(hybridPack))
+        assertTrue(com.wtmt.voicechanger.data.PackContentDetector.hasCannonContent(hybridPack))
+    }
 }

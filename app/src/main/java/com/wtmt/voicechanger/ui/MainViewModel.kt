@@ -205,8 +205,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _workshopSubTab.value = subTab
     }
 
+    private fun selectPackAutoSlot(pack: VoicePack) {
+        configStore.update { cfg ->
+            when {
+                PackContentDetector.isCannonOnlyPack(pack) ->
+                    cfg.copy(selectedCannonPackId = pack.id)
+                PackContentDetector.hasCannonContent(pack) ->
+                    cfg.copy(selectedPackId = pack.id, selectedCannonPackId = null)
+                else ->
+                    cfg.copy(selectedPackId = pack.id)
+            }
+        }
+    }
+
     fun selectVoicePack(packId: String) {
-        configStore.update { it.copy(selectedPackId = packId) }
+        val pack = packs.value.firstOrNull { it.id == packId } ?: return
+        val cfg = configStore.current
+        when {
+            PackContentDetector.isCannonOnlyPack(pack) -> {
+                if (cfg.selectedCannonPackId == packId) {
+                    if (cfg.selectedPackId != null) {
+                        configStore.update { it.copy(selectedCannonPackId = null) }
+                        toast("已取消叠加炮声包「${pack.name}」")
+                    }
+                } else {
+                    configStore.update { it.copy(selectedCannonPackId = packId) }
+                    if (cfg.selectedPackId != null) {
+                        toast("已叠加炮声包「${pack.name}」，将与当前语音包同时生效")
+                    }
+                }
+            }
+            PackContentDetector.hasCannonContent(pack) -> {
+                configStore.update { it.copy(selectedPackId = packId, selectedCannonPackId = null) }
+            }
+            else -> {
+                if (cfg.selectedPackId == packId && cfg.selectedCannonPackId != null) {
+                    configStore.update { it.copy(selectedPackId = null) }
+                    toast("已取消选择语音包「${pack.name}」，当前仅保留炮声包")
+                } else {
+                    configStore.update { it.copy(selectedPackId = packId) }
+                }
+            }
+        }
+    }
+
+    fun clearSelectedVoiceSlot() {
+        if (configStore.current.selectedCannonPackId != null) {
+            configStore.update { it.copy(selectedPackId = null) }
+        }
+    }
+
+    fun clearSelectedCannonSlot() {
+        configStore.update { it.copy(selectedCannonPackId = null) }
     }
 
     fun dismissSmartZipPrompt() {
@@ -589,12 +639,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startSafeLaunchHotSwap(packId: String, launchGame: Boolean = true) {
-        val pack = packs.value.firstOrNull { it.id == packId } ?: return
+    fun startSafeLaunchHotSwap(packIds: List<String>, launchGame: Boolean = true) {
+        val selected = packIds.distinct().mapNotNull { id -> packs.value.firstOrNull { it.id == id } }
+        if (selected.isEmpty()) return
+        val combinedName = selected.joinToString(" + ") { it.name }
         HotSwapService.startHotSwap(
             context = app,
-            packId = pack.id,
-            packName = pack.name,
+            packIds = selected.map { it.id },
+            packName = combinedName,
             launchGame = launchGame
         )
         toast(
@@ -604,6 +656,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "热替换悬浮窗与通知栏控制已开启"
             }
         )
+    }
+
+    fun startSafeLaunchHotSwap(packId: String, launchGame: Boolean = true) {
+        startSafeLaunchHotSwap(listOf(packId), launchGame)
     }
 
     fun stopHotSwapSession() {
@@ -645,7 +701,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { pack ->
-                configStore.update { it.copy(selectedPackId = pack.id) }
+                selectPackAutoSlot(pack)
                 val catHint = PackContentDetector.formatSummary(
                     PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
@@ -665,7 +721,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { pack ->
-                configStore.update { it.copy(selectedPackId = pack.id) }
+                selectPackAutoSlot(pack)
                 val catHint = PackContentDetector.formatSummary(
                     PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
@@ -684,7 +740,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { pack ->
-                configStore.update { it.copy(selectedPackId = pack.id) }
+                selectPackAutoSlot(pack)
                 val catHint = PackContentDetector.formatSummary(
                     PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
@@ -826,7 +882,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { boostedPack ->
                 val elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0
                 AppLogger.i("Boost", "done: pack=${boostedPack.name}, elapsed=${"%.1f".format(elapsedSec)}s")
-                configStore.update { it.copy(selectedPackId = boostedPack.id) }
+                selectPackAutoSlot(boostedPack)
                 val modeTip = if (overwriteExisting) "已覆盖原语音包" else "已另存为新语音包并设为当前选中"
                 toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
             }.onFailure { e ->
@@ -964,7 +1020,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AppLogger.i("PcAdapter", "buildMobilePack ok: name=${pack.name}, files=${pack.files.size}, desc=${pack.description}")
                 pcAdapter.disposeSession(session)
                 _pcSession.value = null
-                configStore.update { it.copy(selectedPackId = pack.id) }
+                selectPackAutoSlot(pack)
                 _selectedTab.value = AppTab.HOME
                 val summary = pack.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                 toast("已生成「${pack.name}」$summary")
@@ -1392,7 +1448,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _busyTask.value = null
                 }
                 saveRes.onSuccess { pack ->
-                    configStore.update { it.copy(selectedPackId = pack.id) }
+                    selectPackAutoSlot(pack)
                     _selectedTab.value = AppTab.HOME
                     val extra = if (result.silenceFallbackCount > 0) {
                         "（提示: ${result.silenceFallbackCount} 条未替换的 Vorbis 槽位已自动填充静音）"

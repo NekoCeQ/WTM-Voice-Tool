@@ -215,6 +215,99 @@ class FmodTransplantTest {
     }
 
     @Test
+    fun `in-place fixed-offset transplant keeps mobile_base offsets and lobby UI identical while patching combat sounds`() {
+        val mobileBnki = ByteArray(32) { (0xC0 + it).toByte() }
+        val srcBnki = ByteArray(32) { (0x30 + it).toByte() }
+
+        val origCannonFadpcm = FsbAudioCodec.encodeFromPcm16(ShortArray(512) { 1000 }, 1, Fsb5Mode.FADPCM)
+        val origClickFadpcm = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -2000 }, 1, Fsb5Mode.FADPCM)
+        val mobBlock0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 512, null, null, origCannonFadpcm),
+                FmodBankRepacker.BuiltSample("click", 44100, 1, 256, null, null, origClickFadpcm)
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val block1Payload = ByteArray(96) { 0x44 }
+        val mobBlock1 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("garage_amb_loop", 44100, 1, 12000, null, null, block1Payload)
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        val srcVorbisBlock = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 48000, 2, 800, null, null, ByteArray(128) { 0x55 }),
+                FmodBankRepacker.BuiltSample("click", 44100, 2, 600, null, null, ByteArray(128) { 0x66 })
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+
+        val mobileFile = buildMultiBlockFmod202Bank(
+            tempFolder.newFile("mobile_base_inplace.assets.bank"),
+            mobileBnki,
+            listOf(mobBlock0, mobBlock1)
+        )
+        val srcFile = buildFmod202Bank(tempFolder.newFile("src_inplace.assets.bank"), srcBnki, srcVorbisBlock)
+        val outputFile = tempFolder.newFile("out_inplace.assets.bank")
+
+        val mockDecoderFactory: () -> SampleDecoderSession = {
+            object : SampleDecoderSession {
+                override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio {
+                    return DecodedAudio(ShortArray(800 * 2) { 12000 }, 48000, 2)
+                }
+                override fun close() {}
+            }
+        }
+
+        val res = FmodBankRepacker.transplantMatchingSamples(
+            mobileTemplateFile = mobileFile,
+            pcSourceFile = srcFile,
+            outputFile = outputFile,
+            externalSampleDecoderFactory = mockDecoderFactory,
+            preserveFixedOffsets = true
+        ).getOrThrow()
+
+        // Only cannon_mid_close-001 patched; click preserved untouched
+        assertEquals(1, res.matchedCount)
+        assertEquals(1, res.preservedOriginalCount)
+
+        val origBytes = mobileFile.readBytes()
+        val outBytes = outputFile.readBytes()
+        assertEquals(origBytes.size, outBytes.size)
+
+        val origInfo = FmodBankParser.parse(mobileFile).getOrThrow()
+        val outInfo = FmodBankParser.parse(outputFile).getOrThrow()
+        assertFalse(outInfo.hasCorruptedSndh)
+        assertEquals(origInfo.fsb5Blocks[0].dataFileOffset, outInfo.fsb5Blocks[0].dataFileOffset)
+        assertEquals(origInfo.fsb5Blocks[1].fileOffset, outInfo.fsb5Blocks[1].fileOffset)
+
+        // All RIFF + LIST + SNDH + FSB5 headers/nameTable bytes before audio data are bit-for-bit identical
+        val dataStart = origInfo.fsb5Blocks[0].dataFileOffset.toInt()
+        assertArrayEquals(origBytes.copyOfRange(0, dataStart), outBytes.copyOfRange(0, dataStart))
+
+        // Lobby UI 'click' audio bytes are bit-for-bit identical to original
+        val origClickRaw = FmodBankParser.extractSampleRawBytes(mobileFile, origInfo.fsb5Blocks[0], origInfo.fsb5Blocks[0].samples[1]).getOrThrow()
+        val outClickRaw = FmodBankParser.extractSampleRawBytes(outputFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[1]).getOrThrow()
+        assertArrayEquals(origClickRaw, outClickRaw)
+
+        // Combat 'cannon_mid_close-001' audio bytes were patched in-place at the exact same offset & size
+        val origCannonRaw = FmodBankParser.extractSampleRawBytes(mobileFile, origInfo.fsb5Blocks[0], origInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+        val outCannonRaw = FmodBankParser.extractSampleRawBytes(outputFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+        assertEquals(origCannonRaw.size, outCannonRaw.size)
+        assertFalse(origCannonRaw.contentEquals(outCannonRaw))
+
+        // Block 1 (garage ambience) is bit-for-bit identical
+        assertArrayEquals(
+            block1Payload,
+            FmodBankParser.extractSampleRawBytes(outputFile, outInfo.fsb5Blocks[1], outInfo.fsb5Blocks[1].samples[0]).getOrThrow()
+        )
+    }
+
+    @Test
     fun `detects out-of-bounds and overlapping SNDH corruption`() {
         val bnki = ByteArray(32) { 0x33 }
         val block0 = FmodBankRepacker.buildFsb5Bytes(

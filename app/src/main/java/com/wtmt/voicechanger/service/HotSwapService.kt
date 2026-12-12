@@ -73,6 +73,7 @@ class HotSwapService : Service() {
     private lateinit var notificationManager: NotificationManager
 
     private var currentPackId: String? = null
+    private var currentPackIds: List<String> = emptyList()
     private var currentPackName: String = ""
     private var stage: HotSwapStage = HotSwapStage.IDLE
     private var detailText: String = ""
@@ -104,14 +105,17 @@ class HotSwapService : Service() {
         val action = intent?.action ?: ACTION_START_SESSION
         when (action) {
             ACTION_START_SESSION -> {
-                val packId = intent?.getStringExtra(EXTRA_PACK_ID)
+                val extraIds = intent?.getStringArrayListExtra(EXTRA_PACK_IDS)?.filter { it.isNotBlank() }.orEmpty()
+                val singleId = intent?.getStringExtra(EXTRA_PACK_ID)?.takeIf { it.isNotBlank() }
+                val resolvedIds = if (extraIds.isNotEmpty()) extraIds else listOfNotNull(singleId)
                 val packName = intent?.getStringExtra(EXTRA_PACK_NAME).orEmpty()
                 val shouldLaunchGame = intent?.getBooleanExtra(EXTRA_LAUNCH_GAME, true) ?: true
-                if (packId.isNullOrBlank()) {
+                if (resolvedIds.isEmpty()) {
                     stopSelfSafely()
                     return START_NOT_STICKY
                 }
-                currentPackId = packId
+                currentPackIds = resolvedIds
+                currentPackId = resolvedIds.first()
                 currentPackName = packName.ifBlank { "语音包" }
                 promoteToForeground()
                 startHotSwapSession(shouldLaunchGame)
@@ -226,16 +230,16 @@ class HotSwapService : Service() {
     }
 
     private fun triggerReplace() {
-        val packId = currentPackId ?: return
-        if (isBusy) return
+        val packIds = currentPackIds.ifEmpty { listOfNotNull(currentPackId) }
+        if (packIds.isEmpty() || isBusy) return
         actionJob?.cancel()
         actionJob = serviceScope.launch {
             isBusy = true
-            AppLogger.i("HotSwap", "triggerReplace: pack=$currentPackName")
+            AppLogger.i("HotSwap", "triggerReplace: pack=$currentPackName, count=${packIds.size}")
             try {
                 pillLabelText = "替换中..."
                 updateState(HotSwapStage.REPLACING, "正在替换「$currentPackName」...")
-                val res = app.voicePackRepository.applyPack(packId) { p, msg ->
+                val res = app.voicePackRepository.applyPacks(packIds) { p, msg ->
                     val pct = (p * 100).toInt().coerceIn(0, 100)
                     serviceScope.launch {
                         pillLabelText = "替换中 $pct%"
@@ -337,7 +341,7 @@ class HotSwapService : Service() {
                     consecutiveStopped++
                     if (consecutiveStopped >= 2) {
                         val needsRestore = stage == HotSwapStage.REPLACED ||
-                            app.configStore.current.activePackId != null
+                            app.configStore.current.hasActiveReplacement
                         if (needsRestore) {
                             AppLogger.i("HotSwap", "game exit detected ($packageName), triggering auto-restore")
                             withContext(Dispatchers.Main) {
@@ -714,6 +718,7 @@ class HotSwapService : Service() {
         const val ACTION_STOP_SESSION = "com.wtmt.voicechanger.action.STOP_HOT_SWAP"
 
         const val EXTRA_PACK_ID = "extra_pack_id"
+        const val EXTRA_PACK_IDS = "extra_pack_ids"
         const val EXTRA_PACK_NAME = "extra_pack_name"
         const val EXTRA_LAUNCH_GAME = "extra_launch_game"
 
@@ -721,9 +726,16 @@ class HotSwapService : Service() {
         val status: StateFlow<HotSwapStatus> = _status.asStateFlow()
 
         fun startHotSwap(context: Context, packId: String, packName: String, launchGame: Boolean) {
+            startHotSwap(context, listOf(packId), packName, launchGame)
+        }
+
+        fun startHotSwap(context: Context, packIds: List<String>, packName: String, launchGame: Boolean) {
+            val cleanIds = packIds.filter { it.isNotBlank() }.distinct()
+            if (cleanIds.isEmpty()) return
             val intent = Intent(context, HotSwapService::class.java).apply {
                 action = ACTION_START_SESSION
-                putExtra(EXTRA_PACK_ID, packId)
+                putExtra(EXTRA_PACK_ID, cleanIds.first())
+                putStringArrayListExtra(EXTRA_PACK_IDS, ArrayList(cleanIds))
                 putExtra(EXTRA_PACK_NAME, packName)
                 putExtra(EXTRA_LAUNCH_GAME, launchGame)
             }

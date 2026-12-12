@@ -137,6 +137,8 @@ fun PacksScreen(
     onOpenOfficialRepo: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onSelectPack: (String) -> Unit,
+    onClearSelectedVoiceSlot: () -> Unit,
+    onClearSelectedCannonSlot: () -> Unit,
     onImportZip: () -> Unit,
     onImportBanks: () -> Unit,
     onImportFolder: () -> Unit,
@@ -144,7 +146,7 @@ fun PacksScreen(
     onAcceptSmartZipAsMobile: () -> Unit,
     onDismissSmartZip: () -> Unit,
     onApplyPack: (String) -> Unit,
-    onStartHotSwap: (String, Boolean) -> Unit,
+    onStartHotSwap: (List<String>, Boolean) -> Unit,
     onTriggerHotSwapReplace: () -> Unit,
     onTriggerHotSwapRestore: () -> Unit,
     onStopHotSwap: () -> Unit,
@@ -165,8 +167,8 @@ fun PacksScreen(
     var deletingPack by remember { mutableStateOf<VoicePack?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
     var confirmDirectApplyPack by remember { mutableStateOf<VoicePack?>(null) }
-    var overlayGuidePack by remember { mutableStateOf<Pair<VoicePack, Boolean>?>(null) }
-    var firstLaunchGuidePack by remember { mutableStateOf<Pair<VoicePack, Boolean>?>(null) }
+    var overlayGuidePack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
+    var firstLaunchGuidePack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
     var confirmDismissHeroFlowTip by remember { mutableStateOf(false) }
     var packSearchQuery by remember { mutableStateOf("") }
     var integrityBannerDismissedSession by remember { mutableStateOf(false) }
@@ -181,22 +183,49 @@ fun PacksScreen(
         }
     }
 
-    val selectedPack = remember(packs, config.selectedPackId, config.activePackId) {
-        packs.firstOrNull { it.id == config.selectedPackId }
-            ?: packs.firstOrNull { it.id == config.activePackId }
-            ?: packs.firstOrNull()
-    }
-    val activePack = remember(packs, config.activePackId) {
+    val activeVoicePack = remember(packs, config.activePackId) {
         packs.firstOrNull { it.id == config.activePackId }
     }
+    val activeCannonPack = remember(packs, config.activeCannonPackId) {
+        packs.firstOrNull { it.id == config.activeCannonPackId }
+    }
+    val activePacks = remember(activeVoicePack, activeCannonPack) {
+        listOfNotNull(activeVoicePack, activeCannonPack).distinctBy { it.id }
+    }
 
-    fun handleLaunchRequest(pack: VoicePack, launchGame: Boolean) {
-        if (config.enableFloatingOverlay && !hasOverlayPermission) {
-            overlayGuidePack = pack to launchGame
-        } else if (!config.launchGuideShown) {
-            firstLaunchGuidePack = pack to launchGame
+    val rawSelectedVoice = remember(packs, config.selectedPackId) {
+        packs.firstOrNull { it.id == config.selectedPackId }
+    }
+    val rawSelectedCannon = remember(packs, config.selectedCannonPackId) {
+        packs.firstOrNull { it.id == config.selectedCannonPackId }
+    }
+    val fallbackPack = remember(packs, rawSelectedVoice, rawSelectedCannon, activeVoicePack, activeCannonPack) {
+        if (rawSelectedVoice != null || rawSelectedCannon != null) {
+            null
         } else {
-            onStartHotSwap(pack.id, launchGame)
+            activeVoicePack ?: activeCannonPack ?: packs.firstOrNull()
+        }
+    }
+    val selectedVoicePack = remember(rawSelectedVoice, fallbackPack) {
+        rawSelectedVoice ?: fallbackPack?.takeUnless { PackContentDetector.isCannonOnlyPack(it) }
+    }
+    val selectedCannonPack = remember(rawSelectedCannon, fallbackPack) {
+        rawSelectedCannon ?: fallbackPack?.takeIf { PackContentDetector.isCannonOnlyPack(it) }
+    }
+    val selectedPacks = remember(selectedVoicePack, selectedCannonPack) {
+        listOfNotNull(selectedVoicePack, selectedCannonPack).distinctBy { it.id }
+    }
+    val selectedPackIds = remember(selectedPacks) { selectedPacks.map { it.id }.toSet() }
+    val activePackIds = remember(activePacks) { activePacks.map { it.id }.toSet() }
+
+    fun handleLaunchRequest(targetPacks: List<VoicePack>, launchGame: Boolean) {
+        if (targetPacks.isEmpty()) return
+        if (config.enableFloatingOverlay && !hasOverlayPermission) {
+            overlayGuidePack = targetPacks to launchGame
+        } else if (!config.launchGuideShown) {
+            firstLaunchGuidePack = targetPacks to launchGame
+        } else {
+            onStartHotSwap(targetPacks.map { it.id }, launchGame)
         }
     }
 
@@ -229,16 +258,19 @@ fun PacksScreen(
         item {
             LauncherHeroCard(
                 storageOverview = storageOverview,
-                selectedPack = selectedPack,
-                activePack = activePack,
+                selectedVoicePack = selectedVoicePack,
+                selectedCannonPack = selectedCannonPack,
+                activePacks = activePacks,
                 backupManifest = backupManifest,
                 showFlowTip = !config.heroFlowTipDismissed,
-                onSafeLaunch = { pack -> handleLaunchRequest(pack, true) },
-                onOverlayOnly = { pack -> handleLaunchRequest(pack, false) },
+                onSafeLaunch = { targetPacks -> handleLaunchRequest(targetPacks, true) },
+                onOverlayOnly = { targetPacks -> handleLaunchRequest(targetPacks, false) },
+                onClearSelectedVoiceSlot = onClearSelectedVoiceSlot,
+                onClearSelectedCannonSlot = onClearSelectedCannonSlot,
                 onOpenSettings = onOpenSettings,
                 onOpenImport = { showImportSheet = true },
                 onOpenGuide = onOpenGuide,
-                onOpenSelectedPackMenu = { selectedPack?.let { menuPack = it } },
+                onOpenSelectedPackMenu = { (selectedVoicePack ?: selectedCannonPack)?.let { menuPack = it } },
                 onRequestDismissFlowTip = { confirmDismissHeroFlowTip = true },
                 onRequestRestore = { confirmRestore = true }
             )
@@ -361,7 +393,7 @@ fun PacksScreen(
         item {
             SectionHeader(
                 title = "我的语音包 (${packs.size})",
-                subtitle = "轻点卡片选中为默认启动语音，点右侧菜单更多操作",
+                subtitle = "轻点选中启动，炮声包可与普通语音包同时叠加",
                 trailing = {
                     Row(
                         modifier = Modifier
@@ -429,17 +461,17 @@ fun PacksScreen(
                 }
             } else {
                 items(filteredPacks, key = { it.id }) { pack ->
-                    val isSelected = selectedPack?.id == pack.id
-                    val isActiveOnDisk = activePack?.id == pack.id
+                    val isSelected = pack.id in selectedPackIds
+                    val isActiveOnDisk = pack.id in activePackIds
+                    val isDualSlotActive = selectedVoicePack != null && selectedCannonPack != null
                     SelectableVoicePackRow(
                         pack = pack,
                         isSelected = isSelected,
                         isActiveOnDisk = isActiveOnDisk,
+                        isDualSlotActive = isDualSlotActive,
                         onSelect = {
-                            if (!isSelected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectPack(pack.id)
-                            }
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectPack(pack.id)
                         },
                         onMoreClick = { menuPack = pack }
                     )
@@ -576,7 +608,7 @@ fun PacksScreen(
     }
 
     // 3. Overlay Permission One-Tap Guide BottomSheet
-    overlayGuidePack?.let { (pack, launchGame) ->
+    overlayGuidePack?.let { (targetPacks, launchGame) ->
         ModalBottomSheet(
             onDismissRequest = { overlayGuidePack = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -616,9 +648,9 @@ fun PacksScreen(
                     onClick = {
                         overlayGuidePack = null
                         if (!config.launchGuideShown) {
-                            firstLaunchGuidePack = pack to launchGame
+                            firstLaunchGuidePack = targetPacks to launchGame
                         } else {
-                            onStartHotSwap(pack.id, launchGame)
+                            onStartHotSwap(targetPacks.map { it.id }, launchGame)
                         }
                     },
                     modifier = Modifier
@@ -633,7 +665,8 @@ fun PacksScreen(
     }
 
     // 3.5 First-Time Safe Launch In-Lobby Replace Guide Sheet (shown once)
-    firstLaunchGuidePack?.let { (pack, launchGame) ->
+    firstLaunchGuidePack?.let { (targetPacks, launchGame) ->
+        val combinedTargetName = targetPacks.joinToString(" + ") { it.name }
         ModalBottomSheet(
             onDismissRequest = { firstLaunchGuidePack = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -714,7 +747,7 @@ fun PacksScreen(
                         FirstLaunchStepLine(
                             step = "3",
                             title = "看到变绿「替换成功」即可开玩",
-                            detail = "按钮变绿并在 2 秒后自动隐藏，直接进局即可听到「${pack.name}」；退出游戏后会自动还原原版。"
+                            detail = "按钮变绿并在 2 秒后自动隐藏，直接进局即可听到「$combinedTargetName」；退出游戏后会自动还原原版。"
                         )
                     }
                 }
@@ -732,7 +765,7 @@ fun PacksScreen(
                     onClick = {
                         firstLaunchGuidePack = null
                         onMarkLaunchGuideShown()
-                        onStartHotSwap(pack.id, launchGame)
+                        onStartHotSwap(targetPacks.map { it.id }, launchGame)
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1169,12 +1202,15 @@ fun PacksScreen(
 @Composable
 private fun LauncherHeroCard(
     storageOverview: StorageOverview,
-    selectedPack: VoicePack?,
-    activePack: VoicePack?,
+    selectedVoicePack: VoicePack?,
+    selectedCannonPack: VoicePack?,
+    activePacks: List<VoicePack>,
     backupManifest: BackupManifest,
     showFlowTip: Boolean,
-    onSafeLaunch: (VoicePack) -> Unit,
-    onOverlayOnly: (VoicePack) -> Unit,
+    onSafeLaunch: (List<VoicePack>) -> Unit,
+    onOverlayOnly: (List<VoicePack>) -> Unit,
+    onClearSelectedVoiceSlot: () -> Unit,
+    onClearSelectedCannonSlot: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenGuide: () -> Unit,
@@ -1182,12 +1218,25 @@ private fun LauncherHeroCard(
     onRequestDismissFlowTip: () -> Unit,
     onRequestRestore: () -> Unit
 ) {
-    val isActiveNow = activePack != null
-    val isSelectedActive = activePack != null && activePack.id == selectedPack?.id
-    val selectedLangBadge = remember(selectedPack?.id, selectedPack?.files) {
-        selectedPack?.let { PcVoicePackAdapter.formatPackLanguagesBadge(it.files.map { f -> f.relativePath }) }
+    val selectedPacks = remember(selectedVoicePack, selectedCannonPack) {
+        listOfNotNull(selectedVoicePack, selectedCannonPack).distinctBy { it.id }
     }
-    val selectedNeedsReAdapt = selectedPack?.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION) == true
+    val primaryPack = selectedVoicePack ?: selectedCannonPack
+    val isDualSelected = selectedVoicePack != null && selectedCannonPack != null
+    val isActiveNow = activePacks.isNotEmpty()
+    val activeIds = remember(activePacks) { activePacks.map { it.id }.toSet() }
+    val selectedIds = remember(selectedPacks) { selectedPacks.map { it.id }.toSet() }
+    val isSelectedActive = isActiveNow && activeIds == selectedIds
+    val activeCombinedName = remember(activePacks) { activePacks.joinToString(" + ") { it.name } }
+    val activeTotalFiles = remember(activePacks) { activePacks.sumOf { it.files.size } }
+    val selectedCombinedName = remember(selectedPacks) { selectedPacks.joinToString(" + ") { it.name } }
+
+    val selectedLangBadge = remember(selectedVoicePack?.id, selectedVoicePack?.files) {
+        selectedVoicePack?.let { PcVoicePackAdapter.formatPackLanguagesBadge(it.files.map { f -> f.relativePath }) }
+    }
+    val selectedNeedsReAdapt = selectedPacks.any {
+        it.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
+    }
     val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
 
     GlassCard(
@@ -1261,7 +1310,7 @@ private fun LauncherHeroCard(
                 }
 
                 // Prominent Active Replaced Status Banner
-                if (activePack != null) {
+                if (activePacks.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1283,9 +1332,9 @@ private fun LauncherHeroCard(
                         ) {
                             Text(
                                 text = if (isSelectedActive) {
-                                    "游戏内已替换生效 · ${activePack.name}"
+                                    "游戏内已替换生效 · $activeCombinedName"
                                 } else {
-                                    "当前游戏目录已替换：「${activePack.name}」"
+                                    "当前游戏目录已替换：「$activeCombinedName」"
                                 },
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1295,9 +1344,9 @@ private fun LauncherHeroCard(
                             )
                             Text(
                                 text = if (isSelectedActive) {
-                                    "已写入 ${activePack.files.size} 个音频文件，随时可点下方「还原原版」"
+                                    "已写入 $activeTotalFiles 个音频文件，随时可点下方「还原原版」"
                                 } else {
-                                    "已改选「${selectedPack?.name ?: ""}」，下次启动并在大厅替换即可切换"
+                                    "已改选「$selectedCombinedName」，下次启动并在大厅替换即可切换"
                                 },
                                 fontSize = 11.sp,
                                 lineHeight = 15.5.sp,
@@ -1307,34 +1356,68 @@ private fun LauncherHeroCard(
                     }
                 }
 
-                // Selected Pack Display
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = if (selectedPack != null) "已选启动语音包" else "等待导入语音包",
-                        fontSize = 12.sp,
-                        color = WtmColors.TextSecondary
-                    )
-                    Text(
-                        text = selectedPack?.name ?: "尚未导入任何语音包",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = when {
-                            selectedPack == null -> "导入 ZIP 或 .bank 语音包后，即可一键安全启动并在大厅热替换"
-                            selectedLangBadge != null -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)} · 覆盖 $selectedLangBadge"
-                            else -> "${selectedPack.files.size} 个文件 · ${formatFileSize(selectedPack.totalSize)}"
-                        },
-                        fontSize = 12.sp,
-                        color = WtmColors.TextSecondary
-                    )
+                // Selected Pack Display (single pack OR stacked Voice + Cannon dual-slot)
+                if (isDualSelected) {
+                    val voicePack = selectedVoicePack!!
+                    val cannonPack = selectedCannonPack!!
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "已选启动组合（语音 + 炮声同时生效）",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = WtmColors.TextSecondary
+                        )
+                        HeroStackedSlotRow(
+                            slotLabel = "语音",
+                            slotColor = WtmColors.TechYellow,
+                            packName = voicePack.name,
+                            metaText = buildString {
+                                append("${voicePack.files.size} 文件 · ${formatFileSize(voicePack.totalSize)}")
+                                if (selectedLangBadge != null) append(" · 覆盖 $selectedLangBadge")
+                            },
+                            onRemove = onClearSelectedVoiceSlot
+                        )
+                        HeroStackedSlotRow(
+                            slotLabel = "炮声",
+                            slotColor = amberColor,
+                            packName = cannonPack.name,
+                            metaText = "${cannonPack.files.size} 文件 · ${formatFileSize(cannonPack.totalSize)}",
+                            onRemove = onClearSelectedCannonSlot
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = when {
+                                primaryPack == null -> "等待导入语音包"
+                                selectedCannonPack != null && selectedVoicePack == null -> "已选启动炮声包（可再点一个语音包叠加）"
+                                else -> "已选启动语音包"
+                            },
+                            fontSize = 12.sp,
+                            color = WtmColors.TextSecondary
+                        )
+                        Text(
+                            text = primaryPack?.name ?: "尚未导入任何语音包",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = WtmColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when {
+                                primaryPack == null -> "导入 ZIP 或 .bank 语音包后，即可一键安全启动并在大厅热替换"
+                                selectedLangBadge != null -> "${primaryPack.files.size} 个文件 · ${formatFileSize(primaryPack.totalSize)} · 覆盖 $selectedLangBadge"
+                                else -> "${primaryPack.files.size} 个文件 · ${formatFileSize(primaryPack.totalSize)}"
+                            },
+                            fontSize = 12.sp,
+                            color = WtmColors.TextSecondary
+                        )
+                    }
                 }
 
                 // Compact 3-Step Visual Flow Strip (permanently dismissible)
-                if (showFlowTip && storageOverview.isReady && selectedPack != null) {
+                if (showFlowTip && storageOverview.isReady && selectedPacks.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1421,7 +1504,7 @@ private fun LauncherHeroCard(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    selectedPack == null -> {
+                    selectedPacks.isEmpty() -> {
                         ObsidianGradientButton(
                             text = "导入第一个语音包",
                             icon = Icons.Rounded.Add,
@@ -1447,7 +1530,7 @@ private fun LauncherHeroCard(
                         ObsidianGradientButton(
                             text = "安全启动 War Thunder Mobile",
                             icon = Icons.Rounded.RocketLaunch,
-                            onClick = { onSafeLaunch(selectedPack) },
+                            onClick = { onSafeLaunch(selectedPacks) },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(
@@ -1455,7 +1538,7 @@ private fun LauncherHeroCard(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { onOverlayOnly(selectedPack) },
+                                onClick = { onOverlayOnly(selectedPacks) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(40.dp),
@@ -1494,10 +1577,67 @@ private fun LauncherHeroCard(
 }
 
 @Composable
+private fun HeroStackedSlotRow(
+    slotLabel: String,
+    slotColor: Color,
+    packName: String,
+    metaText: String,
+    onRemove: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ObsidianShapes.CardMedium)
+            .background(WtmColors.SurfaceElevated.copy(alpha = if (WtmColors.IsLight) 0.92f else 0.72f))
+            .border(0.75.dp, slotColor.copy(alpha = 0.35f), ObsidianShapes.CardMedium)
+            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StatusPill(text = slotLabel, color = slotColor)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = packName,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = WtmColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = metaText,
+                fontSize = 11.sp,
+                color = WtmColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "取消选择",
+                tint = WtmColors.TextMuted,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun SelectableVoicePackRow(
     pack: VoicePack,
     isSelected: Boolean,
     isActiveOnDisk: Boolean,
+    isDualSlotActive: Boolean,
     onSelect: () -> Unit,
     onMoreClick: () -> Unit
 ) {
@@ -1515,12 +1655,16 @@ private fun SelectableVoicePackRow(
     val packCategories = remember(pack.id, pack.files) {
         PackContentDetector.detectFromPackFiles(pack.files)
     }
+    val isCannonOnly = remember(pack.id, pack.files) {
+        PackContentDetector.isCannonOnlyPack(pack)
+    }
     val needsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
     val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
+    val selectedAccent = if (isCannonOnly) amberColor else WtmColors.TechYellow
 
     GlassCard(
         borderColor = when {
-            isSelected -> WtmColors.TechYellow.copy(alpha = if (WtmColors.IsLight) 0.50f else 0.65f)
+            isSelected -> selectedAccent.copy(alpha = if (WtmColors.IsLight) 0.50f else 0.65f)
             isActiveOnDisk -> WtmColors.SignalGreen.copy(alpha = 0.45f)
             else -> WtmColors.BorderSubtle
         },
@@ -1537,7 +1681,7 @@ private fun SelectableVoicePackRow(
             Icon(
                 imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                 contentDescription = null,
-                tint = if (isSelected) WtmColors.TechYellow else WtmColors.TextMuted,
+                tint = if (isSelected) selectedAccent else WtmColors.TextMuted,
                 modifier = Modifier.size(22.dp)
             )
             Spacer(Modifier.width(12.dp))
@@ -1560,6 +1704,11 @@ private fun SelectableVoicePackRow(
                     )
                     if (isActiveOnDisk) {
                         StatusPill(text = "当前已加载", color = WtmColors.SignalGreen)
+                    } else if (isSelected && isDualSlotActive) {
+                        StatusPill(
+                            text = if (isCannonOnly) "已选 · 炮声" else "已选 · 语音",
+                            color = selectedAccent
+                        )
                     }
                 }
                 Row(

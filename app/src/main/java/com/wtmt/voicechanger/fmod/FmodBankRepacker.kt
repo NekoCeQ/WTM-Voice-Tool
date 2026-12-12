@@ -476,6 +476,7 @@ object FmodBankRepacker {
         outputFile: File,
         eventOverrides: ResolvedEventOverrides? = null,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
+        preserveFixedOffsets: Boolean = false,
         isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankTransplantResult> = runCatching {
@@ -487,6 +488,20 @@ object FmodBankRepacker {
             ?: error("手游模板 Bank 中未找到 FSB5 音频容器: ${mobileTemplateFile.name}")
         require(pcInfo.fsb5Blocks.isNotEmpty() || eventOverrides != null) {
             "源 Bank 中未找到 FSB5 音频容器: ${pcSourceFile.name}"
+        }
+
+        if (preserveFixedOffsets && mobileBlock.mode == Fsb5Mode.FADPCM) {
+            return@runCatching transplantInPlaceFixedOffset(
+                mobileTemplateFile = mobileTemplateFile,
+                mobileBlock = mobileBlock,
+                pcSourceFile = pcSourceFile,
+                pcInfo = pcInfo,
+                outputFile = outputFile,
+                eventOverrides = eventOverrides,
+                externalSampleDecoderFactory = externalSampleDecoderFactory,
+                isCancelled = isCancelled,
+                onProgress = onProgress
+            )
         }
 
         // Preserve only extra chunk types known to be compatible with the mobile FMOD runtime
@@ -900,6 +915,315 @@ object FmodBankRepacker {
             spoolFile.delete()
             rebuiltFsb5File.delete()
         }
+    }
+
+    /**
+     * In-place fixed-offset FADPCM transplant for banks pre-loaded by WTM before entering the lobby
+     * (such as mobile_base.assets.bank). Copies the untouched mobile template verbatim so every RIFF/SNDH/FSB5
+     * header and sample byte offset remains 100% identical to what FMOD cached at startup, keeps lobby UI sounds
+     * completely untouched, and patches combat/weapon/explosion slots in-place with exact frame-count fit.
+     */
+    private fun transplantInPlaceFixedOffset(
+        mobileTemplateFile: File,
+        mobileBlock: Fsb5ContainerInfo,
+        pcSourceFile: File,
+        pcInfo: FmodBankInfo,
+        outputFile: File,
+        eventOverrides: ResolvedEventOverrides?,
+        externalSampleDecoderFactory: (() -> SampleDecoderSession)?,
+        isCancelled: () -> Boolean,
+        onProgress: (Float, String) -> Unit
+    ): BankTransplantResult {
+        val pcSampleMap = LinkedHashMap<String, Pair<Fsb5ContainerInfo, Fsb5SampleInfo>>()
+        for (block in pcInfo.fsb5Blocks) {
+            for (s in block.samples) {
+                val key = s.name.trim().lowercase()
+                if (key.isNotEmpty() && key !in pcSampleMap) {
+                    pcSampleMap[key] = block to s
+                }
+            }
+        }
+
+        val overrideBlock = eventOverrides?.assetsBankInfo?.fsb5Blocks?.firstOrNull()
+        val overrideFile = eventOverrides?.assetsBankFile?.takeIf { it.isFile }
+        val totalSlots = mobileBlock.samples.size
+        val chosenOverrideBySlot = arrayOfNulls<Fsb5SampleInfo>(totalSlots)
+        if (eventOverrides != null && overrideBlock != null && overrideFile != null) {
+            val eventCycleCounter = HashMap<List<Int>, Int>()
+            mobileBlock.samples.forEachIndexed { idx, mobSample ->
+                val candidateIndices = eventOverrides.findSampleIndicesForMobileSlot(mobSample.name)
+                if (!candidateIndices.isNullOrEmpty()) {
+                    val turn = eventCycleCounter[candidateIndices] ?: 0
+                    eventCycleCounter[candidateIndices] = turn + 1
+                    val chosenIdx = candidateIndices[turn % candidateIndices.size]
+                    val ovSample = overrideBlock.samples.getOrNull(chosenIdx)
+                    if (ovSample != null && ovSample.dataSize > 0L) {
+                        chosenOverrideBySlot[idx] = ovSample
+                    }
+                }
+            }
+        }
+
+        onProgress(0.08f, "正在复制原版模板以保持全部偏移不变...")
+        outputFile.parentFile?.mkdirs()
+        mobileTemplateFile.copyTo(outputFile, overwrite = true)
+
+        val matchedCount = AtomicInteger(0)
+        val eventOverrideCount = AtomicInteger(0)
+        val preservedCount = AtomicInteger(0)
+        val completedCount = AtomicInteger(0)
+        val outLock = Any()
+
+        fun readSlice(raf: RandomAccessFile, container: Fsb5ContainerInfo, sample: Fsb5SampleInfo): ByteArray {
+            if (sample.dataSize <= 0L) return ByteArray(0)
+            val absOffset = container.dataFileOffset + sample.dataOffsetInFsbData
+            require(absOffset >= 0L && absOffset + sample.dataSize <= raf.length()) {
+                "音轨偏移越界: ${sample.name} (offset=$absOffset, size=${sample.dataSize})"
+            }
+            val bytes = ByteArray(sample.dataSize.toInt())
+            raf.seek(absOffset)
+            raf.readFully(bytes)
+            return bytes
+        }
+
+        fun decodeSourceToPcm(
+            srcRaf: RandomAccessFile,
+            srcBlock: Fsb5ContainerInfo,
+            srcSample: Fsb5SampleInfo,
+            getDecoder: () -> SampleDecoderSession?
+        ): DecodedAudio? {
+            if (srcSample.dataSize <= 0L) return null
+            val rawAudio = readSlice(srcRaf, srcBlock, srcSample)
+            if (srcBlock.mode == Fsb5Mode.VORBIS) {
+                if (NativeAudioBridge.isAvailable && FsbVorbisRebuilder.hasCodebookFor(srcSample)) {
+                    val ogg = FsbVorbisRebuilder.rebuildOggVorbis(srcSample, rawAudio).getOrNull()
+                    if (ogg != null) {
+                        NativeAudioBridge.decodeOggVorbis(ogg)?.let { return it }
+                    }
+                }
+                return getDecoder()?.let { sess ->
+                    runCatching { sess.decode(srcSample, rawAudio) }.getOrNull()
+                }
+            }
+            if (srcBlock.mode.canDecodeToPcm) {
+                val pcm = FsbAudioCodec.decodeToPcm16(
+                    rawBytes = rawAudio,
+                    mode = srcBlock.mode,
+                    channels = srcSample.channels,
+                    numFrames = srcSample.numSamples.toInt()
+                ).getOrNull() ?: return null
+                return DecodedAudio(pcm, srcSample.sampleRate, srcSample.channels)
+            }
+            return null
+        }
+
+        try {
+            RandomAccessFile(outputFile, "rw").use { outRaf ->
+                val outLen = outRaf.length()
+                val zeroPad = ByteArray(64)
+
+                fun processSlot(
+                    idx: Int,
+                    pcRaf: RandomAccessFile,
+                    ovRaf: RandomAccessFile?,
+                    getDecoder: () -> SampleDecoderSession?
+                ) {
+                    if (isCancelled()) throw CancellationException("用户已终止移植任务")
+                    val mobSample = mobileBlock.samples[idx]
+                    val targetFrames = mobSample.numSamples.toInt()
+                    val canPatchInPlace = !isLobbyUiSampleName(mobSample.name) &&
+                        targetFrames > 0 &&
+                        (targetFrames % FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME == 0)
+
+                    var patched = false
+                    if (canPatchInPlace) {
+                        var decoded: DecodedAudio? = null
+                        var usedOverride = false
+                        val ovSample = chosenOverrideBySlot[idx]
+                        if (ovSample != null && overrideBlock != null && ovRaf != null) {
+                            decoded = decodeSourceToPcm(ovRaf, overrideBlock, ovSample, getDecoder)
+                            if (decoded != null && decoded.pcm.isNotEmpty()) usedOverride = true
+                        }
+                        if (decoded == null || decoded.pcm.isEmpty()) {
+                            val pcMatch = pcSampleMap[mobSample.name.trim().lowercase()]
+                            if (pcMatch != null) {
+                                decoded = decodeSourceToPcm(pcRaf, pcMatch.first, pcMatch.second, getDecoder)
+                            }
+                        }
+
+                        if (decoded != null && decoded.pcm.isNotEmpty()) {
+                            val converted = AudioDecoder.convertFormat(
+                                audio = decoded,
+                                targetSampleRate = mobSample.sampleRate,
+                                targetChannels = mobSample.channels
+                            )
+                            val fittedPcm = fitPcmToExactFrames(
+                                pcm = converted.pcm,
+                                channels = mobSample.channels,
+                                targetFrames = targetFrames,
+                                sampleRate = mobSample.sampleRate
+                            )
+                            val encoded = NativeAudioBridge.boostAndEncodePcm16(
+                                pcm = fittedPcm,
+                                channels = mobSample.channels,
+                                preset = VolumeBoostPreset.ORIGINAL,
+                                outputMode = Fsb5Mode.FADPCM
+                            ) ?: FsbAudioCodec.encodeFromPcm16(fittedPcm, mobSample.channels, Fsb5Mode.FADPCM)
+
+                            val expectedBytes = (targetFrames / FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME) *
+                                mobSample.channels * FsbAudioCodec.FADPCM_FRAME_BYTES
+                            val absOffset = mobileBlock.dataFileOffset + mobSample.dataOffsetInFsbData
+                            if (encoded.size == expectedBytes &&
+                                encoded.size.toLong() <= mobSample.dataSize &&
+                                absOffset >= 0L &&
+                                absOffset + mobSample.dataSize <= outLen
+                            ) {
+                                synchronized(outLock) {
+                                    outRaf.seek(absOffset)
+                                    outRaf.write(encoded)
+                                    var padRem = (mobSample.dataSize - encoded.size.toLong()).toInt()
+                                    while (padRem > 0) {
+                                        val chunk = minOf(zeroPad.size, padRem)
+                                        outRaf.write(zeroPad, 0, chunk)
+                                        padRem -= chunk
+                                    }
+                                }
+                                matchedCount.incrementAndGet()
+                                if (usedOverride) eventOverrideCount.incrementAndGet()
+                                patched = true
+                            }
+                        }
+                    }
+
+                    if (!patched) {
+                        preservedCount.incrementAndGet()
+                    }
+                    val done = completedCount.incrementAndGet()
+                    val step = maxOf(8, totalSlots / 80)
+                    if (done % step == 0 || done == totalSlots) {
+                        val p = 0.10f + 0.88f * (done.toFloat() / maxOf(1, totalSlots))
+                        onProgress(p, "原位等长替换（防大厅爆音）$done/$totalSlots...")
+                    }
+                }
+
+                val maxWorkers = if (NativeAudioBridge.isAvailable) 6 else 4
+                val workerCount = minOf(
+                    maxWorkers,
+                    Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
+                    maxOf(1, totalSlots)
+                )
+                val nextIdx = AtomicInteger(0)
+                val firstError = AtomicReference<Throwable?>(null)
+                val pool = Executors.newFixedThreadPool(workerCount)
+                try {
+                    val futures = (0 until workerCount).map {
+                        pool.submit {
+                            var lazyDecoder: SampleDecoderSession? = null
+                            fun getDecoder(): SampleDecoderSession? {
+                                if (lazyDecoder == null && externalSampleDecoderFactory != null) {
+                                    lazyDecoder = runCatching { externalSampleDecoderFactory() }.getOrNull()
+                                }
+                                return lazyDecoder
+                            }
+                            RandomAccessFile(pcSourceFile, "r").use { pcRaf ->
+                                val ovRaf = overrideFile?.let { RandomAccessFile(it, "r") }
+                                try {
+                                    while (firstError.get() == null) {
+                                        if (isCancelled()) {
+                                            firstError.compareAndSet(null, CancellationException("用户已终止移植任务"))
+                                            break
+                                        }
+                                        val idx = nextIdx.getAndIncrement()
+                                        if (idx >= totalSlots) break
+                                        try {
+                                            processSlot(idx, pcRaf, ovRaf, ::getDecoder)
+                                        } catch (t: Throwable) {
+                                            firstError.compareAndSet(null, t)
+                                            break
+                                        }
+                                    }
+                                } finally {
+                                    runCatching { ovRaf?.close() }
+                                    runCatching { lazyDecoder?.close() }
+                                }
+                            }
+                        }
+                    }
+                    futures.forEach { it.get() }
+                } finally {
+                    pool.shutdownNow()
+                }
+                firstError.get()?.let { throw it }
+            }
+        } catch (t: Throwable) {
+            runCatching { outputFile.delete() }
+            throw t
+        }
+
+        if (isCancelled()) {
+            runCatching { outputFile.delete() }
+            throw CancellationException("用户已终止移植任务")
+        }
+
+        onProgress(1.0f, "原位替换完成（${matchedCount.get()}/$totalSlots 条实战音效已替换，大厅 UI 保持原版）")
+        return BankTransplantResult(
+            outputFile = outputFile,
+            matchedCount = matchedCount.get(),
+            preservedOriginalCount = preservedCount.get(),
+            totalMobileSlots = totalSlots,
+            codecMode = mobileBlock.mode,
+            eventOverrideCount = eventOverrideCount.get()
+        )
+    }
+
+    internal fun isLobbyUiSampleName(name: String): Boolean {
+        val low = name.trim().lowercase()
+        if (low.isEmpty()) return false
+        return low == "click" ||
+            low.contains("click") ||
+            low.contains("menu") ||
+            low.contains("meta_") ||
+            low.startsWith("gui_") ||
+            low.startsWith("ui_") ||
+            low.contains("button") ||
+            low.contains("btn") ||
+            low.contains("hover") ||
+            low.contains("roulette") ||
+            low.contains("select_ammo") ||
+            low.contains("build_unit") ||
+            low.contains("offer_") ||
+            low.contains("reward") ||
+            low.contains("hangar") ||
+            low.contains("garage")
+    }
+
+    internal fun fitPcmToExactFrames(
+        pcm: ShortArray,
+        channels: Int,
+        targetFrames: Int,
+        sampleRate: Int
+    ): ShortArray {
+        val ch = channels.coerceAtLeast(1)
+        val safeTarget = targetFrames.coerceAtLeast(1)
+        val out = ShortArray(safeTarget * ch)
+        val srcFrames = pcm.size / ch
+        val copyFrames = minOf(srcFrames, safeTarget)
+        if (copyFrames > 0) {
+            System.arraycopy(pcm, 0, out, 0, copyFrames * ch)
+        }
+        if (srcFrames > safeTarget) {
+            // Smooth ~30 ms fade-out when trimming a slightly longer source clip so playback ends cleanly
+            val fadeFrames = minOf(safeTarget / 4, (sampleRate * 30 / 1000).coerceAtLeast(16))
+            val fadeStart = safeTarget - fadeFrames
+            for (f in fadeStart until safeTarget) {
+                val gain = (safeTarget - 1 - f).toFloat() / maxOf(1, fadeFrames).toFloat()
+                val base = f * ch
+                for (c in 0 until ch) {
+                    out[base + c] = (out[base + c] * gain).toInt().coerceIn(-32768, 32767).toShort()
+                }
+            }
+        }
+        return out
     }
 
     internal fun alignFramesForMode(rawFrames: Long, mode: Fsb5Mode): Long {

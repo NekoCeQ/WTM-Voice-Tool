@@ -630,7 +630,9 @@ class VoicePackRepository(
             configStore.update { cfg ->
                 cfg.copy(
                     activePackId = if (cfg.activePackId == packId) null else cfg.activePackId,
-                    selectedPackId = if (cfg.selectedPackId == packId) null else cfg.selectedPackId
+                    selectedPackId = if (cfg.selectedPackId == packId) null else cfg.selectedPackId,
+                    activeCannonPackId = if (cfg.activeCannonPackId == packId) null else cfg.activeCannonPackId,
+                    selectedCannonPackId = if (cfg.selectedCannonPackId == packId) null else cfg.selectedCannonPackId
                 )
             }
             _packs.value = readPacksFromDisk()
@@ -742,11 +744,22 @@ class VoicePackRepository(
     suspend fun applyPack(
         packId: String,
         onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<ApplyPackResult> = applyPacks(listOf(packId), onProgress)
+
+    /**
+     * Applies one or more selected packs (e.g. a voice pack + a cannon/SFX pack simultaneously).
+     * Automatically cleans stale files from previously applied packs and safely backs up originals first.
+     */
+    suspend fun applyPacks(
+        packIds: List<String>,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<ApplyPackResult> = withContext(Dispatchers.IO) {
         gameDirMutex.withLock {
             runCatching {
-                val pack = _packs.value.firstOrNull { it.id == packId }
-                    ?: error("找不到目标语音包")
+                val uniqueIds = packIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                val packsToApply = uniqueIds.mapNotNull { id -> _packs.value.firstOrNull { it.id == id } }
+                require(packsToApply.isNotEmpty()) { "找不到目标语音包" }
+
                 val provider = storageManager.requireActiveProvider().getOrThrow()
                 val cfg = configStore.current
                 val targetRoot = PathSafetyGuard.validateGameSoundPath(cfg.resolvedSoundDir).getOrThrow()
@@ -773,14 +786,24 @@ class VoicePackRepository(
                     }
                 }
 
-                val newPackRelPaths = pack.files.map { it.relativePath }.toSet()
+                // Merge file entries across all selected packs (case-insensitive dedup, later pack wins if overlapping)
+                val mergedEntriesByLower = LinkedHashMap<String, Pair<VoicePack, VoicePackFile>>()
+                for (p in packsToApply) {
+                    for (pf in p.files) {
+                        val safeRel = PathSafetyGuard.sanitizeRelativePath(pf.relativePath)
+                            ?: error("安全拦截：语音包条目路径非法 (${pf.relativePath})")
+                        mergedEntriesByLower[safeRel.lowercase()] = p to pf.copy(relativePath = safeRel)
+                    }
+                }
+                val mergedEntries = mergedEntriesByLower.values.toList()
+                val newPackRelPaths = mergedEntries.map { it.second.relativePath }.toSet()
                 var cleanedOldCount = 0
                 var backedUpCount = 0
                 var replacedCount = 0
                 var manifestDirty = false
 
                 try {
-                    // 1. Clean/restore any previously installed pack files that are NOT in the new pack
+                    // 1. Clean/restore any previously installed pack files that are NOT in the new combined set
                     val staleRelPaths = updatedInstalled.keys.filter { it !in newPackRelPaths }
                     staleRelPaths.forEachIndexed { idx, rel ->
                         val safeStaleRel = PathSafetyGuard.sanitizeRelativePath(rel) ?: return@forEachIndexed
@@ -804,13 +827,12 @@ class VoicePackRepository(
                         manifestDirty = true
                     }
 
-                    // 2. Backup genuine original files & copy new pack files
-                    pack.files.forEachIndexed { idx, pf ->
-                        val safeRel = PathSafetyGuard.sanitizeRelativePath(pf.relativePath)
-                            ?: error("安全拦截：语音包条目路径非法 (${pf.relativePath})")
-                        val baseP = 0.20f + 0.75f * (idx.toFloat() / maxOf(1, pack.files.size))
+                    // 2. Backup genuine original files & copy all merged pack files
+                    mergedEntries.forEachIndexed { idx, (ownerPack, pf) ->
+                        val safeRel = pf.relativePath
+                        val baseP = 0.20f + 0.75f * (idx.toFloat() / maxOf(1, mergedEntries.size))
                         val gamePath = "$targetRoot/$safeRel"
-                        val localPackFile = getPackFile(pack.id, safeRel)
+                        val localPackFile = getPackFile(ownerPack.id, safeRel)
                         require(localPackFile.exists()) { "本地语音包文件缺失: $safeRel" }
 
                         val existsInGame = provider.exists(gamePath)
@@ -856,7 +878,7 @@ class VoicePackRepository(
                             manifestDirty = true
                         }
 
-                        onProgress(baseP + 0.02f, "写入语音: $safeRel")
+                        onProgress(baseP + 0.02f, "写入音频: $safeRel")
                         provider.copyToGame(localPackFile, gamePath).getOrThrow()
                         updatedInstalled[safeRel] = pf.sha256
                         allKnownModHashes.add(pf.sha256)
@@ -875,11 +897,19 @@ class VoicePackRepository(
                     }
                 }
 
-                configStore.update { it.copy(activePackId = pack.id) }
-                onProgress(1f, "语音包应用完成")
+                val newActiveVoiceId = packsToApply.firstOrNull { !PackContentDetector.isCannonOnlyPack(it) }?.id
+                val newActiveCannonId = packsToApply.firstOrNull { PackContentDetector.isCannonOnlyPack(it) }?.id
+                configStore.update {
+                    it.copy(
+                        activePackId = newActiveVoiceId,
+                        activeCannonPackId = newActiveCannonId
+                    )
+                }
+                val combinedName = packsToApply.joinToString(" + ") { it.name }
+                onProgress(1f, "替换完成")
 
                 ApplyPackResult(
-                    packName = pack.name,
+                    packName = combinedName,
                     replacedCount = replacedCount,
                     backedUpCount = backedUpCount,
                     cleanedOldCount = cleanedOldCount
@@ -967,7 +997,7 @@ class VoicePackRepository(
                         installedFileHashes = emptyMap()
                     )
                 )
-                configStore.update { it.copy(activePackId = null) }
+                configStore.update { it.copy(activePackId = null, activeCannonPackId = null) }
                 onProgress(1f, "已还原为原版语音")
 
                 RestoreOriginalResult(
@@ -988,7 +1018,7 @@ class VoicePackRepository(
         val manifest = readBackupManifest()
         val hasActiveChanges = manifest.installedFileHashes.isNotEmpty() ||
             manifest.addedFiles.isNotEmpty() ||
-            configStore.current.activePackId != null
+            configStore.current.hasActiveReplacement
         if (!hasActiveChanges) {
             Result.success(RestoreOriginalResult(restoredCount = 0, deletedAddedCount = 0))
         } else {
@@ -1002,7 +1032,7 @@ class VoicePackRepository(
                 if (backupRoot.exists()) backupRoot.deleteRecursively()
                 backupRoot.mkdirs()
                 saveBackupManifest(BackupManifest())
-                configStore.update { it.copy(activePackId = null) }
+                configStore.update { it.copy(activePackId = null, activeCannonPackId = null) }
             }
         }
     }

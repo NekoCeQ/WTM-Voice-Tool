@@ -330,6 +330,8 @@ class MainActivity : ComponentActivity() {
                                         onOpenOfficialRepo = { openExternalUrl(UpdateChecker.REPO_URL) },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                         onSelectPack = { viewModel.selectVoicePack(it) },
+                                        onClearSelectedVoiceSlot = { viewModel.clearSelectedVoiceSlot() },
+                                        onClearSelectedCannonSlot = { viewModel.clearSelectedCannonSlot() },
                                         onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
                                         onImportBanks = { importBanksLauncher.launch(arrayOf("*/*")) },
                                         onImportFolder = { importFolderLauncher.launch(null) },
@@ -337,9 +339,9 @@ class MainActivity : ComponentActivity() {
                                         onAcceptSmartZipAsMobile = { viewModel.acceptSmartZipAsMobilePack() },
                                         onDismissSmartZip = { viewModel.dismissSmartZipPrompt() },
                                         onApplyPack = { viewModel.applyVoicePack(it) },
-                                        onStartHotSwap = { packId, launchGame ->
+                                        onStartHotSwap = { packIds, launchGame ->
                                             ensureNotificationPermission()
-                                            viewModel.startSafeLaunchHotSwap(packId, launchGame)
+                                            viewModel.startSafeLaunchHotSwap(packIds, launchGame)
                                         },
                                         onTriggerHotSwapReplace = { viewModel.triggerHotSwapReplaceNow() },
                                         onTriggerHotSwapRestore = { viewModel.triggerHotSwapRestoreNow() },

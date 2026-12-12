@@ -307,7 +307,7 @@ object FmodBankParser {
             }
             val end = absOff + entry.size
             if (absOff < 0L || end > fileSize) {
-                return "SNDH 第 ${idx + 1} 块偏移越界（指向文件末尾外）"
+                return "SNDH 第 ${idx + 1} 块偏移越界"
             }
             intervals.add(absOff to end)
         }
@@ -315,12 +315,12 @@ object FmodBankParser {
         val sorted = intervals.sortedBy { it.first }
         for (i in 0 until sorted.size - 1) {
             if (sorted[i].second > sorted[i + 1].first) {
-                return "SNDH 数据块偏移重叠（可能引发游戏炸麦）"
+                return "SNDH 数据块偏移重叠"
             }
         }
 
         if (parsedBlockCount != null && parsedBlockCount < sndhEntries.size) {
-            return "SNDH 声明 ${sndhEntries.size} 个音频块但仅找到 $parsedBlockCount 个（缺失数据块）"
+            return "SNDH 音频块缺失"
         }
         return null
     }

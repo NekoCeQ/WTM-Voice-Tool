@@ -130,7 +130,7 @@ data class FmodBankInfo(
         } else {
             "$ver · $mode"
         }
-        return if (hasCorruptedSndh) "$base · 偏移表损坏(可能炸麦)" else base
+        return if (hasCorruptedSndh) "$base · 偏移表损坏 · 可能爆音" else base
     }
 }
 

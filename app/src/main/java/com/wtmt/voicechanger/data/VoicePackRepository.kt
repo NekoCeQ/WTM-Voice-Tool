@@ -697,7 +697,7 @@ class VoicePackRepository(
                 }
             }
             val reasons = buildList {
-                if (corruptedBankInfo != null) add("检测到偏移表损坏或旧版结构文件 $corruptedBankInfo，直接替换可能导致游戏炸麦")
+                if (corruptedBankInfo != null) add("检测到结构损坏文件 $corruptedBankInfo")
                 if (hasSoundModDir) add("包含 sound/mod 目录")
                 if (hasConfigBlk) add("包含端游 config.blk")
                 if (hasMasterBank) add("包含端游 masterbank")

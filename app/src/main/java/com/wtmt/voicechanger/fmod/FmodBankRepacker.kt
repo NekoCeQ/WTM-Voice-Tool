@@ -127,11 +127,19 @@ object FmodBankRepacker {
                             name = sampleInfo.name,
                             sampleRate = converted.sampleRate,
                             channels = converted.channels,
-                            numFrames = converted.numFrames.toLong(),
+                            numFrames = alignFramesForMode(converted.numFrames.toLong(), outputMode),
                             loopStart = sampleInfo.loopStart,
                             loopEnd = sampleInfo.loopEnd,
                             spoolOffset = off,
-                            encodedLength = len
+                            encodedLength = len,
+                            rawExtraChunks = buildCrossCodecExtraChunks(
+                                mobSample = sampleInfo,
+                                sampleRate = converted.sampleRate,
+                                channels = converted.channels,
+                                numFrames = alignFramesForMode(converted.numFrames.toLong(), outputMode),
+                                loopStart = sampleInfo.loopStart,
+                                loopEnd = sampleInfo.loopEnd
+                            )
                         )
                     } else {
                         val raw = readRawFromRaf(raf, sampleInfo)
@@ -146,7 +154,8 @@ object FmodBankRepacker {
                                 loopStart = sampleInfo.loopStart,
                                 loopEnd = sampleInfo.loopEnd,
                                 spoolOffset = off,
-                                encodedLength = len
+                                encodedLength = len,
+                                rawExtraChunks = sampleInfo.rawExtraChunks
                             )
                         } else if (targetBlock.mode.canDecodeToPcm && raw != null) {
                             val pcm = FsbAudioCodec.decodeToPcm16(
@@ -158,11 +167,12 @@ object FmodBankRepacker {
                             val encoded = encodeBoostedPcm(pcm, sampleInfo.channels)
                             val (off, len) = appendToSpool(encoded)
                             preservedCount.incrementAndGet()
+                            val rawFrames = (pcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong()
                             SpooledSample(
                                 name = sampleInfo.name,
                                 sampleRate = sampleInfo.sampleRate,
                                 channels = sampleInfo.channels,
-                                numFrames = (pcm.size / sampleInfo.channels.coerceAtLeast(1)).toLong(),
+                                numFrames = alignFramesForMode(rawFrames, outputMode),
                                 loopStart = sampleInfo.loopStart,
                                 loopEnd = sampleInfo.loopEnd,
                                 spoolOffset = off,
@@ -196,7 +206,7 @@ object FmodBankRepacker {
                                     name = sampleInfo.name,
                                     sampleRate = nativeVorbisRes.sampleRate,
                                     channels = nativeVorbisRes.channels,
-                                    numFrames = nativeVorbisRes.numFrames.toLong(),
+                                    numFrames = alignFramesForMode(nativeVorbisRes.numFrames.toLong(), outputMode),
                                     loopStart = sampleInfo.loopStart,
                                     loopEnd = sampleInfo.loopEnd,
                                     spoolOffset = off,
@@ -225,7 +235,7 @@ object FmodBankRepacker {
                                         name = sampleInfo.name,
                                         sampleRate = converted.sampleRate,
                                         channels = converted.channels,
-                                        numFrames = converted.numFrames.toLong(),
+                                        numFrames = alignFramesForMode(converted.numFrames.toLong(), outputMode),
                                         loopStart = sampleInfo.loopStart,
                                         loopEnd = sampleInfo.loopEnd,
                                         spoolOffset = off,
@@ -596,17 +606,33 @@ object FmodBankRepacker {
                             channels = srcSample.channels,
                             numFrames = srcSample.numSamples.toInt()
                         ).getOrNull() ?: return null
-                        val reencoded = FsbAudioCodec.encodeFromPcm16(pcm, srcSample.channels, mobileBlock.mode)
+                        val converted = AudioDecoder.convertFormat(
+                            audio = DecodedAudio(pcm, srcSample.sampleRate, srcSample.channels),
+                            targetSampleRate = mobSample.sampleRate,
+                            targetChannels = mobSample.channels
+                        )
+                        val reencoded = FsbAudioCodec.encodeFromPcm16(converted.pcm, converted.channels, mobileBlock.mode)
                         val (off, len) = appendToSpool(reencoded)
+                        val alignedFrames = alignFramesForMode(converted.numFrames.toLong(), mobileBlock.mode)
+                        val loopS = if (srcSample.sampleRate == converted.sampleRate) srcSample.loopStart else null
+                        val loopE = if (srcSample.sampleRate == converted.sampleRate) srcSample.loopEnd else null
                         return SpooledSample(
                             name = mobSample.name,
-                            sampleRate = srcSample.sampleRate,
-                            channels = srcSample.channels,
-                            numFrames = (pcm.size / srcSample.channels.coerceAtLeast(1)).toLong(),
-                            loopStart = srcSample.loopStart,
-                            loopEnd = srcSample.loopEnd,
+                            sampleRate = converted.sampleRate,
+                            channels = converted.channels,
+                            numFrames = alignedFrames,
+                            loopStart = loopS,
+                            loopEnd = loopE,
                             spoolOffset = off,
-                            encodedLength = len
+                            encodedLength = len,
+                            rawExtraChunks = buildCrossCodecExtraChunks(
+                                mobSample = mobSample,
+                                sampleRate = converted.sampleRate,
+                                channels = converted.channels,
+                                numFrames = alignedFrames,
+                                loopStart = loopS,
+                                loopEnd = loopE
+                            )
                         )
                     }
                     // Case 3: Vorbis -> FADPCM / PCM16 (e.g. PC / legacy Vorbis cannon & SFX packs -> WTM FADPCM banks)
@@ -614,12 +640,14 @@ object FmodBankRepacker {
                         (mobileBlock.mode == Fsb5Mode.FADPCM || mobileBlock.mode == Fsb5Mode.PCM16)
                     ) {
                         val rawAudio = readSlice(srcRaf, srcBlock, srcSample)
+                        val targetSr = mobSample.sampleRate
+                        val targetCh = mobSample.channels
                         val nativeRes = if (NativeAudioBridge.isAvailable && FsbVorbisRebuilder.hasCodebookFor(srcSample)) {
                             FsbVorbisRebuilder.rebuildOggVorbis(srcSample, rawAudio).getOrNull()?.let { oggBytes ->
                                 NativeAudioBridge.transcodeOggVorbisBoosted(
                                     oggBytes = oggBytes,
-                                    targetSampleRate = srcSample.sampleRate,
-                                    targetChannels = srcSample.channels,
+                                    targetSampleRate = targetSr,
+                                    targetChannels = targetCh,
                                     preset = VolumeBoostPreset.ORIGINAL,
                                     outputMode = mobileBlock.mode
                                 )
@@ -628,15 +656,26 @@ object FmodBankRepacker {
 
                         if (nativeRes != null) {
                             val (off, len) = appendToSpool(nativeRes.encodedBytes)
+                            val alignedFrames = alignFramesForMode(nativeRes.numFrames.toLong(), mobileBlock.mode)
+                            val loopS = if (srcSample.sampleRate == nativeRes.sampleRate) srcSample.loopStart else null
+                            val loopE = if (srcSample.sampleRate == nativeRes.sampleRate) srcSample.loopEnd else null
                             return SpooledSample(
                                 name = mobSample.name,
                                 sampleRate = nativeRes.sampleRate,
                                 channels = nativeRes.channels,
-                                numFrames = nativeRes.numFrames.toLong(),
-                                loopStart = srcSample.loopStart,
-                                loopEnd = srcSample.loopEnd,
+                                numFrames = alignedFrames,
+                                loopStart = loopS,
+                                loopEnd = loopE,
                                 spoolOffset = off,
-                                encodedLength = len
+                                encodedLength = len,
+                                rawExtraChunks = buildCrossCodecExtraChunks(
+                                    mobSample = mobSample,
+                                    sampleRate = nativeRes.sampleRate,
+                                    channels = nativeRes.channels,
+                                    numFrames = alignedFrames,
+                                    loopStart = loopS,
+                                    loopEnd = loopE
+                                )
                             )
                         }
 
@@ -646,8 +685,8 @@ object FmodBankRepacker {
                         if (decoded != null && decoded.pcm.isNotEmpty()) {
                             val converted = AudioDecoder.convertFormat(
                                 audio = decoded,
-                                targetSampleRate = srcSample.sampleRate,
-                                targetChannels = srcSample.channels
+                                targetSampleRate = targetSr,
+                                targetChannels = targetCh
                             )
                             val reencoded = FsbAudioCodec.encodeFromPcm16(
                                 converted.pcm,
@@ -655,15 +694,26 @@ object FmodBankRepacker {
                                 mobileBlock.mode
                             )
                             val (off, len) = appendToSpool(reencoded)
+                            val alignedFrames = alignFramesForMode(converted.numFrames.toLong(), mobileBlock.mode)
+                            val loopS = if (srcSample.sampleRate == converted.sampleRate) srcSample.loopStart else null
+                            val loopE = if (srcSample.sampleRate == converted.sampleRate) srcSample.loopEnd else null
                             return SpooledSample(
                                 name = mobSample.name,
                                 sampleRate = converted.sampleRate,
                                 channels = converted.channels,
-                                numFrames = converted.numFrames.toLong(),
-                                loopStart = srcSample.loopStart,
-                                loopEnd = srcSample.loopEnd,
+                                numFrames = alignedFrames,
+                                loopStart = loopS,
+                                loopEnd = loopE,
                                 spoolOffset = off,
-                                encodedLength = len
+                                encodedLength = len,
+                                rawExtraChunks = buildCrossCodecExtraChunks(
+                                    mobSample = mobSample,
+                                    sampleRate = converted.sampleRate,
+                                    channels = converted.channels,
+                                    numFrames = alignedFrames,
+                                    loopStart = loopS,
+                                    loopEnd = loopE
+                                )
                             )
                         }
                     }
@@ -852,6 +902,56 @@ object FmodBankRepacker {
         }
     }
 
+    internal fun alignFramesForMode(rawFrames: Long, mode: Fsb5Mode): Long {
+        val safe = rawFrames.coerceAtLeast(1L)
+        return if (mode == Fsb5Mode.FADPCM) {
+            ((safe + FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME - 1L) / FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME) *
+                FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME
+        } else {
+            safe
+        }
+    }
+
+    /**
+     * Preserves template-compatible metadata chunks (such as FMOD 2.02+ Chunk 13 PEAKVOLUME)
+     * alongside any required channel/frequency/loop chunks when cross-codec transcoding into a mobile template.
+     */
+    private fun buildCrossCodecExtraChunks(
+        mobSample: Fsb5SampleInfo,
+        sampleRate: Int,
+        channels: Int,
+        numFrames: Long,
+        loopStart: Long?,
+        loopEnd: Long?
+    ): List<Fsb5ExtraChunk>? {
+        val peakChunk = mobSample.rawExtraChunks.firstOrNull { it.type == 13 } ?: return null
+        val list = ArrayList<Fsb5ExtraChunk>(4)
+        if (channels > 2) {
+            list.add(Fsb5ExtraChunk(1, byteArrayOf(channels.toByte())))
+        }
+        if (FmodBankParser.frequencyToIndex(sampleRate) == 0) {
+            val b = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(sampleRate).array()
+            list.add(Fsb5ExtraChunk(2, b))
+        }
+        if (loopStart != null && loopEnd != null && loopEnd <= numFrames) {
+            val b = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(loopStart.toInt())
+                .putInt(loopEnd.toInt())
+                .array()
+            list.add(Fsb5ExtraChunk(3, b))
+        }
+        list.add(peakChunk)
+        return list
+    }
+
+    private fun padNameTableToAlign32(baseHeaderSize: Int, shdrSize: Int, nameTable: ByteArray): ByteArray {
+        if (nameTable.isEmpty()) return nameTable
+        val total = baseHeaderSize + shdrSize + nameTable.size
+        val rem = total % 32
+        if (rem == 0) return nameTable
+        return nameTable.copyOf(nameTable.size + (32 - rem))
+    }
+
     internal data class SpooledSample(
         val name: String,
         val sampleRate: Int,
@@ -959,7 +1059,7 @@ object FmodBankRepacker {
         }
         val shdrBytes = shdrStream.toByteArray()
 
-        val nameTableBytes = if (rawNameTableBytes != null && rawNameTableBytes.isNotEmpty()) {
+        val rawNameBytes = if (rawNameTableBytes != null && rawNameTableBytes.isNotEmpty()) {
             rawNameTableBytes
         } else if (includeNames && samples.isNotEmpty()) {
             val headerTableSize = samples.size * 4
@@ -982,6 +1082,8 @@ object FmodBankRepacker {
         } else {
             ByteArray(0)
         }
+        // FMOD Studio aligns (baseHeader + sampleHeaders + nameTable) to a 32-byte boundary
+        val nameTableBytes = padNameTableToAlign32(baseHeaderSize, shdrBytes.size, rawNameBytes)
 
         val headerBytes = ByteArray(baseHeaderSize)
         val bb = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -1050,8 +1152,10 @@ object FmodBankRepacker {
         rebuiltFsb5File: File,
         outputFile: File
     ) {
-        val sndChunk = bankInfo.chunks.firstOrNull { it.fourCC == "SND " }
+        val sndChunks = bankInfo.chunks.filter { it.fourCC == "SND " }
+        val firstSndChunk = sndChunks.firstOrNull()
             ?: error("Bank 中不存在 SND 数据块")
+        val lastSndChunk = sndChunks.last()
         val topSndhChunk = bankInfo.chunks.firstOrNull { it.fourCC == "SNDH" }
         val effectiveSndhChunk = topSndhChunk ?: bankInfo.sndhChunk
         val isNestedSndh = topSndhChunk == null && effectiveSndhChunk != null
@@ -1060,37 +1164,56 @@ object FmodBankRepacker {
         val blockSizes = LongArray(blockCount) { idx ->
             if (idx == replacedBlockIndex) rebuiltFsb5File.length() else bankInfo.fsb5Blocks[idx].totalSize
         }
+        val separateSndPerBlock = sndChunks.size > 1 && bankInfo.sndhMode != SndhOffsetMode.RELATIVE_TO_SND
 
-        val chunksBeforeSnd = bankInfo.chunks.filter { it.headerOffset < sndChunk.headerOffset }
-        val chunksAfterSnd = if (bankInfo.fsb5Blocks.any { it.fileOffset + it.totalSize > sndChunk.dataOffset + sndChunk.size }) {
+        val chunksBeforeSnd = bankInfo.chunks.filter { it.headerOffset < firstSndChunk.headerOffset }
+        val chunksAfterSnd = if (bankInfo.fsb5Blocks.any { it.fileOffset + it.totalSize > lastSndChunk.dataOffset + lastSndChunk.size }) {
             emptyList()
         } else {
-            bankInfo.chunks.filter { it.headerOffset > sndChunk.headerOffset }
+            bankInfo.chunks.filter { it.headerOffset > lastSndChunk.headerOffset }
         }
 
         val hasTopRebuiltSndh = topSndhChunk != null && bankInfo.sndhMode != SndhOffsetMode.NONE
         val rebuiltSndhSize = (4 + blockCount * 8).toLong()
-        var sndPayloadFileOffset = 12L
+        var preSndFileOffset = 12L
         for (c in chunksBeforeSnd) {
             val effectiveSize = if (c.fourCC == "SNDH" && hasTopRebuiltSndh) rebuiltSndhSize else c.size
             val padded = if ((effectiveSize and 1L) != 0L) effectiveSize + 1 else effectiveSize
-            sndPayloadFileOffset += 8L + padded
+            preSndFileOffset += 8L + padded
         }
-        sndPayloadFileOffset += 8L // "SND " + size
 
         val newBlockFileOffsets = LongArray(blockCount)
         val newBlockRelOffsets = LongArray(blockCount)
         val preBlockPads = IntArray(blockCount)
-        var sndPayloadLen = 0L
-        for (i in 0 until blockCount) {
-            val currentFilePos = sndPayloadFileOffset + sndPayloadLen
-            val rem = (currentFilePos % 32L).toInt()
-            val pad = if (rem != 0) 32 - rem else 0
-            preBlockPads[i] = pad
-            sndPayloadLen += pad.toLong()
-            newBlockFileOffsets[i] = sndPayloadFileOffset + sndPayloadLen
-            newBlockRelOffsets[i] = sndPayloadLen
-            sndPayloadLen += blockSizes[i]
+        val separateSndPayloadLens = LongArray(blockCount)
+        var combinedSndPayloadLen = 0L
+
+        if (separateSndPerBlock) {
+            var cursor = preSndFileOffset
+            for (i in 0 until blockCount) {
+                cursor += 8L // "SND " + size
+                val rem = (cursor % 32L).toInt()
+                val pad = if (rem != 0) 32 - rem else 0
+                preBlockPads[i] = pad
+                newBlockFileOffsets[i] = cursor + pad.toLong()
+                newBlockRelOffsets[i] = pad.toLong()
+                val payloadLen = pad.toLong() + blockSizes[i]
+                separateSndPayloadLens[i] = payloadLen
+                val paddedLen = if ((payloadLen and 1L) != 0L) payloadLen + 1L else payloadLen
+                cursor += paddedLen
+            }
+        } else {
+            val sndPayloadFileOffset = preSndFileOffset + 8L // "SND " + size
+            for (i in 0 until blockCount) {
+                val currentFilePos = sndPayloadFileOffset + combinedSndPayloadLen
+                val rem = (currentFilePos % 32L).toInt()
+                val pad = if (rem != 0) 32 - rem else 0
+                preBlockPads[i] = pad
+                combinedSndPayloadLen += pad.toLong()
+                newBlockFileOffsets[i] = sndPayloadFileOffset + combinedSndPayloadLen
+                newBlockRelOffsets[i] = combinedSndPayloadLen
+                combinedSndPayloadLen += blockSizes[i]
+            }
         }
 
         val newSndhPayload: ByteArray? = if (effectiveSndhChunk != null && bankInfo.sndhMode != SndhOffsetMode.NONE) {
@@ -1158,17 +1281,12 @@ object FmodBankRepacker {
                     }
                 }
 
-                // Stream SND chunk header + all FSB5 blocks straight from disk
-                val sndHdr = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-                sndHdr.put("SND ".toByteArray(Charsets.US_ASCII))
-                sndHdr.putInt(sndPayloadLen.toInt())
-                fos.write(sndHdr.array())
-
-                for (i in 0 until blockCount) {
-                    if (preBlockPads[i] > 0) {
-                        fos.write(zeroPad, 0, preBlockPads[i])
+                // Stream SND chunk(s) + all FSB5 blocks straight from disk
+                fun writeBlockPayload(blockIdx: Int) {
+                    if (preBlockPads[blockIdx] > 0) {
+                        fos.write(zeroPad, 0, preBlockPads[blockIdx])
                     }
-                    if (i == replacedBlockIndex) {
+                    if (blockIdx == replacedBlockIndex) {
                         FileInputStream(rebuiltFsb5File).use { fis ->
                             while (true) {
                                 val r = fis.read(copyBuf)
@@ -1177,11 +1295,31 @@ object FmodBankRepacker {
                             }
                         }
                     } else {
-                        val blk = bankInfo.fsb5Blocks[i]
+                        val blk = bankInfo.fsb5Blocks[blockIdx]
                         copyFromSrcRaf(blk.fileOffset, blk.totalSize)
                     }
                 }
-                if ((sndPayloadLen and 1L) != 0L) fos.write(0)
+
+                if (separateSndPerBlock) {
+                    val sndHdr = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until blockCount) {
+                        sndHdr.clear()
+                        sndHdr.put("SND ".toByteArray(Charsets.US_ASCII))
+                        sndHdr.putInt(separateSndPayloadLens[i].toInt())
+                        fos.write(sndHdr.array())
+                        writeBlockPayload(i)
+                        if ((separateSndPayloadLens[i] and 1L) != 0L) fos.write(0)
+                    }
+                } else {
+                    val sndHdr = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    sndHdr.put("SND ".toByteArray(Charsets.US_ASCII))
+                    sndHdr.putInt(combinedSndPayloadLen.toInt())
+                    fos.write(sndHdr.array())
+                    for (i in 0 until blockCount) {
+                        writeBlockPayload(i)
+                    }
+                    if ((combinedSndPayloadLen and 1L) != 0L) fos.write(0)
+                }
 
                 for (c in chunksAfterSnd) {
                     copyOriginalChunk(c)
@@ -1292,8 +1430,8 @@ object FmodBankRepacker {
         }
         val shdrBytes = shdrStream.toByteArray()
 
-        // Build or preserve name table
-        val nameTableBytes = if (rawNameTableBytes != null && rawNameTableBytes.isNotEmpty()) {
+        // Build or preserve name table, padded to 32-byte FSB5 dataStart alignment
+        val rawNameBytes = if (rawNameTableBytes != null && rawNameTableBytes.isNotEmpty()) {
             rawNameTableBytes
         } else if (includeNames && samples.isNotEmpty()) {
             val headerTableSize = samples.size * 4
@@ -1317,6 +1455,7 @@ object FmodBankRepacker {
         } else {
             ByteArray(0)
         }
+        val nameTableBytes = padNameTableToAlign32(baseHeaderSize, shdrBytes.size, rawNameBytes)
 
         // Assemble FSB5 header + sections
         val totalSize = baseHeaderSize + shdrBytes.size + nameTableBytes.size + sampleDataBytes.size

@@ -545,7 +545,7 @@ fun PacksScreen(
                 }
                 Text(
                     text = if (prompt.hint.hasCorruptedBank) {
-                        "压缩包「${prompt.hint.displayName}」共包含 ${prompt.hint.bankCount} 个 Bank，${prompt.hint.reason}。强烈建议进入「PC 适配」以你手机当前最新版原版音频为模板自动重铸音轨并修复偏移表，防止进游戏炸麦或闪退。"
+                        "压缩包「${prompt.hint.displayName}」共包含 ${prompt.hint.bankCount} 个 Bank，${prompt.hint.reason}。强烈建议进入「PC 适配」以你手机当前最新版原版音频为模板自动重铸音轨并修复偏移表，防止进游戏出现爆音杂音或闪退。"
                     } else {
                         "压缩包「${prompt.hint.displayName}」共包含 ${prompt.hint.bankCount} 个 Bank，且${prompt.hint.reason}。建议进入「PC 适配」自动读取手机原版模板进行无损音轨移植，确保游戏内正常发声。"
                     },

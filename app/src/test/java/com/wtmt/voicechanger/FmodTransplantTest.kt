@@ -128,10 +128,12 @@ class FmodTransplantTest {
 
         val origFadpcm0 = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 1000 }, 1, Fsb5Mode.FADPCM)
         val origFadpcm1 = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -1000 }, 1, Fsb5Mode.FADPCM)
+        val peakChunk0 = Fsb5ExtraChunk(13, byteArrayOf(0x00, 0x28, 0xA7.toByte(), 0x3E))
+        val peakChunk1 = Fsb5ExtraChunk(13, byteArrayOf(0x00, 0xFA.toByte(), 0x07, 0x3F))
         val mobBlock0 = FmodBankRepacker.buildFsb5Bytes(
             samples = listOf(
-                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 256, null, null, origFadpcm0),
-                FmodBankRepacker.BuiltSample("gunner_reload_1", 44100, 1, 256, null, null, origFadpcm1)
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 256, null, null, origFadpcm0, listOf(peakChunk0)),
+                FmodBankRepacker.BuiltSample("gunner_reload_1", 44100, 1, 256, null, null, origFadpcm1, listOf(peakChunk1))
             ),
             mode = Fsb5Mode.FADPCM,
             version = 1
@@ -144,9 +146,10 @@ class FmodTransplantTest {
             mode = Fsb5Mode.VORBIS,
             version = 1
         )
+        // Stereo 48kHz Vorbis source with non-256 frame count (like SEROKOV click: ch=2, num_s=12474 -> mobile ch=1)
         val srcVorbisBlock = FmodBankRepacker.buildFsb5Bytes(
             samples = listOf(
-                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 512, null, null, ByteArray(128) { 0x55 })
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 48000, 2, 300, null, null, ByteArray(128) { 0x55 })
             ),
             mode = Fsb5Mode.VORBIS,
             version = 1
@@ -161,6 +164,7 @@ class FmodTransplantTest {
         val outputFile = tempFolder.newFile("rebuilt_base.assets.bank")
 
         val parsedMob = FmodBankParser.parse(mobileFile).getOrThrow()
+        assertEquals(2, parsedMob.chunks.count { it.fourCC == "SND " })
         assertEquals(2, parsedMob.fsb5Blocks.size)
         assertFalse(parsedMob.hasCorruptedSndh)
         assertNull(FmodBankParser.inspectHeaderSndhCorruption(mobileFile.readBytes(), mobileFile.length()))
@@ -168,7 +172,8 @@ class FmodTransplantTest {
         val mockDecoderFactory: () -> SampleDecoderSession = {
             object : SampleDecoderSession {
                 override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio {
-                    return DecodedAudio(ShortArray(512) { (it * 30).toShort() }, 44100, 1)
+                    // 300 stereo frames at 48kHz -> resampled to ~275 mono frames at 44.1kHz -> aligned to 512 FADPCM frames
+                    return DecodedAudio(ShortArray(300 * 2) { (it * 30).toShort() }, 48000, 2)
                 }
                 override fun close() {}
             }
@@ -187,15 +192,25 @@ class FmodTransplantTest {
 
         val outInfo = FmodBankParser.parse(outputFile).getOrThrow()
         assertFalse(outInfo.hasCorruptedSndh)
+        assertEquals(2, outInfo.chunks.count { it.fourCC == "SND " })
         assertEquals(2, outInfo.fsb5Blocks.size)
-        assertEquals(Fsb5Mode.FADPCM, outInfo.fsb5Blocks[0].mode)
-        assertEquals(Fsb5Mode.VORBIS, outInfo.fsb5Blocks[1].mode)
-        assertEquals(outInfo.fsb5Blocks[0].fileOffset, outInfo.sndhEntries[0].offset)
-        assertEquals(outInfo.fsb5Blocks[1].fileOffset, outInfo.sndhEntries[1].offset)
-        assertEquals(512L, outInfo.fsb5Blocks[0].samples[0].numSamples)
+        val b0 = outInfo.fsb5Blocks[0]
+        val b1 = outInfo.fsb5Blocks[1]
+        assertEquals(Fsb5Mode.FADPCM, b0.mode)
+        assertEquals(Fsb5Mode.VORBIS, b1.mode)
+        assertEquals(0L, b0.fileOffset % 32L)
+        assertEquals(0L, b1.fileOffset % 32L)
+        assertEquals(0L, (b0.baseHeaderSize + b0.sampleHeaderSize + b0.nameTableSize) % 32L)
+        assertEquals(b0.fileOffset, outInfo.sndhEntries[0].offset)
+        assertEquals(b1.fileOffset, outInfo.sndhEntries[1].offset)
+        assertEquals(44100, b0.samples[0].sampleRate)
+        assertEquals(1, b0.samples[0].channels)
+        assertEquals(0L, b0.samples[0].numSamples % 256L)
+        assertEquals(512L, b0.samples[0].numSamples)
+        assertTrue(b0.samples[0].rawExtraChunks.any { it.type == 13 })
         assertArrayEquals(
             block1Payload,
-            FmodBankParser.extractSampleRawBytes(outputFile, outInfo.fsb5Blocks[1], outInfo.fsb5Blocks[1].samples[0]).getOrThrow()
+            FmodBankParser.extractSampleRawBytes(outputFile, b1, b1.samples[0]).getOrThrow()
         )
     }
 
@@ -268,20 +283,18 @@ class FmodTransplantTest {
         out.write(projBytes)
         if (projBytes.size % 2 != 0) out.write(0)
 
-        val sndPayloadStart = out.size() + 8
-        val sndBody = ByteArrayOutputStream()
         val absOffsets = IntArray(blocks.size)
         for (i in blocks.indices) {
-            val cur = sndPayloadStart + sndBody.size()
-            val pad = (32 - (cur % 32)) % 32
-            if (pad > 0) sndBody.write(ByteArray(pad))
-            absOffsets[i] = sndPayloadStart + sndBody.size()
-            sndBody.write(blocks[i])
+            val payloadStart = out.size() + 8
+            val pad = (32 - (payloadStart % 32)) % 32
+            absOffsets[i] = payloadStart + pad
+            val chunkSize = pad + blocks[i].size
+            out.write("SND ".toByteArray(Charsets.US_ASCII))
+            out.write(u32(chunkSize))
+            if (pad > 0) out.write(ByteArray(pad))
+            out.write(blocks[i])
+            if (chunkSize % 2 != 0) out.write(0)
         }
-        val sndBytes = sndBody.toByteArray()
-        out.write("SND ".toByteArray(Charsets.US_ASCII))
-        out.write(u32(sndBytes.size))
-        out.write(sndBytes)
 
         val full = out.toByteArray()
         val bb = ByteBuffer.wrap(full).order(ByteOrder.LITTLE_ENDIAN)

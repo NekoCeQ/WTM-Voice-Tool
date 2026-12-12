@@ -488,10 +488,21 @@ class PcVoicePackAdapter(
                             zeroMatchSkippedBanks++
                         }
                     } else {
+                        if (item.bankInfo?.hasCorruptedSndh == true) {
+                            val errMsg = transplantRes.exceptionOrNull()?.message ?: "重铸失败"
+                            throw IllegalStateException(
+                                "${target.substringAfterLast('/')} 结构已损坏且重铸失败（$errMsg），已拦截直接复制，避免游戏爆音"
+                            )
+                        }
                         // Fallback only if template itself could not be parsed as FMOD FSB5
                         rawCopiedBanks++
                     }
                 } else {
+                    if (item.bankInfo?.hasCorruptedSndh == true) {
+                        throw IllegalStateException(
+                            "未读取到手游原版 ${target.substringAfterLast('/')} 模板，已拦截直接复制损坏文件（请确认存储权限已就绪）"
+                        )
+                    }
                     rawCopiedBanks++
                 }
 

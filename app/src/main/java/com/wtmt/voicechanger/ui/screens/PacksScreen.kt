@@ -75,12 +75,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
@@ -895,10 +900,23 @@ fun PacksScreen(
 
     // 5. Inspect Pack Files BottomSheet
     inspectingPack?.let { pack ->
+        val blockSheetNestedScroll = remember {
+            object : NestedScrollConnection {
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset = available
+
+                override suspend fun onPostFling(
+                    consumed: Velocity,
+                    available: Velocity
+                ): Velocity = available
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = { inspectingPack = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            sheetGesturesEnabled = false,
             dragHandle = null,
             containerColor = WtmColors.SurfaceElevated,
             shape = ObsidianShapes.SheetTop
@@ -940,7 +958,8 @@ fun PacksScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 460.dp),
+                        .heightIn(min = 180.dp, max = 460.dp)
+                        .nestedScroll(blockSheetNestedScroll),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(pack.files) { pf ->

@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
+import com.wtmt.voicechanger.data.PackContentDetector
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackFile
@@ -99,6 +100,7 @@ import com.wtmt.voicechanger.ui.SmartZipPrompt
 import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
+import com.wtmt.voicechanger.ui.components.PackCategoryIndicatorRow
 import com.wtmt.voicechanger.ui.components.PulsingStatusDot
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.SheetActionRow
@@ -685,7 +687,7 @@ fun PacksScreen(
                         HorizontalDivider(color = WtmColors.BorderSubtle)
                         FirstLaunchStepLine(
                             step = "2",
-                            title = "轻点边缘悬浮窗「进大厅后点我替换」",
+                            title = "轻点边缘悬浮窗「替换语音」",
                             detail = "悬浮按钮贴在屏幕左/右边缘（可自由拖动）；若未开悬浮窗，可下拉通知栏点击「立即替换语音」。"
                         )
                         HorizontalDivider(color = WtmColors.BorderSubtle)
@@ -723,6 +725,9 @@ fun PacksScreen(
         val menuLangBadge = remember(pack.id, pack.files) {
             PcVoicePackAdapter.formatPackLanguagesBadge(pack.files.map { it.relativePath })
         }
+        val menuCategories = remember(pack.id, pack.files) {
+            PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+        }
         val menuNeedsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
         val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
 
@@ -756,6 +761,8 @@ fun PacksScreen(
                         fontSize = 12.sp,
                         color = WtmColors.TextSecondary
                     )
+                    Spacer(Modifier.height(6.dp))
+                    PackCategoryIndicatorRow(categories = menuCategories)
                 }
                 if (menuNeedsReAdapt) {
                     Column(
@@ -1154,45 +1161,43 @@ private fun LauncherHeroCard(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(13.dp)
             ) {
-                // Top telemetry strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StatusPill(
-                        text = if (storageOverview.isReady) {
-                            "${storageOverview.selectedMode.shortLabel} 已就绪"
-                        } else {
-                            "${storageOverview.selectedMode.shortLabel} 权限不可用"
-                        },
-                        color = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
-                    )
-                    if (isActiveNow) {
-                        StatusPill(
-                            text = "已替换生效",
-                            color = WtmColors.SignalGreen
-                        )
-                    } else if (storageOverview.isReady) {
-                        StatusPill(
-                            text = "当前为原版语音",
-                            color = WtmColors.TextMuted
-                        )
-                    }
-                    if (backupManifest.entries.isNotEmpty()) {
-                        StatusPill(
-                            text = "已备份 ${backupManifest.entries.size} 原版",
-                            color = WtmColors.ElectricCyan
-                        )
-                    }
-                    if (selectedNeedsReAdapt) {
-                        Box(modifier = Modifier.clickable(onClick = onOpenSelectedPackMenu)) {
+                // Top telemetry strip (permission status already shown in top-right app bar)
+                val showTopPills = isActiveNow ||
+                    storageOverview.isReady ||
+                    backupManifest.entries.isNotEmpty() ||
+                    selectedNeedsReAdapt
+                if (showTopPills) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isActiveNow) {
                             StatusPill(
-                                text = "建议重新适配",
-                                color = amberColor
+                                text = "已替换生效",
+                                color = WtmColors.SignalGreen
                             )
+                        } else if (storageOverview.isReady) {
+                            StatusPill(
+                                text = "当前为原版语音",
+                                color = WtmColors.TextMuted
+                            )
+                        }
+                        if (backupManifest.entries.isNotEmpty()) {
+                            StatusPill(
+                                text = "已备份 ${backupManifest.entries.size} 原版",
+                                color = WtmColors.ElectricCyan
+                            )
+                        }
+                        if (selectedNeedsReAdapt) {
+                            Box(modifier = Modifier.clickable(onClick = onOpenSelectedPackMenu)) {
+                                StatusPill(
+                                    text = "建议重新适配",
+                                    color = amberColor
+                                )
+                            }
                         }
                     }
                 }
@@ -1449,6 +1454,9 @@ private fun SelectableVoicePackRow(
     val languageBadge = remember(pack.id, pack.files) {
         PcVoicePackAdapter.formatPackLanguagesBadge(pack.files.map { it.relativePath })
     }
+    val packCategories = remember(pack.id, pack.files) {
+        PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+    }
     val needsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
     val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
 
@@ -1512,6 +1520,7 @@ private fun SelectableVoicePackRow(
                         StatusPill(text = "建议重新适配", color = amberColor)
                     }
                 }
+                PackCategoryIndicatorRow(categories = packCategories)
                 Text(
                     text = "${pack.files.size} 文件 · ${formatFileSize(pack.totalSize)}" +
                         if (pack.description.isNotBlank()) " · ${pack.description}" else "",
@@ -2207,7 +2216,7 @@ private fun QuickStartChecklistCard(
                     HorizontalDivider(color = WtmColors.BorderSubtle)
                     ChecklistStepRow(
                         title = "4. 启动进入游戏主大厅再点悬浮窗替换",
-                        subtitle = "配完前三步后点上方「安全启动」→ 等进入车库主大厅 → 点边缘「进大厅后点我替换」变绿即生效",
+                        subtitle = "配完前三步后点上方「安全启动」→ 等进入车库主大厅 → 点边缘「替换语音」变绿即生效",
                         done = false,
                         actionText = "看指引",
                         onClick = onOpenGuide

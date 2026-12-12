@@ -18,6 +18,7 @@ import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.GameSoundItem
+import com.wtmt.voicechanger.data.PackContentDetector
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.PcPackHint
 import com.wtmt.voicechanger.data.ThemeAccent
@@ -640,7 +641,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _busyTask.value = null
             res.onSuccess { pack ->
                 configStore.update { it.copy(selectedPackId = pack.id) }
-                toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
+                val catHint = PackContentDetector.formatSummary(
+                    PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+                )?.let { " · 包含：$it" }.orEmpty()
+                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
             }
@@ -657,7 +661,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _busyTask.value = null
             res.onSuccess { pack ->
                 configStore.update { it.copy(selectedPackId = pack.id) }
-                toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
+                val catHint = PackContentDetector.formatSummary(
+                    PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+                )?.let { " · 包含：$it" }.orEmpty()
+                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
             }
@@ -673,7 +680,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _busyTask.value = null
             res.onSuccess { pack ->
                 configStore.update { it.copy(selectedPackId = pack.id) }
-                toast("已导入「${pack.name}」(${pack.files.size} 个文件)")
+                val catHint = PackContentDetector.formatSummary(
+                    PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+                )?.let { " · 包含：$it" }.orEmpty()
+                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
             }

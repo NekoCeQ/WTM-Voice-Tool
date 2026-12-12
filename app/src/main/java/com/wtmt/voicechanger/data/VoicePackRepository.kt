@@ -1067,41 +1067,32 @@ class VoicePackRepository(
          * Strips common wrapper prefixes (e.g. MyPack/sound/mod/foo.bank -> foo.bank)
          * so extracted voice packs align cleanly with /files/sound/.
          */
+        /**
+         * War Thunder Mobile stores all `.bank` / `.fsb` assets flat inside `/files/sound/`.
+         * Regardless of arbitrary wrapper or category folders inside a ZIP or local directory
+         * (e.g. `主包/`, `副包/`, `sound/mod/`, nested version folders), flatten directly to bare
+         * filenames and resolve any case-insensitive duplicates by preferring the larger file.
+         */
         fun normalizeRelativePaths(items: List<Pair<String, File>>): Map<String, File> {
             if (items.isEmpty()) return emptyMap()
-            val cleaned = items.map { (p, f) -> p.replace('\\', '/').trim('/') to f }
 
-            // First strip any ".../sound/mod/" or ".../sound/" or "mod/" prefix
-            val strippedSound = cleaned.map { (path, file) ->
-                val lower = path.lowercase()
-                val newPath = when {
-                    lower.contains("/sound/mod/") -> path.substring(lower.indexOf("/sound/mod/") + "/sound/mod/".length)
-                    lower.startsWith("sound/mod/") -> path.substring("sound/mod/".length)
-                    lower.contains("/sound/") -> path.substring(lower.indexOf("/sound/") + "/sound/".length)
-                    lower.startsWith("sound/") -> path.substring("sound/".length)
-                    lower.startsWith("mod/") -> path.substring("mod/".length)
-                    else -> path
+            val byLowerName = linkedMapOf<String, Pair<String, File>>()
+            for ((rawPath, file) in items) {
+                val baseName = rawPath.replace('\\', '/')
+                    .trim('/')
+                    .substringAfterLast('/')
+                    .ifBlank { file.name }
+                if (baseName.isBlank()) continue
+                val key = baseName.lowercase()
+                val existing = byLowerName[key]
+                if (existing == null || file.length() > existing.second.length()) {
+                    byLowerName[key] = baseName to file
                 }
-                newPath to file
-            }
-
-            // If every path still shares a single top-level directory, strip that common wrapper folder
-            val allHaveSlash = strippedSound.all { it.first.contains('/') }
-            val finalPairs = if (allHaveSlash) {
-                val firstSeg = strippedSound.first().first.substringBefore('/')
-                if (strippedSound.all { it.first.startsWith("$firstSeg/") }) {
-                    strippedSound.map { (p, f) -> p.removePrefix("$firstSeg/") to f }
-                } else {
-                    strippedSound
-                }
-            } else {
-                strippedSound
             }
 
             val result = linkedMapOf<String, File>()
-            for ((rel, file) in finalPairs) {
-                val safeRel = rel.trimStart('/').ifBlank { file.name }
-                result[safeRel] = file
+            for ((baseName, file) in byLowerName.values) {
+                result[baseName] = file
             }
             return result
         }

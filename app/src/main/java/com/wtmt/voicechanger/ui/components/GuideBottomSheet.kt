@@ -89,7 +89,7 @@ fun QuickGuideBottomSheet(
             ),
             GuideStepSpec(
                 number = "5",
-                title = "在游戏主大厅轻点边缘「进大厅后点我替换」",
+                title = "在游戏主大厅轻点边缘「替换语音」",
                 description = "看到车库/主大厅界面后，轻点屏幕左/右边缘的悬浮胶囊。按钮变绿显示「替换成功」并在 2 秒后自动隐藏，说明语音包已生效。请同时确认游戏设置里的成员组国籍已设为语音包覆盖的对应语言（如德语 _de 改德语成员组、中文 _zh 改中文成员组），声音选「默认男声 1」。",
                 highlight = true
             )
@@ -196,7 +196,7 @@ fun QuickGuideBottomSheet(
                             color = WtmColors.TextPrimary
                         )
                         Text(
-                            text = "点击「安全启动」并不会立刻替换语音，而是先原版过校验；请务必等进入游戏车库/主大厅后再点击屏幕边缘的「进大厅后点我替换」按钮。",
+                            text = "点击「安全启动」并不会立刻替换语音，而是先原版过校验；请务必等进入游戏车库/主大厅后再点击屏幕边缘的「替换语音」按钮。",
                             fontSize = 11.5.sp,
                             lineHeight = 16.5.sp,
                             color = WtmColors.TextSecondary

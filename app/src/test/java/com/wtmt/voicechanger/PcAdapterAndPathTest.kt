@@ -4,6 +4,8 @@ import com.wtmt.voicechanger.adapter.BankMappingItem
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
+import com.wtmt.voicechanger.data.PackContentCategory
+import com.wtmt.voicechanger.data.PackContentDetector
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackRepository
@@ -105,6 +107,30 @@ class PcAdapterAndPathTest {
             setOf("crew_dialogs_ground_zh.assets.bank", "crew_dialogs_naval_zh.assets.bank"),
             normalized.keys
         )
+
+        // Arbitrary nested folders (e.g. 主包/副包/deep/nested) are flattened directly to bare bank filenames
+        val tmpDir = kotlin.io.path.createTempDirectory("wtm_norm_test").toFile()
+        try {
+            val fBase = File(tmpDir, "base.bank").apply { writeBytes(ByteArray(2048)) }
+            val fTanks = File(tmpDir, "tanks.bank").apply { writeBytes(ByteArray(1024)) }
+            val fMobile = File(tmpDir, "mobile.bank").apply { writeBytes(ByteArray(4096)) }
+            val fStubDup = File(tmpDir, "dup_small.bank").apply { writeBytes(ByteArray(64)) }
+            val flattened = VoicePackRepository.normalizeRelativePaths(
+                listOf(
+                    "SEROKOV/主包/mobile_base.assets.bank" to fBase,
+                    "SEROKOV/副包/mobile_tanks.assets.bank" to fTanks,
+                    "任意目录/深层/mobile.assets.bank" to fMobile,
+                    "其他目录/mobile_base.assets.bank" to fStubDup
+                )
+            )
+            assertEquals(
+                setOf("mobile_base.assets.bank", "mobile_tanks.assets.bank", "mobile.assets.bank"),
+                flattened.keys
+            )
+            assertEquals(fBase, flattened["mobile_base.assets.bank"])
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 
     @Test
@@ -447,5 +473,33 @@ class PcAdapterAndPathTest {
         )
         assertFalse(mobilePack.needsReAdaptPrompt(1))
         assertFalse(mobilePack.needsReAdaptPrompt(2))
+    }
+
+    @Test
+    fun detectsPackContentCategoriesForGroundAirNavalAndCannon() {
+        val serokov = PackContentDetector.detectFromPaths(
+            listOf("mobile_base.assets.bank", "mobile_tanks.assets.bank", "mobile.assets.bank")
+        )
+        assertEquals(setOf(PackContentCategory.CANNON), serokov)
+        assertEquals("炮声", PackContentDetector.formatSummary(serokov))
+
+        val triService = PackContentDetector.detectFromPaths(
+            listOf(
+                "_crew_dialogs_ground_new_zh.assets.bank",
+                "_crew_dialogs_common_zh.assets.bank",
+                "_crew_dialogs_naval_new_en.assets.bank"
+            )
+        )
+        assertEquals(
+            setOf(PackContentCategory.GROUND, PackContentCategory.AIR, PackContentCategory.NAVAL),
+            triService
+        )
+        assertEquals("陆战/空战/海战", PackContentDetector.formatSummary(triService))
+
+        val groundAndCannon = PackContentDetector.detectFromPaths(
+            listOf("_crew_dialogs_ground_new_de.assets.bank", "mobile_tanks_88mm_kwk36.assets.bank")
+        )
+        assertEquals(setOf(PackContentCategory.GROUND, PackContentCategory.CANNON), groundAndCannon)
+        assertEquals("陆战/炮声", PackContentDetector.formatSummary(groundAndCannon))
     }
 }

@@ -56,9 +56,11 @@ import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcAdaptSession
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
+import com.wtmt.voicechanger.data.PackContentDetector
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
+import com.wtmt.voicechanger.ui.components.PackCategoryIndicatorRow
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
@@ -286,6 +288,34 @@ fun PcAdapterScreen(
 
                         val coveredSummary = remember(session.items) {
                             PcVoicePackAdapter.summarizeCoveredLanguages(session.items)
+                        }
+                        val detectedCategories = remember(session.items) {
+                            val activePaths = session.items
+                                .filter { it.enabled }
+                                .flatMap { listOf(it.targetRelativePath, it.sourceRelativePath) }
+                                .filter { it.isNotBlank() }
+                            PackContentDetector.detectFromPaths(activePaths)
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "识别到语音/音效模块",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WtmColors.TextPrimary
+                                )
+                                Text(
+                                    text = PackContentDetector.formatSummary(detectedCategories) ?: "未命中",
+                                    fontSize = 11.sp,
+                                    color = WtmColors.TextSecondary
+                                )
+                            }
+                            PackCategoryIndicatorRow(categories = detectedCategories)
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

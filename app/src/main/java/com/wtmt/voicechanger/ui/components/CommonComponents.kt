@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wtmt.voicechanger.data.PackContentCategory
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.wtmt.voicechanger.ui.BusyTask
@@ -796,6 +797,69 @@ fun BusyOverlayDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Compact 4-mode indicator strip (陆战 / 空战 / 海战 / 炮声).
+ * Matched categories light up in distinct accent colors; unmatched ones remain dim.
+ */
+@Composable
+fun PackCategoryIndicatorRow(
+    categories: Set<PackContentCategory>,
+    modifier: Modifier = Modifier
+) {
+    val isLight = WtmColors.IsLight
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        PackContentCategory.entries.forEach { cat ->
+            val lit = cat in categories
+            val activeColor = when (cat) {
+                PackContentCategory.GROUND -> WtmColors.SignalGreen
+                PackContentCategory.AIR -> WtmColors.ElectricCyan
+                PackContentCategory.NAVAL -> WtmColors.PurpleTag
+                PackContentCategory.CANNON -> if (isLight) Color(0xFFD97706) else Color(0xFFF59E0B)
+            }
+            val bgColor = if (lit) {
+                activeColor.copy(alpha = if (isLight) 0.14f else 0.18f)
+            } else {
+                if (isLight) Color(0x0A0F172A) else Color(0x0DFFFFFF)
+            }
+            val borderColor = if (lit) {
+                activeColor.copy(alpha = if (isLight) 0.48f else 0.58f)
+            } else {
+                WtmColors.BorderSubtle
+            }
+            val textColor = if (lit) activeColor else WtmColors.TextMuted.copy(alpha = 0.55f)
+
+            Row(
+                modifier = Modifier
+                    .clip(ObsidianShapes.Pill)
+                    .background(bgColor)
+                    .border(0.75.dp, borderColor, ObsidianShapes.Pill)
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (lit) activeColor else WtmColors.TextMuted.copy(alpha = 0.30f))
+                )
+                Text(
+                    text = cat.label,
+                    fontSize = 10.sp,
+                    fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+                    color = textColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

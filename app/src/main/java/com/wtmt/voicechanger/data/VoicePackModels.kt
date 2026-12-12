@@ -10,6 +10,64 @@ enum class PackSourceType(val label: String) {
     CUSTOM_STUDIO("自制工坊")
 }
 
+enum class PackContentCategory(val label: String) {
+    GROUND("陆战"),
+    AIR("空战"),
+    NAVAL("海战"),
+    CANNON("炮声")
+}
+
+object PackContentDetector {
+    fun detectFromPaths(relativePaths: Collection<String>): Set<PackContentCategory> {
+        if (relativePaths.isEmpty()) return emptySet()
+        val found = linkedSetOf<PackContentCategory>()
+        for (raw in relativePaths) {
+            val base = raw.replace('\\', '/').substringAfterLast('/').lowercase()
+            if (base.isBlank()) continue
+
+            if (base.contains("crew_dialogs_ground") || base.contains("crew_dialog_ground")) {
+                found.add(PackContentCategory.GROUND)
+            }
+            if (base.contains("crew_dialogs_common") ||
+                base.contains("crew_dialog_common") ||
+                base.contains("dialogs_wopl") ||
+                base.startsWith("aircraft_") ||
+                base.startsWith("_aircraft_")
+            ) {
+                found.add(PackContentCategory.AIR)
+            }
+            if (base.contains("crew_dialogs_naval") ||
+                base.contains("crew_dialog_naval") ||
+                base.startsWith("mobile_ships") ||
+                base.startsWith("ships_") ||
+                base.startsWith("_ships_")
+            ) {
+                found.add(PackContentCategory.NAVAL)
+            }
+            if (base.startsWith("mobile_base.") ||
+                base.startsWith("mobile_tanks") ||
+                base == "mobile.assets.bank" ||
+                base == "mobile.bank" ||
+                base.contains("weapons") ||
+                base.contains("cannon") ||
+                base.contains("explosion") ||
+                base.contains("aircraft_guns") ||
+                base.contains("tanks_effects")
+            ) {
+                found.add(PackContentCategory.CANNON)
+            }
+        }
+        return PackContentCategory.entries.filter { it in found }.toSet()
+    }
+
+    fun formatSummary(categories: Set<PackContentCategory>): String? {
+        if (categories.isEmpty()) return null
+        return PackContentCategory.entries
+            .filter { it in categories }
+            .joinToString("/") { it.label }
+    }
+}
+
 @Serializable
 data class VoicePackFile(
     val relativePath: String,

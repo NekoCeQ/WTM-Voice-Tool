@@ -113,21 +113,24 @@ data class FmodBankInfo(
     val sndhMode: SndhOffsetMode,
     val sndhHeaderValue: Int?,
     val sndhEntries: List<SndhEntry>,
-    val fsb5Blocks: List<Fsb5ContainerInfo>
+    val fsb5Blocks: List<Fsb5ContainerInfo>,
+    val sndhCorruptionReason: String? = null
 ) {
     val totalSubsounds: Int get() = fsb5Blocks.sumOf { it.samples.size }
     val primaryMode: Fsb5Mode? get() = fsb5Blocks.firstOrNull()?.mode
     val isValidFmodFile: Boolean get() = isRiffFev || fsb5Blocks.isNotEmpty()
+    val hasCorruptedSndh: Boolean get() = !sndhCorruptionReason.isNullOrBlank()
 
     fun summaryLine(): String {
         if (!isValidFmodFile) return "非 FMOD Bank 文件"
         val ver = fmodVersion?.let { "FEV v$it" } ?: "FSB5"
         val mode = primaryMode?.label ?: "仅事件元数据"
-        return if (totalSubsounds > 0) {
+        val base = if (totalSubsounds > 0) {
             "$ver · $mode · $totalSubsounds 条音频"
         } else {
             "$ver · $mode"
         }
+        return if (hasCorruptedSndh) "$base · 偏移表损坏(可能炸麦)" else base
     }
 }
 

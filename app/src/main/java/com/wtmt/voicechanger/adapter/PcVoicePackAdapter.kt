@@ -406,7 +406,12 @@ class PcVoicePackAdapter(
 
             val boostedDir = File(session.stagingDir, "boosted").apply { mkdirs() }
             val boostActive = session.volumeBoost.isActive
-            val vorbisDecoderFactory: (() -> SampleDecoderSession)? = if (boostActive) {
+            val hasVorbisSource = enabledItems.any { item ->
+                item.bankInfo?.fsb5Blocks?.any { it.mode == com.wtmt.voicechanger.fmod.Fsb5Mode.VORBIS } == true
+            } || session.eventOverrides?.assetsBankInfo?.fsb5Blocks?.any {
+                it.mode == com.wtmt.voicechanger.fmod.Fsb5Mode.VORBIS
+            } == true
+            val vorbisDecoderFactory: (() -> SampleDecoderSession)? = if (boostActive || hasVorbisSource) {
                 FsbVorbisRebuilder.ensureLoaded(context)
                 val factory: () -> SampleDecoderSession = { FsbVorbisBatchDecoder() }
                 factory
@@ -461,6 +466,8 @@ class PcVoicePackAdapter(
                         pcSourceFile = item.sourceFile,
                         outputFile = outBank,
                         eventOverrides = applicableOverrides,
+                        externalSampleDecoderFactory = vorbisDecoderFactory,
+                        isCancelled = isCancelled,
                         onProgress = { subP, subMsg ->
                             onProgress(baseP + transplantSpan * subP, subMsg)
                         }

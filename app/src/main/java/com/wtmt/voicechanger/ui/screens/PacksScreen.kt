@@ -527,22 +527,34 @@ fun PacksScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = WtmColors.ElectricCyan)
+                    Icon(
+                        imageVector = if (prompt.hint.hasCorruptedBank) Icons.Rounded.Warning else Icons.Rounded.AutoFixHigh,
+                        contentDescription = null,
+                        tint = if (prompt.hint.hasCorruptedBank) WtmColors.AlertCrimson else WtmColors.ElectricCyan
+                    )
                     Text(
-                        text = "检测到 PC 端游语音包特征",
+                        text = if (prompt.hint.hasCorruptedBank) {
+                            "检测到旧版或偏移损坏的 Bank"
+                        } else {
+                            "检测到 PC 端游语音包特征"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
+                        color = if (prompt.hint.hasCorruptedBank) WtmColors.AlertCrimson else WtmColors.TextPrimary
                     )
                 }
                 Text(
-                    text = "压缩包「${prompt.hint.displayName}」共包含 ${prompt.hint.bankCount} 个 Bank，且${prompt.hint.reason}。建议进入「PC 适配」自动读取手机原版模板进行无损音轨移植，确保游戏内正常发声。",
+                    text = if (prompt.hint.hasCorruptedBank) {
+                        "压缩包「${prompt.hint.displayName}」共包含 ${prompt.hint.bankCount} 个 Bank，${prompt.hint.reason}。强烈建议进入「PC 适配」以你手机当前最新版原版音频为模板自动重铸音轨并修复偏移表，防止进游戏炸麦或闪退。"
+                    } else {
+                        "压缩包「${prompt.hint.displayName}」共包含 ${prompt.hint.bankCount} 个 Bank，且${prompt.hint.reason}。建议进入「PC 适配」自动读取手机原版模板进行无损音轨移植，确保游戏内正常发声。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = WtmColors.TextSecondary,
                     lineHeight = 19.sp
                 )
                 ObsidianGradientButton(
-                    text = "进入 PC 无损适配（推荐）",
+                    text = if (prompt.hint.hasCorruptedBank) "进入适配重铸修复（强烈推荐）" else "进入 PC 无损适配（推荐）",
                     icon = Icons.Rounded.AutoFixHigh,
                     onClick = onAcceptSmartZipAsPc,
                     modifier = Modifier.fillMaxWidth()
@@ -554,7 +566,10 @@ fun PacksScreen(
                         .height(46.dp),
                     shape = ObsidianShapes.ButtonPrimary
                 ) {
-                    Text("按普通手游包直接导入", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (prompt.hint.hasCorruptedBank) "忽略警告，按普通包直接导入" else "按普通手游包直接导入",
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -980,7 +995,7 @@ fun PacksScreen(
                                 Text(
                                     text = "${formatFileSize(pf.size)} · ${pf.fmodSummary}",
                                     fontSize = 11.5.sp,
-                                    color = WtmColors.TextSecondary
+                                    color = if (pf.fmodSummary.contains("损坏")) WtmColors.AlertCrimson else WtmColors.TextSecondary
                                 )
                                 if (pf.isFmodValid) {
                                     TextButton(

@@ -183,6 +183,14 @@ object FmodBankParser {
             fsbBlocks.addAll(found)
         }
 
+        val sndhCorruptionReason = validateSndhIntegrity(
+            sndhEntries = sndhEntries,
+            sndhMode = sndhMode,
+            sndDataOffset = sndChunk?.dataOffset ?: 0L,
+            fileSize = fileSize,
+            parsedBlockCount = fsbBlocks.size
+        )
+
         return FmodBankInfo(
             fileName = fileName,
             fileSize = fileSize,
@@ -194,8 +202,127 @@ object FmodBankParser {
             sndhMode = sndhMode,
             sndhHeaderValue = sndhHeaderVal,
             sndhEntries = sndhEntries,
-            fsb5Blocks = fsbBlocks
+            fsb5Blocks = fsbBlocks,
+            sndhCorruptionReason = sndhCorruptionReason
         )
+    }
+
+    /**
+     * Fast prefix-only SNDH integrity check (reads only the first <= 256 KB of a `.bank` stream,
+     * e.g. while scanning a ZIP without decompressing 60 MB audio payloads).
+     * Returns a non-null Chinese corruption reason if SNDH declares out-of-bounds or overlapping blocks.
+     */
+    fun inspectHeaderSndhCorruption(prefixBytes: ByteArray, declaredFileSize: Long): String? {
+        if (prefixBytes.size < 20) return null
+        if (String(prefixBytes, 0, 4, Charsets.US_ASCII) != "RIFF") return null
+        val riffSize = readU32Le(prefixBytes, 4)
+        val effectiveFileSize = when {
+            declaredFileSize > 0L -> declaredFileSize
+            riffSize > 0L -> riffSize + 8L
+            else -> prefixBytes.size.toLong()
+        }
+
+        // Scan top-level chunks (and nested LIST/PROJ) available inside prefixBytes
+        var sndDataOffset: Long? = null
+        var sndhDataOffset: Int? = null
+        var sndhDataSize: Int = 0
+
+        fun scanChunks(start: Int, end: Int, depth: Int) {
+            var pos = start
+            while (pos + 8 <= end) {
+                val cid = String(prefixBytes, pos, 4, Charsets.US_ASCII)
+                val csz = readU32Le(prefixBytes, pos + 4)
+                val dataOff = pos + 8
+                if (cid == "SND ") {
+                    sndDataOffset = dataOff.toLong()
+                    return
+                }
+                if (cid == "SNDH" && csz >= 12L && dataOff + csz <= prefixBytes.size) {
+                    sndhDataOffset = dataOff
+                    sndhDataSize = csz.toInt()
+                } else if (cid == "LIST" && depth < 4 && dataOff + 4 <= end) {
+                    val subEnd = minOf(end.toLong(), dataOff.toLong() + csz).toInt()
+                    scanChunks(dataOff + 4, subEnd, depth + 1)
+                }
+                val padded = if ((csz and 1L) != 0L) csz + 1L else csz
+                val next = dataOff.toLong() + padded
+                if (next <= pos || next > end) break
+                pos = next.toInt()
+            }
+        }
+        scanChunks(12, prefixBytes.size, 0)
+
+        val sOff = sndhDataOffset ?: return null
+        if (sndhDataSize < 12) return null
+        val entries = mutableListOf<SndhEntry>()
+        var p = sOff + 4
+        while (p + 8 <= sOff + sndhDataSize) {
+            val off = readU32Le(prefixBytes, p)
+            val sz = readU32Le(prefixBytes, p + 4)
+            if (sz > 0L) entries.add(SndhEntry(off, sz))
+            p += 8
+        }
+        if (entries.isEmpty()) return null
+
+        fun hasFsb5Magic(offset: Long): Boolean {
+            if (offset < 0L || offset + 4 > prefixBytes.size) return false
+            val i = offset.toInt()
+            return prefixBytes[i] == 'F'.code.toByte() &&
+                prefixBytes[i + 1] == 'S'.code.toByte() &&
+                prefixBytes[i + 2] == 'B'.code.toByte() &&
+                prefixBytes[i + 3] == '5'.code.toByte()
+        }
+
+        val first = entries.first()
+        val sndOff = sndDataOffset ?: 0L
+        val mode = when {
+            hasFsb5Magic(first.offset) -> SndhOffsetMode.ABSOLUTE_FILE
+            sndDataOffset != null && hasFsb5Magic(sndOff + first.offset) -> SndhOffsetMode.RELATIVE_TO_SND
+            else -> SndhOffsetMode.ABSOLUTE_FILE
+        }
+        return validateSndhIntegrity(
+            sndhEntries = entries,
+            sndhMode = mode,
+            sndDataOffset = sndOff,
+            fileSize = effectiveFileSize,
+            parsedBlockCount = null
+        )
+    }
+
+    private fun validateSndhIntegrity(
+        sndhEntries: List<SndhEntry>,
+        sndhMode: SndhOffsetMode,
+        sndDataOffset: Long,
+        fileSize: Long,
+        parsedBlockCount: Int?
+    ): String? {
+        if (sndhEntries.isEmpty() || sndhMode == SndhOffsetMode.NONE) return null
+
+        val intervals = mutableListOf<Pair<Long, Long>>()
+        for ((idx, entry) in sndhEntries.withIndex()) {
+            val absOff = if (sndhMode == SndhOffsetMode.RELATIVE_TO_SND) {
+                sndDataOffset + entry.offset
+            } else {
+                entry.offset
+            }
+            val end = absOff + entry.size
+            if (absOff < 0L || end > fileSize) {
+                return "SNDH 第 ${idx + 1} 块偏移越界（指向文件末尾外）"
+            }
+            intervals.add(absOff to end)
+        }
+
+        val sorted = intervals.sortedBy { it.first }
+        for (i in 0 until sorted.size - 1) {
+            if (sorted[i].second > sorted[i + 1].first) {
+                return "SNDH 数据块偏移重叠（可能引发游戏炸麦）"
+            }
+        }
+
+        if (parsedBlockCount != null && parsedBlockCount < sndhEntries.size) {
+            return "SNDH 声明 ${sndhEntries.size} 个音频块但仅找到 $parsedBlockCount 个（缺失数据块）"
+        }
+        return null
     }
 
     /**

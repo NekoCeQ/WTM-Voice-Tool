@@ -650,12 +650,14 @@ class VoicePackRepository(
             var hasPcGroundNaming = false
             var hasMobileGroundNewNaming = false
             var hasMetadataBankStub = false
+            var corruptedBankInfo: String? = null
             var bankCount = 0
 
             val ins = context.contentResolver.openInputStream(uri)
                 ?: return@runCatching PcPackHint(displayName, isLikelyPcPack = false, reason = "")
             ins.use { raw ->
                 ZipInputStream(BufferedInputStream(raw)).use { zis ->
+                    val prefixBuf = ByteArray(256 * 1024)
                     while (true) {
                         val entry = zis.nextEntry ?: break
                         val norm = entry.name.replace('\\', '/').lowercase()
@@ -673,12 +675,29 @@ class VoicePackRepository(
                             if (!fileName.endsWith(".assets.bank") && entry.size in 1L..32_768L) {
                                 hasMetadataBankStub = true
                             }
+                            // Fast prefix-only SNDH integrity inspection on .assets.bank entries (catches broken/outdated mobile mods)
+                            if (corruptedBankInfo == null && fileName.endsWith(".assets.bank")) {
+                                var filled = 0
+                                while (filled < prefixBuf.size) {
+                                    val r = zis.read(prefixBuf, filled, prefixBuf.size - filled)
+                                    if (r <= 0) break
+                                    filled += r
+                                }
+                                if (filled >= 20) {
+                                    val slice = if (filled == prefixBuf.size) prefixBuf else prefixBuf.copyOf(filled)
+                                    val err = FmodBankParser.inspectHeaderSndhCorruption(slice, entry.size)
+                                    if (err != null) {
+                                        corruptedBankInfo = "$fileName（$err）"
+                                    }
+                                }
+                            }
                         }
                         zis.closeEntry()
                     }
                 }
             }
             val reasons = buildList {
+                if (corruptedBankInfo != null) add("检测到偏移表损坏或旧版结构文件 $corruptedBankInfo，直接替换可能导致游戏炸麦")
                 if (hasSoundModDir) add("包含 sound/mod 目录")
                 if (hasConfigBlk) add("包含端游 config.blk")
                 if (hasMasterBank) add("包含端游 masterbank")
@@ -689,7 +708,8 @@ class VoicePackRepository(
                 displayName = displayName,
                 isLikelyPcPack = bankCount > 0 && reasons.isNotEmpty(),
                 reason = reasons.joinToString("、"),
-                bankCount = bankCount
+                bankCount = bankCount,
+                hasCorruptedBank = corruptedBankInfo != null
             )
         }.getOrDefault(PcPackHint("voice_pack.zip", false, ""))
     }

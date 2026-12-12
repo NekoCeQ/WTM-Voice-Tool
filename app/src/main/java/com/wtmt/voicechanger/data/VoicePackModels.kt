@@ -177,5 +177,6 @@ data class PcPackHint(
     val displayName: String,
     val isLikelyPcPack: Boolean,
     val reason: String,
-    val bankCount: Int = 0
+    val bankCount: Int = 0,
+    val hasCorruptedBank: Boolean = false
 )

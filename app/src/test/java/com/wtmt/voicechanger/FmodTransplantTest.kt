@@ -1,13 +1,19 @@
 package com.wtmt.voicechanger
 
+import com.wtmt.voicechanger.fmod.DecodedAudio
 import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.fmod.FmodBankRepacker
 import com.wtmt.voicechanger.fmod.Fsb5ExtraChunk
 import com.wtmt.voicechanger.fmod.Fsb5Mode
+import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.fmod.FsbAudioCodec
+import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.SndhOffsetMode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -113,6 +119,180 @@ class FmodTransplantTest {
         val bnkiIndex = indexOfBytes(outBytes, "BNKI".toByteArray(Charsets.US_ASCII))
         assertTrue(bnkiIndex > 0)
         assertArrayEquals(mobileBnki, outBytes.copyOfRange(bnkiIndex + 8, bnkiIndex + 40))
+    }
+
+    @Test
+    fun `transplants Vorbis source into dual-block FADPCM+Vorbis mobile template and preserves block 2`() {
+        val mobileBnki = ByteArray(32) { (0xB0 + it).toByte() }
+        val srcBnki = ByteArray(32) { (0x20 + it).toByte() }
+
+        val origFadpcm0 = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 1000 }, 1, Fsb5Mode.FADPCM)
+        val origFadpcm1 = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -1000 }, 1, Fsb5Mode.FADPCM)
+        val mobBlock0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 256, null, null, origFadpcm0),
+                FmodBankRepacker.BuiltSample("gunner_reload_1", 44100, 1, 256, null, null, origFadpcm1)
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val block1Payload = ByteArray(96) { 0x44 }
+        val mobBlock1 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("ambient_wind_loop", 44100, 1, 12000, null, null, block1Payload)
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        val srcVorbisBlock = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 512, null, null, ByteArray(128) { 0x55 })
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+
+        val mobileFile = buildMultiBlockFmod202Bank(
+            tempFolder.newFile("mobile_base.assets.bank"),
+            mobileBnki,
+            listOf(mobBlock0, mobBlock1)
+        )
+        val srcFile = buildFmod202Bank(tempFolder.newFile("serokov_base.assets.bank"), srcBnki, srcVorbisBlock)
+        val outputFile = tempFolder.newFile("rebuilt_base.assets.bank")
+
+        val parsedMob = FmodBankParser.parse(mobileFile).getOrThrow()
+        assertEquals(2, parsedMob.fsb5Blocks.size)
+        assertFalse(parsedMob.hasCorruptedSndh)
+        assertNull(FmodBankParser.inspectHeaderSndhCorruption(mobileFile.readBytes(), mobileFile.length()))
+
+        val mockDecoderFactory: () -> SampleDecoderSession = {
+            object : SampleDecoderSession {
+                override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio {
+                    return DecodedAudio(ShortArray(512) { (it * 30).toShort() }, 44100, 1)
+                }
+                override fun close() {}
+            }
+        }
+
+        val res = FmodBankRepacker.transplantMatchingSamples(
+            mobileTemplateFile = mobileFile,
+            pcSourceFile = srcFile,
+            outputFile = outputFile,
+            externalSampleDecoderFactory = mockDecoderFactory
+        ).getOrThrow()
+
+        assertEquals(1, res.matchedCount)
+        assertEquals(1, res.preservedOriginalCount)
+        assertEquals(Fsb5Mode.FADPCM, res.codecMode)
+
+        val outInfo = FmodBankParser.parse(outputFile).getOrThrow()
+        assertFalse(outInfo.hasCorruptedSndh)
+        assertEquals(2, outInfo.fsb5Blocks.size)
+        assertEquals(Fsb5Mode.FADPCM, outInfo.fsb5Blocks[0].mode)
+        assertEquals(Fsb5Mode.VORBIS, outInfo.fsb5Blocks[1].mode)
+        assertEquals(outInfo.fsb5Blocks[0].fileOffset, outInfo.sndhEntries[0].offset)
+        assertEquals(outInfo.fsb5Blocks[1].fileOffset, outInfo.sndhEntries[1].offset)
+        assertEquals(512L, outInfo.fsb5Blocks[0].samples[0].numSamples)
+        assertArrayEquals(
+            block1Payload,
+            FmodBankParser.extractSampleRawBytes(outputFile, outInfo.fsb5Blocks[1], outInfo.fsb5Blocks[1].samples[0]).getOrThrow()
+        )
+    }
+
+    @Test
+    fun `detects out-of-bounds and overlapping SNDH corruption`() {
+        val bnki = ByteArray(32) { 0x33 }
+        val block0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(FmodBankRepacker.BuiltSample("shot_01", 44100, 1, 256, null, null, ByteArray(256) { 0x12 })),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        val block1 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(FmodBankRepacker.BuiltSample("amb_01", 44100, 1, 256, null, null, ByteArray(128) { 0x34 })),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        val healthyFile = buildMultiBlockFmod202Bank(tempFolder.newFile("healthy.assets.bank"), bnki, listOf(block0, block1))
+        val healthyBytes = healthyFile.readBytes()
+        assertNull(FmodBankParser.inspectHeaderSndhCorruption(healthyBytes, healthyBytes.size.toLong()))
+
+        val sndhIdx = indexOfBytes(healthyBytes, "SNDH".toByteArray(Charsets.US_ASCII))
+        assertTrue(sndhIdx > 0)
+
+        // 1. Out-of-bounds entry 2 (points past EOF, like SEROKOV mobile_base)
+        val oobBytes = healthyBytes.copyOf()
+        val oobBb = ByteBuffer.wrap(oobBytes).order(ByteOrder.LITTLE_ENDIAN)
+        oobBb.putInt(sndhIdx + 8 + 4 + 8, oobBytes.size + 4096)
+        val oobFile = tempFolder.newFile("oob.assets.bank").apply { writeBytes(oobBytes) }
+        assertNotNull(FmodBankParser.inspectHeaderSndhCorruption(oobBytes, oobBytes.size.toLong()))
+        assertTrue(FmodBankParser.parse(oobFile).getOrThrow().hasCorruptedSndh)
+
+        // 2. Overlapping entry 2 (points into the middle of block 0, like SEROKOV mobile)
+        val overlapBytes = healthyBytes.copyOf()
+        val ovBb = ByteBuffer.wrap(overlapBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val block0Off = ovBb.getInt(sndhIdx + 8 + 4)
+        ovBb.putInt(sndhIdx + 8 + 4 + 8, block0Off + 64)
+        assertNotNull(FmodBankParser.inspectHeaderSndhCorruption(overlapBytes, overlapBytes.size.toLong()))
+    }
+
+    private fun buildMultiBlockFmod202Bank(target: File, bnkiPayload: ByteArray, blocks: List<ByteArray>): File {
+        fun u32(v: Int): ByteArray = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array()
+
+        val sndhSize = 4 + blocks.size * 8
+        val projBody = ByteArrayOutputStream()
+        projBody.write("PROJ".toByteArray(Charsets.US_ASCII))
+        projBody.write("BNKI".toByteArray(Charsets.US_ASCII))
+        projBody.write(u32(bnkiPayload.size))
+        projBody.write(bnkiPayload)
+        val sndhRelOffsetInProj = projBody.size()
+        projBody.write("SNDH".toByteArray(Charsets.US_ASCII))
+        projBody.write(u32(sndhSize))
+        projBody.write(u32(524293))
+        repeat(blocks.size) {
+            projBody.write(u32(0))
+            projBody.write(u32(0))
+        }
+        val projBytes = projBody.toByteArray()
+
+        val out = ByteArrayOutputStream()
+        out.write("RIFF".toByteArray(Charsets.US_ASCII))
+        out.write(u32(0))
+        out.write("FEV ".toByteArray(Charsets.US_ASCII))
+        out.write("FMT ".toByteArray(Charsets.US_ASCII))
+        out.write(u32(8))
+        out.write(u32(142))
+        out.write(u32(140))
+        val listDataOffset = out.size() + 8
+        out.write("LIST".toByteArray(Charsets.US_ASCII))
+        out.write(u32(projBytes.size))
+        out.write(projBytes)
+        if (projBytes.size % 2 != 0) out.write(0)
+
+        val sndPayloadStart = out.size() + 8
+        val sndBody = ByteArrayOutputStream()
+        val absOffsets = IntArray(blocks.size)
+        for (i in blocks.indices) {
+            val cur = sndPayloadStart + sndBody.size()
+            val pad = (32 - (cur % 32)) % 32
+            if (pad > 0) sndBody.write(ByteArray(pad))
+            absOffsets[i] = sndPayloadStart + sndBody.size()
+            sndBody.write(blocks[i])
+        }
+        val sndBytes = sndBody.toByteArray()
+        out.write("SND ".toByteArray(Charsets.US_ASCII))
+        out.write(u32(sndBytes.size))
+        out.write(sndBytes)
+
+        val full = out.toByteArray()
+        val bb = ByteBuffer.wrap(full).order(ByteOrder.LITTLE_ENDIAN)
+        bb.putInt(4, full.size - 8)
+        val sndhDataAbs = listDataOffset + sndhRelOffsetInProj + 8
+        for (i in blocks.indices) {
+            bb.putInt(sndhDataAbs + 4 + i * 8, absOffsets[i])
+            bb.putInt(sndhDataAbs + 8 + i * 8, blocks[i].size)
+        }
+        target.writeBytes(full)
+        return target
     }
 
     private fun buildFmod202Bank(target: File, bnkiPayload: ByteArray, fsb5Bytes: ByteArray): File {

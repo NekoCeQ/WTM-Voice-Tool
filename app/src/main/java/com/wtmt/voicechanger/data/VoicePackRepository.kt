@@ -1161,7 +1161,7 @@ class VoicePackRepository(
                 }
                 if (low.endsWith(".assets.bank")) {
                     val parsed = FmodBankParser.parse(file).getOrNull()
-                    if (parsed != null && parsed.totalSubsounds == 0) {
+                    if (parsed != null && parsed.isRiffFev && parsed.totalSubsounds == 0) {
                         skippedSystemOrEmpty++
                         continue
                     }

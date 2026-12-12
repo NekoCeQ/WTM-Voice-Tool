@@ -15,8 +15,8 @@ android {
         applicationId = "com.wtmt.voicechanger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "2.11.2"
+        versionCode = 31
+        versionName = "2.12.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

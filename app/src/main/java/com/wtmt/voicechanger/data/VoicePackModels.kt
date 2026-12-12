@@ -18,12 +18,35 @@ enum class PackContentCategory(val label: String) {
 }
 
 object PackContentDetector {
+    fun detectFromPackFiles(files: Collection<VoicePackFile>): Set<PackContentCategory> {
+        if (files.isEmpty()) return emptySet()
+        val activePaths = files.mapNotNull { pf ->
+            val low = pf.relativePath.lowercase()
+            // Skip 0-byte / tiny metadata-only stubs (e.g. 494-byte empty .assets.bank or non-audio .bank)
+            if (pf.size < 4096L) return@mapNotNull null
+            if (!low.endsWith(".assets.bank") && !low.endsWith(".fsb")) {
+                // Pure event-graph .bank files only count if FMOD parser actually found audio tracks inside
+                if (!pf.fmodSummary.contains("条音频") || pf.fmodSummary.contains(" 0 条音频")) {
+                    return@mapNotNull null
+                }
+            }
+            if (pf.fmodSummary.contains(" 0 条音频") || pf.fmodSummary.startsWith("0 条音频")) {
+                return@mapNotNull null
+            }
+            pf.relativePath
+        }
+        return detectFromPaths(activePaths)
+    }
+
     fun detectFromPaths(relativePaths: Collection<String>): Set<PackContentCategory> {
         if (relativePaths.isEmpty()) return emptySet()
         val found = linkedSetOf<PackContentCategory>()
         for (raw in relativePaths) {
             val base = raw.replace('\\', '/').substringAfterLast('/').lowercase()
             if (base.isBlank()) continue
+            if (base.startsWith("masterbank") || base.startsWith("launcher")) continue
+
+            val isMusicOrRadio = base.contains("music") || base.contains("radio")
 
             if (base.contains("crew_dialogs_ground") || base.contains("crew_dialog_ground")) {
                 found.add(PackContentCategory.GROUND)
@@ -31,8 +54,10 @@ object PackContentDetector {
             if (base.contains("crew_dialogs_common") ||
                 base.contains("crew_dialog_common") ||
                 base.contains("dialogs_wopl") ||
-                base.startsWith("aircraft_") ||
-                base.startsWith("_aircraft_")
+                base.startsWith("aircraft_gui") ||
+                base.startsWith("aircraft_guns") ||
+                base.startsWith("_aircraft_gui") ||
+                base.startsWith("_aircraft_guns")
             ) {
                 found.add(PackContentCategory.AIR)
             }
@@ -44,15 +69,16 @@ object PackContentDetector {
             ) {
                 found.add(PackContentCategory.NAVAL)
             }
-            if (base.startsWith("mobile_base.") ||
-                base.startsWith("mobile_tanks") ||
-                base == "mobile.assets.bank" ||
-                base == "mobile.bank" ||
-                base.contains("weapons") ||
-                base.contains("cannon") ||
-                base.contains("explosion") ||
-                base.contains("aircraft_guns") ||
-                base.contains("tanks_effects")
+            if (!isMusicOrRadio && !base.contains("gui") && (
+                base.startsWith("mobile_base.") ||
+                    base.startsWith("mobile_tanks") ||
+                    base == "mobile.assets.bank" ||
+                    base == "mobile.bank" ||
+                    base.contains("weapons") ||
+                    base.contains("cannon") ||
+                    base.contains("explosion") ||
+                    base.contains("aircraft_guns")
+                )
             ) {
                 found.add(PackContentCategory.CANNON)
             }

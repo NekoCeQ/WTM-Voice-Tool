@@ -2,6 +2,7 @@ package com.wtmt.voicechanger.storage
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -53,6 +54,13 @@ class SafStorageProvider(
 
     override suspend fun checkAvailability(targetDir: String): ProviderStatus =
         withContext(Dispatchers.IO) {
+            if (isRestrictedByOs()) {
+                return@withContext ProviderStatus(
+                    mode = mode,
+                    state = ProviderState.UNAVAILABLE,
+                    message = "Android 13 及以上系统已限制 SAF 访问 Android/data 目录，请改用内置无线 ADB、Shizuku 或 Root"
+                )
+            }
             val uriStr = treeUriProvider()
             val doc = getRootDoc()
             if (uriStr == null || doc == null) {
@@ -206,4 +214,8 @@ class SafStorageProvider(
                 digest.digest().joinToString("") { "%02x".format(it) }
             }
         }
+
+    companion object {
+        fun isRestrictedByOs(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    }
 }

@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.screens
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -68,6 +70,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -88,6 +91,7 @@ import com.wtmt.voicechanger.data.ThemeMode
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.ProviderState
 import com.wtmt.voicechanger.storage.ProviderStatus
+import com.wtmt.voicechanger.storage.SafStorageProvider
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.UpdateUiState
 import com.wtmt.voicechanger.ui.components.GlassCard
@@ -221,13 +225,19 @@ fun SettingsScreen(
                     onStopDaemon = onStopAdbDaemon,
                     onOpenDeveloperOptions = onOpenDeveloperOptions
                 )
+                val safLocked = remember { SafStorageProvider.isRestrictedByOs() }
                 ProviderStatusCard(
                     title = "SAF 系统目录授权",
                     status = storageOverview.statuses[AccessMode.SAF],
                     isSelected = selectedMode == AccessMode.SAF,
+                    locked = safLocked,
+                    lockedBadge = "Android 13+ 已锁定",
+                    lockedMessage = "当前为 Android ${Build.VERSION.RELEASE}（13+），系统已禁止 SAF 访问 Android/data 目录，请改用上方「内置无线 ADB」「Shizuku」或「Root」",
                     onSelect = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectAccessMode(AccessMode.SAF)
+                        if (!safLocked) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectAccessMode(AccessMode.SAF)
+                        }
                     },
                     actionLabel = "选择 sound 目录",
                     onAction = onRequestSaf
@@ -1301,25 +1311,31 @@ private fun ProviderStatusCard(
     status: ProviderStatus?,
     isSelected: Boolean,
     hint: String? = null,
+    locked: Boolean = false,
+    lockedBadge: String? = null,
+    lockedMessage: String? = null,
     onSelect: () -> Unit,
     actionLabel: String,
     onAction: () -> Unit
 ) {
-    val isReady = status?.isReady == true
-    val isSelectedUnavailable = isSelected && !isReady
-    val stateColor = when (status?.state) {
-        ProviderState.READY -> WtmColors.SignalGreen
-        ProviderState.PERMISSION_REQUIRED, ProviderState.NOT_RUNNING -> WtmColors.TechYellow
+    val isReady = !locked && status?.isReady == true
+    val isSelectedUnavailable = !locked && isSelected && !isReady
+    val stateColor = when {
+        locked -> WtmColors.TextMuted
+        status?.state == ProviderState.READY -> WtmColors.SignalGreen
+        status?.state == ProviderState.PERMISSION_REQUIRED || status?.state == ProviderState.NOT_RUNNING -> WtmColors.TechYellow
         else -> WtmColors.TextMuted
     }
 
     GlassCard(
         borderColor = when {
+            locked -> WtmColors.BorderSubtle
             isSelected && isReady -> WtmColors.SignalGreen.copy(alpha = 0.65f)
             isSelectedUnavailable -> WtmColors.AlertCrimson.copy(alpha = 0.65f)
             else -> WtmColors.BorderSubtle
         },
-        shape = ObsidianShapes.CardMedium
+        shape = ObsidianShapes.CardMedium,
+        modifier = if (locked) Modifier.alpha(0.68f) else Modifier
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -1328,7 +1344,7 @@ private fun ProviderStatusCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onSelect),
+                    .clickable(enabled = !locked, onClick = onSelect),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1338,53 +1354,76 @@ private fun ProviderStatusCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        imageVector = when {
+                            locked -> Icons.Rounded.Lock
+                            isSelected -> Icons.Rounded.CheckCircle
+                            else -> Icons.Rounded.RadioButtonUnchecked
+                        },
                         contentDescription = null,
                         tint = when {
+                            locked -> WtmColors.TextMuted
                             isSelected && isReady -> WtmColors.SignalGreen
                             isSelected -> WtmColors.AlertCrimson
                             else -> WtmColors.TextMuted
                         },
                         modifier = Modifier.size(19.dp)
                     )
-                    Icon(
-                        imageVector = if (isReady) Icons.Rounded.Security else Icons.Rounded.AdminPanelSettings,
-                        contentDescription = null,
-                        tint = stateColor,
-                        modifier = Modifier.size(17.dp)
-                    )
+                    if (!locked) {
+                        Icon(
+                            imageVector = if (isReady) Icons.Rounded.Security else Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = stateColor,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                     Text(
                         text = title,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = WtmColors.TextPrimary
+                        color = if (locked) WtmColors.TextSecondary else WtmColors.TextPrimary
                     )
                 }
-                if (isSelected) {
-                    StatusPill(
-                        text = if (isReady) "当前使用" else "已选 · 不可用",
-                        color = if (isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .clip(ObsidianShapes.Pill)
-                            .background(WtmColors.TechYellow.copy(alpha = 0.14f))
-                            .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.35f), ObsidianShapes.Pill)
-                            .clickable(onClick = onSelect)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "使用此权限",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = WtmColors.TechYellow
+                when {
+                    locked -> {
+                        StatusPill(
+                            text = lockedBadge ?: "系统已锁定",
+                            color = WtmColors.TextMuted
                         )
+                    }
+                    isSelected -> {
+                        StatusPill(
+                            text = if (isReady) "当前使用" else "已选 · 不可用",
+                            color = if (isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
+                        )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .clip(ObsidianShapes.Pill)
+                                .background(WtmColors.TechYellow.copy(alpha = 0.14f))
+                                .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.35f), ObsidianShapes.Pill)
+                                .clickable(onClick = onSelect)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "使用此权限",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TechYellow
+                            )
+                        }
                     }
                 }
             }
 
-            if (isSelectedUnavailable) {
+            if (locked) {
+                Text(
+                    text = lockedMessage ?: status?.message ?: "当前系统版本不支持此权限引擎",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = WtmColors.TextSecondary
+                )
+            } else if (isSelectedUnavailable) {
                 UnavailableReasonBanner(
                     reason = status?.message ?: "当前所选权限不可用，请先完成授权或启动服务"
                 )
@@ -1396,7 +1435,7 @@ private fun ProviderStatusCard(
                 )
             }
 
-            if (!hint.isNullOrBlank()) {
+            if (!locked && !hint.isNullOrBlank()) {
                 Text(
                     text = hint,
                     fontSize = 11.sp,
@@ -1405,13 +1444,15 @@ private fun ProviderStatusCard(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = onAction,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    shape = ObsidianShapes.Pill
-                ) {
-                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            if (!locked) {
+                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onAction,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        shape = ObsidianShapes.Pill
+                    ) {
+                        Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }

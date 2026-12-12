@@ -44,6 +44,7 @@ import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
+import com.wtmt.voicechanger.storage.SafStorageProvider
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.update.AppReleaseInfo
 import com.wtmt.voicechanger.update.UpdateCheckOutcome
@@ -376,6 +377,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setPreferredAccessMode(mode: AccessMode) {
+        if (mode == AccessMode.SAF && SafStorageProvider.isRestrictedByOs()) {
+            toast("Android 13 及以上系统已禁止 SAF 访问 Android/data，请改用内置无线 ADB、Shizuku 或 Root")
+            return
+        }
         storageManager.selectExplicitMode(mode)
         refreshStorageAndGameDir()
         toast("已切换为「${mode.shortLabel}」权限引擎")
@@ -642,7 +647,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { pack ->
                 configStore.update { it.copy(selectedPackId = pack.id) }
                 val catHint = PackContentDetector.formatSummary(
-                    PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+                    PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
             }.onFailure { e ->
@@ -662,7 +667,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { pack ->
                 configStore.update { it.copy(selectedPackId = pack.id) }
                 val catHint = PackContentDetector.formatSummary(
-                    PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+                    PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
             }.onFailure { e ->
@@ -681,7 +686,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { pack ->
                 configStore.update { it.copy(selectedPackId = pack.id) }
                 val catHint = PackContentDetector.formatSummary(
-                    PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+                    PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
             }.onFailure { e ->

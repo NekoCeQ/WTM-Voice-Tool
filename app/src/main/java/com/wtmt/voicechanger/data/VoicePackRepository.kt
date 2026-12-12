@@ -184,14 +184,28 @@ class VoicePackRepository(
                 }
 
                 val normalizedMap = normalizeRelativePaths(extracted)
+                val installedNames = fetchInstalledGameBankNamesLower()
+                val filterRes = filterImportedBankEntries(normalizedMap, installedNames)
+                require(filterRes.kept.isNotEmpty()) {
+                    "压缩包内没有可用的有效音频文件（已跳过 ${filterRes.skippedSystemOrEmptyCount} 个系统/空占位文件）"
+                }
 
                 onProgress(0.55f, "正在校验与写入语音包库...")
+                val filterNote = buildString {
+                    append("从 $displayName 导入 (${filterRes.kept.size} 个文件)")
+                    if (filterRes.skippedNotInGameCount > 0) {
+                        append(" · 已筛除 ${filterRes.skippedNotInGameCount} 个手游目录不存在的文件")
+                    }
+                    if (filterRes.skippedSystemOrEmptyCount > 0) {
+                        append(" · 已跳过 ${filterRes.skippedSystemOrEmptyCount} 个空/系统文件")
+                    }
+                }
                 createPackFromStagedFiles(
                     name = packName,
                     author = "本地导入",
-                    description = "从 $displayName 导入 (${normalizedMap.size} 个文件)",
+                    description = filterNote,
                     sourceType = PackSourceType.MOBILE_IMPORT,
-                    stagedMap = normalizedMap,
+                    stagedMap = filterRes.kept,
                     onProgress = { p, msg -> onProgress(0.55f + p * 0.45f, msg) }
                 ).getOrThrow()
             } finally {
@@ -316,13 +330,27 @@ class VoicePackRepository(
                 }
 
                 val normalized = normalizeRelativePaths(collected)
+                val installedNames = fetchInstalledGameBankNamesLower()
+                val filterRes = filterImportedBankEntries(normalized, installedNames)
+                require(filterRes.kept.isNotEmpty()) {
+                    "文件夹内没有可用的有效音频文件（已跳过 ${filterRes.skippedSystemOrEmptyCount} 个系统/空占位文件）"
+                }
 
+                val filterNote = buildString {
+                    append("从文件夹导入 ${filterRes.kept.size} 个文件")
+                    if (filterRes.skippedNotInGameCount > 0) {
+                        append(" · 已筛除 ${filterRes.skippedNotInGameCount} 个手游目录不存在的文件")
+                    }
+                    if (filterRes.skippedSystemOrEmptyCount > 0) {
+                        append(" · 已跳过 ${filterRes.skippedSystemOrEmptyCount} 个空/系统文件")
+                    }
+                }
                 createPackFromStagedFiles(
                     name = packName,
                     author = "本地文件夹",
-                    description = "从文件夹导入 ${normalized.size} 个文件",
+                    description = filterNote,
                     sourceType = PackSourceType.MOBILE_IMPORT,
-                    stagedMap = normalized,
+                    stagedMap = filterRes.kept,
                     onProgress = { p, msg -> onProgress(0.5f + p * 0.5f, msg) }
                 ).getOrThrow()
             } finally {
@@ -1096,5 +1124,92 @@ class VoicePackRepository(
             }
             return result
         }
+
+        data class ImportFilterResult(
+            val kept: Map<String, File>,
+            val skippedSystemOrEmptyCount: Int,
+            val skippedNotInGameCount: Int,
+            val fallbackKeptAll: Boolean
+        )
+
+        private val BLOCKED_SYSTEM_BANKS = setOf(
+            "masterbank.bank",
+            "masterbank.assets.bank",
+            "masterbank.strings.bank",
+            "launcher.bank",
+            "launcher.strings.bank"
+        )
+
+        /**
+         * Filters flattened imported audio files:
+         * 1. Always removes dangerous global routing banks (`masterbank*`, `launcher*`) and 0-byte / 0-audio empty `.assets.bank` stubs.
+         * 2. When [installedGameBankNamesLower] is known (storage permission ready), keeps only files matching existing files in WTM's `/files/sound/`.
+         * 3. Safety fallback: if game-dir filtering would drop every file, keeps all safe non-empty files instead of failing.
+         */
+        fun filterImportedBankEntries(
+            normalizedMap: Map<String, File>,
+            installedGameBankNamesLower: Set<String>
+        ): ImportFilterResult {
+            val safeNonEmpty = linkedMapOf<String, File>()
+            var skippedSystemOrEmpty = 0
+
+            for ((name, file) in normalizedMap) {
+                val low = name.lowercase()
+                if (low in BLOCKED_SYSTEM_BANKS || file.length() <= 0L) {
+                    skippedSystemOrEmpty++
+                    continue
+                }
+                if (low.endsWith(".assets.bank")) {
+                    val parsed = FmodBankParser.parse(file).getOrNull()
+                    if (parsed != null && parsed.totalSubsounds == 0) {
+                        skippedSystemOrEmpty++
+                        continue
+                    }
+                }
+                safeNonEmpty[name] = file
+            }
+
+            if (installedGameBankNamesLower.isEmpty() || safeNonEmpty.isEmpty()) {
+                return ImportFilterResult(
+                    kept = safeNonEmpty,
+                    skippedSystemOrEmptyCount = skippedSystemOrEmpty,
+                    skippedNotInGameCount = 0,
+                    fallbackKeptAll = false
+                )
+            }
+
+            val matched = linkedMapOf<String, File>()
+            for ((name, file) in safeNonEmpty) {
+                if (name.lowercase() in installedGameBankNamesLower) {
+                    matched[name] = file
+                }
+            }
+
+            return if (matched.isNotEmpty()) {
+                ImportFilterResult(
+                    kept = matched,
+                    skippedSystemOrEmptyCount = skippedSystemOrEmpty,
+                    skippedNotInGameCount = safeNonEmpty.size - matched.size,
+                    fallbackKeptAll = false
+                )
+            } else {
+                ImportFilterResult(
+                    kept = safeNonEmpty,
+                    skippedSystemOrEmptyCount = skippedSystemOrEmpty,
+                    skippedNotInGameCount = 0,
+                    fallbackKeptAll = true
+                )
+            }
+        }
+    }
+
+    private suspend fun fetchInstalledGameBankNamesLower(): Set<String> {
+        val provider = storageManager.requireActiveProvider().getOrNull() ?: return emptySet()
+        val targetRoot = configStore.current.resolvedSoundDir.trimEnd('/')
+        return provider.listFiles(targetRoot, recursive = false)
+            .getOrDefault(emptyList())
+            .filter { !it.isDirectory }
+            .map { it.name.lowercase() }
+            .toSet()
     }
 }

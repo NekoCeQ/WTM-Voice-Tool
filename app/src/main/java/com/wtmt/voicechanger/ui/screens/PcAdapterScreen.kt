@@ -291,7 +291,7 @@ fun PcAdapterScreen(
                         }
                         val detectedCategories = remember(session.items) {
                             val activePaths = session.items
-                                .filter { it.enabled }
+                                .filter { it.enabled && (it.bankInfo == null || it.bankInfo.totalSubsounds > 0) }
                                 .flatMap { listOf(it.targetRelativePath, it.sourceRelativePath) }
                                 .filter { it.isNotBlank() }
                             PackContentDetector.detectFromPaths(activePaths)

@@ -8,6 +8,7 @@ import com.wtmt.voicechanger.data.PackContentCategory
 import com.wtmt.voicechanger.data.PackContentDetector
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.VoicePack
+import com.wtmt.voicechanger.data.VoicePackFile
 import com.wtmt.voicechanger.data.VoicePackRepository
 import com.wtmt.voicechanger.fmod.FmodBankInfo
 import com.wtmt.voicechanger.fmod.Fsb5ContainerInfo
@@ -501,5 +502,55 @@ class PcAdapterAndPathTest {
         )
         assertEquals(setOf(PackContentCategory.GROUND, PackContentCategory.CANNON), groundAndCannon)
         assertEquals("陆战/炮声", PackContentDetector.formatSummary(groundAndCannon))
+
+        // Real ATRI-like pack with 0-byte naval stub, metadata-only naval.bank, aircraft_music, and tanks_effects_radio
+        // must ONLY light up GROUND + AIR (never NAVAL or CANNON).
+        val atriLike = PackContentDetector.detectFromPackFiles(
+            listOf(
+                VoicePackFile("_crew_dialogs_ground_zh.assets.bank", 10_000_000L, "h1", "FEV v142 · Vorbis · 1204 条音频", true),
+                VoicePackFile("_crew_dialogs_common_zh.assets.bank", 20_000_000L, "h2", "FEV v142 · Vorbis · 1965 条音频", true),
+                VoicePackFile("crew_dialogs_naval.assets.bank", 494L, "h3", "FEV v142 · 0 条音频", true),
+                VoicePackFile("crew_dialogs_naval.bank", 1_980_000L, "h4", "FEV v142 · 0 条音频", true),
+                VoicePackFile("aircraft_music.assets.bank", 60_000_000L, "h5", "FEV v142 · Vorbis · 39 条音频", true),
+                VoicePackFile("tanks_effects_radio.assets.bank", 70_000L, "h6", "FEV v142 · Vorbis · 11 条音频", true)
+            )
+        )
+        assertEquals(setOf(PackContentCategory.GROUND, PackContentCategory.AIR), atriLike)
+    }
+
+    @Test
+    fun filtersImportedBankEntriesAgainstInstalledGameDir() {
+        val tmpDir = kotlin.io.path.createTempDirectory("wtm_import_filter").toFile()
+        try {
+            val fCommon = File(tmpDir, "common.bank").apply { writeBytes(ByteArray(2048)) }
+            val fMusic = File(tmpDir, "music.bank").apply { writeBytes(ByteArray(4096)) }
+            val fMaster = File(tmpDir, "master.bank").apply { writeBytes(ByteArray(1024)) }
+            val fEmpty = File(tmpDir, "empty.bank").apply { writeBytes(ByteArray(0)) }
+
+            val input = linkedMapOf(
+                "_crew_dialogs_common_zh.assets.bank" to fCommon,
+                "aircraft_music.assets.bank" to fMusic,
+                "masterbank.bank" to fMaster,
+                "empty.assets.bank" to fEmpty
+            )
+            val installed = setOf(
+                "_crew_dialogs_common_zh.assets.bank",
+                "_crew_dialogs_ground_new_zh.assets.bank",
+                "mobile_base.assets.bank"
+            )
+
+            val res = VoicePackRepository.filterImportedBankEntries(input, installed)
+            assertEquals(setOf("_crew_dialogs_common_zh.assets.bank"), res.kept.keys)
+            assertEquals(2, res.skippedSystemOrEmptyCount)
+            assertEquals(1, res.skippedNotInGameCount)
+            assertFalse(res.fallbackKeptAll)
+
+            // Fallback when none match installed game dir (still excludes masterbank & empty)
+            val fallback = VoicePackRepository.filterImportedBankEntries(input, setOf("other.assets.bank"))
+            assertEquals(setOf("_crew_dialogs_common_zh.assets.bank", "aircraft_music.assets.bank"), fallback.kept.keys)
+            assertTrue(fallback.fallbackKeptAll)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 }

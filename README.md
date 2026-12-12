@@ -250,13 +250,15 @@ cd WTM-Voice-Tool
 
 ---
 
-## 参与贡献
+## 参与贡献与交流
 
 欢迎提交 Issue 反馈机型适配、音频映射规则或 Bug，也欢迎直接发起 Pull Request：
 
 1. Fork 本仓库并创建特性分支（`git checkout -b feat/your-feature`）；
 2. 确保现有单元测试通过（`./gradlew testDebugUnitTest`）；
 3. 提交清晰规范的 Commit 信息并发起 Pull Request。
+
+- **QQ 交流群**：`1135548214`（闲聊吹水与使用交流，免费开源群，谢绝广告与倒卖）
 
 ---
 

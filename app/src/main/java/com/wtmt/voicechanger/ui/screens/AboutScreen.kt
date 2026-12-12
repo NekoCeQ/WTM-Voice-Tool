@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.History
@@ -130,6 +131,7 @@ fun AboutSubScreen(
     val aboutHazeState = remember { HazeState() }
     var copiedVersionHint by remember { mutableStateOf(false) }
     var copiedSignatureHint by remember { mutableStateOf(false) }
+    var copiedQqGroupHint by remember { mutableStateOf(false) }
     var licensesExpanded by remember { mutableStateOf(false) }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -396,6 +398,26 @@ fun AboutSubScreen(
                                 subtitle = "提交 Bug 反馈、机型适配或功能需求 (Issues)",
                                 trailingIcon = Icons.Rounded.OpenInNew,
                                 onClick = { onOpenUrl("${UpdateChecker.REPO_URL}/issues") }
+                            )
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                            AboutActionRow(
+                                icon = Icons.Rounded.Forum,
+                                iconTint = WtmColors.PurpleTag,
+                                title = "QQ 交流群：1135548214",
+                                subtitle = if (copiedQqGroupHint) {
+                                    "已复制群号 1135548214，打开 QQ 搜索加入即可"
+                                } else {
+                                    "闲聊吹水与使用交流 · 点击一键复制群号"
+                                },
+                                trailingIcon = Icons.Rounded.ContentCopy,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    clipboard.setText(AnnotatedString("1135548214"))
+                                    copiedQqGroupHint = true
+                                }
                             )
                             HorizontalDivider(
                                 color = WtmColors.BorderSubtle,

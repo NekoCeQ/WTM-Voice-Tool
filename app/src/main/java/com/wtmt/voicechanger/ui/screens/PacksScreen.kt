@@ -726,7 +726,7 @@ fun PacksScreen(
             PcVoicePackAdapter.formatPackLanguagesBadge(pack.files.map { it.relativePath })
         }
         val menuCategories = remember(pack.id, pack.files) {
-            PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+            PackContentDetector.detectFromPackFiles(pack.files)
         }
         val menuNeedsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
         val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
@@ -898,6 +898,8 @@ fun PacksScreen(
         ModalBottomSheet(
             onDismissRequest = { inspectingPack = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetGesturesEnabled = false,
+            dragHandle = null,
             containerColor = WtmColors.SurfaceElevated,
             shape = ObsidianShapes.SheetTop
         ) {
@@ -905,18 +907,40 @@ fun PacksScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "${pack.name} · 文件清单 (${pack.files.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WtmColors.TextPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${pack.name} · 文件清单 (${pack.files.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = WtmColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    IconButton(
+                        onClick = { inspectingPack = null },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = WtmColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 LazyColumn(
-                    modifier = Modifier.height(320.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 460.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(pack.files) { pf ->
@@ -1455,7 +1479,7 @@ private fun SelectableVoicePackRow(
         PcVoicePackAdapter.formatPackLanguagesBadge(pack.files.map { it.relativePath })
     }
     val packCategories = remember(pack.id, pack.files) {
-        PackContentDetector.detectFromPaths(pack.files.map { it.relativePath })
+        PackContentDetector.detectFromPackFiles(pack.files)
     }
     val needsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
     val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
@@ -1940,6 +1964,33 @@ private fun VolumeBoostBottomSheet(
                     shape = ObsidianShapes.InputField,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+
+            val selectedVorbisBytes = remember(sortedFiles, selectedRelPaths) {
+                sortedFiles
+                    .filter { it.relativePath in selectedRelPaths && it.fmodSummary.contains("Vorbis", ignoreCase = true) }
+                    .sumOf { it.size }
+            }
+            val selectedNonVorbisBytes = (selectedBytes - selectedVorbisBytes).coerceAtLeast(0L)
+            val unselectedBytes = (pack.totalSize - selectedBytes).coerceAtLeast(0L)
+            val estimatedOutBytes = unselectedBytes + selectedNonVorbisBytes + selectedVorbisBytes * 3L
+
+            if (selectedVorbisBytes > 0L) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ObsidianShapes.ButtonCompact)
+                        .background(WtmColors.BgDark)
+                        .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
+                        .padding(horizontal = 11.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "体积提示：勾选文件含 Vorbis 高压缩音频，增强后转为 FADPCM 编码体积约增至 3 倍（预计总包约 ${formatFileSize(estimatedOutBytes)}），建议仅勾选手游 sound 目录已有文件。",
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = WtmColors.TextSecondary
+                    )
+                }
             }
 
             Text(

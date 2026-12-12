@@ -882,7 +882,7 @@ fun PacksScreen(
                     tint = WtmColors.TechYellow,
                     onClick = {
                         menuPack = null
-                        handleLaunchRequest(pack, false)
+                        handleLaunchRequest(listOf(pack), false)
                     }
                 )
                 SheetActionRow(

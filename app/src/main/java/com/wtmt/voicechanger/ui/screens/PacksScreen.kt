@@ -155,7 +155,8 @@ fun PacksScreen(
     onDeletePack: (String) -> Unit,
     onExportPack: (String) -> Unit,
     onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?, Set<String>?) -> Unit,
-    onOpenPackFileInStudio: (String, String) -> Unit
+    onOpenPackFileInStudio: (String, String) -> Unit,
+    onOpenPcAdapter: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     var showImportSheet by remember { mutableStateOf(false) }

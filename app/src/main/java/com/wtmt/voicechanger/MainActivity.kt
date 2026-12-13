@@ -354,7 +354,11 @@ class MainActivity : ComponentActivity() {
                                         onBoostPackVolume = { id, preset, overwrite, newName, selectedFiles ->
                                             viewModel.boostVoicePackVolume(id, preset, overwrite, newName, selectedFiles)
                                         },
-                                        onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) }
+                                        onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) },
+                                        onOpenPcAdapter = {
+                                            viewModel.selectTab(AppTab.WORKSHOP)
+                                            viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
+                                        }
                                     )
 
                                     AppTab.WORKSHOP -> Column(

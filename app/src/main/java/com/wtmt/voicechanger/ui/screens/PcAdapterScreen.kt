@@ -87,6 +87,7 @@ fun PcAdapterScreen(
 ) {
     var editingMappingItem by remember { mutableStateOf<BankMappingItem?>(null) }
     var showBuildSheet by remember { mutableStateOf(false) }
+    var dismissedMobileHintSessionKey by remember { mutableStateOf<String?>(null) }
 
     if (session == null) {
         Column(
@@ -236,58 +237,6 @@ fun PcAdapterScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (!session.likelyHealthyMobilePackNotice.isNullOrBlank()) {
-                item {
-                    Surface(
-                        color = WtmColors.ElectricCyan.copy(alpha = 0.11f),
-                        shape = ObsidianShapes.CardMedium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                width = 1.dp,
-                                color = WtmColors.ElectricCyan.copy(alpha = 0.42f),
-                                shape = ObsidianShapes.CardMedium
-                            )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Info,
-                                    contentDescription = null,
-                                    tint = WtmColors.ElectricCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "疑似已是完好的手游已适配语音包",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = WtmColors.ElectricCyan
-                                )
-                            }
-                            Text(
-                                text = session.likelyHealthyMobilePackNotice,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                color = WtmColors.TextPrimary
-                            )
-                            Button(
-                                onClick = onDirectImportAsMobile,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = ObsidianShapes.ButtonPrimary
-                            ) {
-                                Text("直接作为手游包导入（推荐 · 更快）", fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-
             item {
                 GlassCard(containerColor = WtmColors.SurfaceElevated) {
                     Column(
@@ -579,6 +528,65 @@ fun PcAdapterScreen(
                     enabled = enabledCount > 0,
                     height = 40.dp
                 )
+            }
+        }
+    }
+
+    val mobileHint = session.likelyHealthyMobilePackNotice
+    val sessionKey = session.stagingDir.absolutePath
+    if (!mobileHint.isNullOrBlank() && dismissedMobileHintSessionKey != sessionKey) {
+        ModalBottomSheet(
+            onDismissRequest = { dismissedMobileHintSessionKey = sessionKey },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = WtmColors.SurfaceElevated,
+            shape = ObsidianShapes.SheetTop
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = WtmColors.ElectricCyan
+                    )
+                    Text(
+                        text = "检测到已是完好的手游已适配语音包",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = WtmColors.TextPrimary
+                    )
+                }
+                Text(
+                    text = mobileHint,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = WtmColors.TextSecondary
+                )
+                ObsidianGradientButton(
+                    text = "直接作为手游包导入（推荐 · 更快）",
+                    onClick = {
+                        dismissedMobileHintSessionKey = sessionKey
+                        onDirectImportAsMobile()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 46.dp
+                )
+                OutlinedButton(
+                    onClick = { dismissedMobileHintSessionKey = sessionKey },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ObsidianShapes.ButtonPrimary
+                ) {
+                    Text("仍留在 PC 适配继续转换")
+                }
             }
         }
     }

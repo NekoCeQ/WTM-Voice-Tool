@@ -88,8 +88,6 @@ class PcVoicePackAdapter(
         runCatching {
             val sourceName = queryDisplayName(uri) ?: "PC语音包.zip"
             val stagingDir = File(context.cacheDir, "pc_adapt_${System.nanoTime()}").apply { mkdirs() }
-            val extracted = mutableListOf<Pair<String, File>>()
-            var skipped = 0
 
             val ins = context.contentResolver.openInputStream(uri)
                 ?: error("无法读取所选 ZIP 文件")

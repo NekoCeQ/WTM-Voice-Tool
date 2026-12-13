@@ -477,14 +477,16 @@ class PcVoicePackAdapter(
                 var producedFile: File? = item.sourceFile
                 var matchScore = 0
                 if (templateFile != null) {
-                    val isPreloadedLobbyBank = target.substringAfterLast('/')
-                        .equals("mobile_base.assets.bank", ignoreCase = true)
+                    val targetFileName = target.substringAfterLast('/')
+                    val isPreloadedLobbyBank =
+                        targetFileName.equals("mobile_base.assets.bank", ignoreCase = true) ||
+                            targetFileName.equals("mobile.assets.bank", ignoreCase = true)
                     onProgress(
                         baseP,
                         if (isPreloadedLobbyBank) {
-                            "正在原位替换 ${target.substringAfterLast('/')}（防大厅爆音）..."
+                            "正在原位替换 $targetFileName（防大厅与空战爆音）..."
                         } else {
-                            "正在无损移植 ${target.substringAfterLast('/')}..."
+                            "正在无损移植 $targetFileName..."
                         }
                     )
                     val outBank = File(transplantedDir, "${idx}_${target.replace('/', '_')}")

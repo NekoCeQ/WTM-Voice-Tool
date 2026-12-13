@@ -803,7 +803,7 @@ fun BusyOverlayDialog(
 }
 
 /**
- * Compact 4-mode indicator strip (陆战 / 空战 / 海战 / 炮声).
+ * Compact 4-mode indicator strip (陆战 / 空战 / 海战 / 音效).
  * Matched categories light up in distinct accent colors; unmatched ones remain dim.
  */
 @Composable

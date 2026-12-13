@@ -143,6 +143,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingSmartZip = MutableStateFlow<SmartZipPrompt?>(null)
     val pendingSmartZip: StateFlow<SmartZipPrompt?> = _pendingSmartZip.asStateFlow()
 
+    private val _corruptedImportPack = MutableStateFlow<VoicePack?>(null)
+    val corruptedImportPack: StateFlow<VoicePack?> = _corruptedImportPack.asStateFlow()
+
     private val _gameFiles = MutableStateFlow<List<GameSoundItem>>(emptyList())
     val gameFiles: StateFlow<List<GameSoundItem>> = _gameFiles.asStateFlow()
 
@@ -226,12 +229,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (cfg.selectedCannonPackId == packId) {
                     if (cfg.selectedPackId != null) {
                         configStore.update { it.copy(selectedCannonPackId = null) }
-                        toast("已取消叠加炮声包「${pack.name}」")
+                        toast("已取消叠加音效包「${pack.name}」")
                     }
                 } else {
                     configStore.update { it.copy(selectedCannonPackId = packId) }
                     if (cfg.selectedPackId != null) {
-                        toast("已叠加炮声包「${pack.name}」，将与当前语音包同时生效")
+                        toast("已叠加音效包「${pack.name}」，将与当前语音包同时生效")
                     }
                 }
             }
@@ -241,7 +244,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else -> {
                 if (cfg.selectedPackId == packId && cfg.selectedCannonPackId != null) {
                     configStore.update { it.copy(selectedPackId = null) }
-                    toast("已取消选择语音包「${pack.name}」，当前仅保留炮声包")
+                    toast("已取消选择语音包「${pack.name}」，当前仅保留音效包")
                 } else {
                     configStore.update { it.copy(selectedPackId = packId) }
                 }
@@ -261,6 +264,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissSmartZipPrompt() {
         _pendingSmartZip.value = null
+    }
+
+    fun dismissCorruptedImportPrompt() {
+        _corruptedImportPack.value = null
     }
 
     fun smartImportZip(uri: Uri) {
@@ -727,6 +734,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )?.let { " · 包含：$it" }.orEmpty()
                 val corruptHint = if (pack.hasCorruptedFiles) " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸" else ""
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
+                if (pack.hasCorruptedFiles) {
+                    _corruptedImportPack.value = pack
+                }
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
             }
@@ -747,6 +757,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )?.let { " · 包含：$it" }.orEmpty()
                 val corruptHint = if (pack.hasCorruptedFiles) " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸" else ""
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
+                if (pack.hasCorruptedFiles) {
+                    _corruptedImportPack.value = pack
+                }
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
             }

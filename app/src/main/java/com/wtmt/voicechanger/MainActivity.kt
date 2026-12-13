@@ -250,6 +250,7 @@ class MainActivity : ComponentActivity() {
                 val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
                 val workshopSubTab by viewModel.workshopSubTab.collectAsStateWithLifecycle()
                 val pendingSmartZip by viewModel.pendingSmartZip.collectAsStateWithLifecycle()
+                val corruptedImportPack by viewModel.corruptedImportPack.collectAsStateWithLifecycle()
                 val gameFiles by viewModel.gameFiles.collectAsStateWithLifecycle()
                 val isScanning by viewModel.isScanningGameDir.collectAsStateWithLifecycle()
                 val pcSession by viewModel.pcSession.collectAsStateWithLifecycle()
@@ -319,6 +320,7 @@ class MainActivity : ComponentActivity() {
                                         hotSwapStatus = hotSwapStatus,
                                         hasOverlayPermission = hasOverlayPermission,
                                         pendingSmartZip = pendingSmartZip,
+                                        corruptedImportPack = corruptedImportPack,
                                         integrityReport = integrityReport,
                                         contentPadding = screenInsets,
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
@@ -338,6 +340,7 @@ class MainActivity : ComponentActivity() {
                                         onAcceptSmartZipAsPc = { viewModel.acceptSmartZipAsPcAdapter() },
                                         onAcceptSmartZipAsMobile = { viewModel.acceptSmartZipAsMobilePack() },
                                         onDismissSmartZip = { viewModel.dismissSmartZipPrompt() },
+                                        onDismissCorruptedImport = { viewModel.dismissCorruptedImportPrompt() },
                                         onApplyPack = { viewModel.applyVoicePack(it) },
                                         onStartHotSwap = { packIds, launchGame ->
                                             ensureNotificationPermission()

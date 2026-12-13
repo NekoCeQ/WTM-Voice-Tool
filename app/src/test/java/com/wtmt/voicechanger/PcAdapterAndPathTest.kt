@@ -482,7 +482,7 @@ class PcAdapterAndPathTest {
             listOf("mobile_base.assets.bank", "mobile_tanks.assets.bank", "mobile.assets.bank")
         )
         assertEquals(setOf(PackContentCategory.CANNON), serokov)
-        assertEquals("炮声", PackContentDetector.formatSummary(serokov))
+        assertEquals("音效", PackContentDetector.formatSummary(serokov))
 
         val triService = PackContentDetector.detectFromPaths(
             listOf(
@@ -501,7 +501,7 @@ class PcAdapterAndPathTest {
             listOf("_crew_dialogs_ground_new_de.assets.bank", "mobile_tanks_88mm_kwk36.assets.bank")
         )
         assertEquals(setOf(PackContentCategory.GROUND, PackContentCategory.CANNON), groundAndCannon)
-        assertEquals("陆战/炮声", PackContentDetector.formatSummary(groundAndCannon))
+        assertEquals("陆战/音效", PackContentDetector.formatSummary(groundAndCannon))
 
         // Real ATRI-like pack with 0-byte naval stub, metadata-only naval.bank, aircraft_music, and tanks_effects_radio
         // must ONLY light up GROUND + AIR (never NAVAL or CANNON).

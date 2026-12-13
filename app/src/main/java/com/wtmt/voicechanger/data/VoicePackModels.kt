@@ -14,7 +14,7 @@ enum class PackContentCategory(val label: String) {
     GROUND("陆战"),
     AIR("空战"),
     NAVAL("海战"),
-    CANNON("炮声")
+    CANNON("音效")
 }
 
 object PackContentDetector {

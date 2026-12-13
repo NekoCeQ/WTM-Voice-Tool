@@ -125,6 +125,7 @@ fun PacksScreen(
     hotSwapStatus: HotSwapStatus,
     hasOverlayPermission: Boolean,
     pendingSmartZip: SmartZipPrompt?,
+    corruptedImportPack: com.wtmt.voicechanger.data.VoicePack?,
     integrityReport: AppIntegrityReport,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     onOpenSettings: () -> Unit,
@@ -144,6 +145,7 @@ fun PacksScreen(
     onAcceptSmartZipAsPc: () -> Unit,
     onAcceptSmartZipAsMobile: () -> Unit,
     onDismissSmartZip: () -> Unit,
+    onDismissCorruptedImport: () -> Unit,
     onApplyPack: (String) -> Unit,
     onStartHotSwap: (List<String>, Boolean) -> Unit,
     onTriggerHotSwapReplace: () -> Unit,
@@ -402,7 +404,7 @@ fun PacksScreen(
         item {
             SectionHeader(
                 title = "我的语音包 (${packs.size})",
-                subtitle = "轻点选中启动，炮声包可与普通语音包同时叠加",
+                subtitle = "轻点选中启动，音效包可与普通语音包同时叠加",
                 trailing = {
                     Row(
                         modifier = Modifier
@@ -1170,64 +1172,42 @@ fun PacksScreen(
             .distinct()
             .take(4)
             .joinToString("、")
-        AlertDialog(
-            onDismissRequest = { corruptedLaunchGuardPack = null },
-            shape = ObsidianShapes.CardLarge,
-            containerColor = WtmColors.SurfaceElevated,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Warning,
-                        contentDescription = null,
-                        tint = WtmColors.AlertCrimson,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text("检测到损坏音频文件，已拦截", fontWeight = FontWeight.Bold)
-                }
+        CorruptedBankBottomSheet(
+            title = "检测到损坏音频文件，已拦截",
+            description = "选中的语音包包含结构损坏的 .bank 文件（$badNames），直接替换进游戏极易导致爆音杂音、大厅音效异常或闪退。",
+            advice = "正确修复方法：请前往底部「工坊 -> PC 适配」，重新选择该包的原始压缩包或文件夹，利用手机原版模板重铸生成后再替换。",
+            primaryButtonText = "前往 PC 适配修复",
+            secondaryButtonText = "仍要继续",
+            onDismiss = { corruptedLaunchGuardPack = null },
+            onPrimaryClick = {
+                corruptedLaunchGuardPack = null
+                onOpenPcAdapter()
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "选中的语音包包含结构损坏的 .bank 文件（$badNames），直接替换进游戏极易导致爆音杂音、大厅音效异常或闪退。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = WtmColors.TextPrimary
-                    )
-                    Text(
-                        text = "正确修复方法：请前往底部「工坊 -> PC 适配」，重新选择该包的原始压缩包或文件夹，利用手机原版模板重铸生成后再替换。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = WtmColors.TextSecondary
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    shape = ObsidianShapes.ButtonCompact,
-                    onClick = {
-                        corruptedLaunchGuardPack = null
-                        onOpenPcAdapter()
-                    }
-                ) {
-                    Text("前往 PC 适配修复", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            corruptedLaunchGuardPack = null
-                            proceedLaunchAfterCorruptionCheck(targetPacks, launchGame)
-                        }
-                    ) {
-                        Text("仍要继续", color = WtmColors.AlertCrimson)
-                    }
-                    TextButton(onClick = { corruptedLaunchGuardPack = null }) {
-                        Text("取消")
-                    }
-                }
+            onSecondaryClick = {
+                corruptedLaunchGuardPack = null
+                proceedLaunchAfterCorruptionCheck(targetPacks, launchGame)
             }
+        )
+    }
+
+    corruptedImportPack?.let { pack ->
+        val badNames = pack.corruptedFiles
+            .map { it.relativePath.substringAfterLast('/') }
+            .distinct()
+            .take(4)
+            .joinToString("、")
+        CorruptedBankBottomSheet(
+            title = "检测到损坏音频文件",
+            description = "已导入「${pack.name}」，但检测到结构损坏的 .bank 文件（$badNames），直接替换进游戏极易导致爆音杂音、大厅音效异常或闪退。",
+            advice = "建议前往底部「工坊 -> PC 适配」，重新选择该包的原始压缩包或文件夹，利用手机原版模板重铸后再使用。",
+            primaryButtonText = "前往 PC 适配修复",
+            secondaryButtonText = null,
+            onDismiss = onDismissCorruptedImport,
+            onPrimaryClick = {
+                onDismissCorruptedImport()
+                onOpenPcAdapter()
+            },
+            onSecondaryClick = null
         )
     }
 
@@ -1420,7 +1400,7 @@ private fun LauncherHeroCard(
                     val cannonPack = selectedCannonPack!!
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "已选启动组合（语音 + 炮声同时生效）",
+                            text = "已选启动组合（语音 + 音效同时生效）",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = WtmColors.TextSecondary
@@ -1436,7 +1416,7 @@ private fun LauncherHeroCard(
                             onRemove = onClearSelectedVoiceSlot
                         )
                         HeroStackedSlotRow(
-                            slotLabel = "炮声",
+                            slotLabel = "音效",
                             slotColor = amberColor,
                             packName = cannonPack.name,
                             metaText = "${cannonPack.files.size} 文件 · ${formatFileSize(cannonPack.totalSize)}",
@@ -1448,7 +1428,7 @@ private fun LauncherHeroCard(
                         Text(
                             text = when {
                                 primaryPack == null -> "等待导入语音包"
-                                selectedCannonPack != null && selectedVoicePack == null -> "已选启动炮声包（可再点一个语音包叠加）"
+                                selectedCannonPack != null && selectedVoicePack == null -> "已选启动音效包（可再点一个语音包叠加）"
                                 else -> "已选启动语音包"
                             },
                             fontSize = 12.sp,
@@ -1764,7 +1744,7 @@ private fun SelectableVoicePackRow(
                         StatusPill(text = "当前已加载", color = WtmColors.SignalGreen)
                     } else if (isSelected && isDualSlotActive) {
                         StatusPill(
-                            text = if (isCannonOnly) "已选 · 炮声" else "已选 · 语音",
+                            text = if (isCannonOnly) "已选 · 音效" else "已选 · 语音",
                             color = selectedAccent
                         )
                     }
@@ -2729,6 +2709,105 @@ private fun NonDraggableBottomSheetDialog(
                 tonalElevation = 6.dp
             ) {
                 content()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CorruptedBankBottomSheet(
+    title: String,
+    description: String,
+    advice: String,
+    primaryButtonText: String,
+    secondaryButtonText: String?,
+    onDismiss: () -> Unit,
+    onPrimaryClick: () -> Unit,
+    onSecondaryClick: (() -> Unit)?
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = WtmColors.SurfaceElevated,
+        shape = ObsidianShapes.SheetTop
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = WtmColors.AlertCrimson
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = WtmColors.AlertCrimson
+                )
+            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = WtmColors.TextPrimary,
+                lineHeight = 19.sp
+            )
+            Text(
+                text = advice,
+                style = MaterialTheme.typography.bodySmall,
+                color = WtmColors.TextSecondary,
+                lineHeight = 19.sp
+            )
+            ObsidianGradientButton(
+                text = primaryButtonText,
+                icon = Icons.Rounded.AutoFixHigh,
+                onClick = onPrimaryClick,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (secondaryButtonText != null && onSecondaryClick != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onSecondaryClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = ObsidianShapes.ButtonPrimary
+                    ) {
+                        Text(secondaryButtonText, color = WtmColors.AlertCrimson, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = ObsidianShapes.ButtonPrimary
+                    ) {
+                        Text("取消", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = ObsidianShapes.ButtonPrimary
+                ) {
+                    Text("暂不处理", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

@@ -116,7 +116,7 @@ fun QuickGuideBottomSheet(
             ),
             GuideFaqSpec(
                 question = "内置无线 ADB 激活后可以关闭无线调试和 Wi-Fi 吗？",
-                answer = "可以。完成配对并点「一键激活保活」后，应用会拉起独立离线守护进程，之后可立刻关闭「无线调试」与 Wi-Fi 离线使用；仅在手机重启后需重新打开一次无线调试点「一键激活」（无需重新配对）。"
+                answer = "断 Wi-Fi 切移动流量通常可以继续离线使用；但 Android 14/15/16 及小米 HyperOS、OPPO ColorOS、vivo OriginOS 等系统在手动关闭「无线调试」总开关时会连带杀掉所有 ADB 子进程（与 Shizuku 相同）。因此建议保持「无线调试」开关开启（未连 Wi-Fi 时不会耗电），直接切换移动数据即可。"
             ),
             GuideFaqSpec(
                 question = "悬浮按钮挡住了按键怎么移动或隐藏？",

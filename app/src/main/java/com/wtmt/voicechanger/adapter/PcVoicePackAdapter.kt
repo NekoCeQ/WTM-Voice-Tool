@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.wtmt.voicechanger.data.ConfigStore
 import com.wtmt.voicechanger.data.PackSourceType
+import com.wtmt.voicechanger.data.SafeZipExtractor
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackRepository
 import com.wtmt.voicechanger.fmod.AudioDecoder
@@ -70,7 +71,8 @@ data class PcAdaptSession(
     val languageTarget: LanguageTarget,
     val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
     val eventOverrides: ResolvedEventOverrides? = null,
-    val customEventNotice: String? = null
+    val customEventNotice: String? = null,
+    val likelyHealthyMobilePackNotice: String? = null
 )
 
 class PcVoicePackAdapter(
@@ -92,58 +94,15 @@ class PcVoicePackAdapter(
             val ins = context.contentResolver.openInputStream(uri)
                 ?: error("无法读取所选 ZIP 文件")
 
-            ins.use { rawIn ->
-                ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
-                    val canonicalRoot = stagingDir.canonicalPath + File.separator
-                    val buf = ByteArray(64 * 1024)
-                    var totalBytes = 0L
-                    while (true) {
-                        val entry = zis.nextEntry ?: break
-                        if (entry.isDirectory) {
-                            zis.closeEntry()
-                            continue
-                        }
-                        val rawNorm = entry.name.replace('\\', '/').trimStart('/')
-                        if (rawNorm.contains("__MACOSX/") || !rawNorm.lowercase().endsWith(".bank")) {
-                            skipped++
-                            zis.closeEntry()
-                            continue
-                        }
-                        val norm = PathSafetyGuard.sanitizeRelativePath(rawNorm)
-                            ?: error("非法 ZIP 路径: $rawNorm")
-                        PathSafetyGuard.checkImportFileQuota(
-                            currentFileCount = extracted.size,
-                            currentTotalBytes = totalBytes,
-                            nextFileBytes = entry.size.coerceAtLeast(0L),
-                            fileName = norm
-                        ).getOrThrow()
-
-                        val outFile = File(stagingDir, norm)
-                        if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
-                            error("非法 ZIP 路径: $norm")
-                        }
-                        outFile.parentFile?.mkdirs()
-                        var written = 0L
-                        FileOutputStream(outFile).use { fos ->
-                            while (true) {
-                                val r = zis.read(buf)
-                                if (r <= 0) break
-                                written += r
-                                if (written > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
-                                    error("安全熔断：压缩包文件「$norm」体积超过 512 MB 上限")
-                                }
-                                if (totalBytes + written > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
-                                    error("安全熔断：端游语音包解压总大小超过 1.5 GB 上限")
-                                }
-                                fos.write(buf, 0, r)
-                            }
-                        }
-                        totalBytes += written
-                        extracted.add(norm to outFile)
-                        zis.closeEntry()
-                    }
-                }
+            val extractRes = ins.use { rawIn ->
+                SafeZipExtractor.extractFromStream(
+                    inputStream = rawIn,
+                    stagingDir = stagingDir,
+                    entryFilter = { norm -> norm.lowercase().endsWith(".bank") }
+                )
             }
+            val extracted = extractRes.extracted
+            val skipped = extractRes.skippedCount
 
             if (extracted.isEmpty()) {
                 stagingDir.deleteRecursively()
@@ -291,6 +250,12 @@ class PcVoicePackAdapter(
                 .thenBy { it.sourceRelativePath.lowercase() }
         )
 
+        val likelyHealthyMobilePackNotice = detectLikelyHealthyMobilePackNotice(
+            items = items,
+            hasDetectedGameDir = gameBanks.isNotEmpty(),
+            hasCustomEventOverrides = eventOverrides != null
+        )
+
         return PcAdaptSession(
             sourceName = sourceName.substringBeforeLast('.'),
             stagingDir = stagingDir,
@@ -299,7 +264,8 @@ class PcVoicePackAdapter(
             skippedFilesCount = skipped,
             languageTarget = languageTarget,
             eventOverrides = eventOverrides,
-            customEventNotice = customEventNotice
+            customEventNotice = customEventNotice,
+            likelyHealthyMobilePackNotice = likelyHealthyMobilePackNotice
         )
     }
 
@@ -319,7 +285,54 @@ class PcVoicePackAdapter(
                 .thenByDescending { (it.bankInfo?.totalSubsounds ?: 0) > 0 }
                 .thenBy { it.sourceRelativePath.lowercase() }
         )
-        return session.copy(items = rematched, languageTarget = newTarget)
+        return session.copy(
+            items = rematched,
+            languageTarget = newTarget,
+            likelyHealthyMobilePackNotice = detectLikelyHealthyMobilePackNotice(
+                items = rematched,
+                hasDetectedGameDir = session.detectedGameBanks.isNotEmpty(),
+                hasCustomEventOverrides = session.eventOverrides != null
+            )
+        )
+    }
+
+    /**
+     * Imports the enabled files of an already-healthy mobile pack session directly into the
+     * voice pack library without running PC-to-Mobile FMOD re-transplantation.
+     */
+    suspend fun importSessionDirectlyAsMobilePack(
+        session: PcAdaptSession,
+        packName: String,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<VoicePack> = withContext(Dispatchers.IO) {
+        runCatching {
+            val enabledItems = session.items.filter { it.enabled && it.sourceFile.exists() }
+            require(enabledItems.isNotEmpty()) { "请至少勾选一个需要导入的 .bank 文件" }
+
+            val rawList = enabledItems.map { item ->
+                val targetName = item.targetRelativePath
+                    .replace('\\', '/')
+                    .trim('/')
+                    .substringAfterLast('/')
+                    .ifBlank { stripDuplicateDownloadSuffix(item.sourceFile.name) }
+                targetName to item.sourceFile
+            }
+            val normalizedMap = VoicePackRepository.normalizeRelativePaths(rawList)
+            val installedLower = session.detectedGameBanks
+                .map { it.substringAfterLast('/').lowercase() }
+                .toSet()
+            val filtered = VoicePackRepository.filterImportedBankEntries(normalizedMap, installedLower)
+            require(filtered.kept.isNotEmpty()) { "没有可导入的有效手游音频文件" }
+
+            repository.createPackFromStagedFiles(
+                name = packName.trim().ifEmpty { session.sourceName },
+                author = "本地导入",
+                description = "直接作为手游已适配语音包导入 (${filtered.kept.size} 个文件)",
+                sourceType = PackSourceType.MOBILE_IMPORT,
+                stagedMap = filtered.kept,
+                onProgress = onProgress
+            ).getOrThrow()
+        }
     }
 
     private fun buildMappingItem(
@@ -330,9 +343,10 @@ class PcVoicePackAdapter(
         languageTarget: LanguageTarget,
         existingId: String? = null
     ): BankMappingItem {
-        val match = matchPcBankFilename(file.name, gameBanks, languageTarget)
-        val isMasterBank = file.name.lowercase().startsWith("masterbank")
-        val isAssetsBank = file.name.lowercase().endsWith(".assets.bank")
+        val cleanSourceName = stripDuplicateDownloadSuffix(file.name)
+        val match = matchPcBankFilename(cleanSourceName, gameBanks, languageTarget)
+        val isMasterBank = cleanSourceName.lowercase().startsWith("masterbank")
+        val isAssetsBank = cleanSourceName.lowercase().endsWith(".assets.bank")
         val isEmptyAudioBank = bankInfo != null &&
             bankInfo.isRiffFev &&
             bankInfo.totalSubsounds == 0
@@ -795,8 +809,50 @@ class PcVoicePackAdapter(
             RegexOption.IGNORE_CASE
         )
 
+        private val DUPLICATE_DOWNLOAD_SUFFIX_REGEX =
+            Regex("\\s*\\(\\d+\\)(?=\\.assets\\.bank$|\\.bank$|\\.fsb$)", RegexOption.IGNORE_CASE)
+
+        /**
+         * Strips browser/QQ/WeChat duplicate-download suffixes like `(1)`, `(4)`, ` (2)` right before
+         * `.bank` / `.assets.bank` / `.fsb` (e.g. `mobile_base.assets(4).bank` -> `mobile_base.assets.bank`).
+         */
+        fun stripDuplicateDownloadSuffix(fileName: String): String {
+            val base = fileName.replace('\\', '/').substringAfterLast('/')
+            return DUPLICATE_DOWNLOAD_SUFFIX_REGEX.replace(base, "")
+        }
+
+        /**
+         * Detects when a pack opened in the PC Adapter is already a healthy, mobile-ready pack
+         * (no corrupted SNDH/SND chunks, no Vorbis cannon banks requiring FADPCM cross-codec rebuild,
+         * no PC custom event graph, and all enabled audio items already exact-match installed game files).
+         */
+        fun detectLikelyHealthyMobilePackNotice(
+            items: List<BankMappingItem>,
+            hasDetectedGameDir: Boolean,
+            hasCustomEventOverrides: Boolean
+        ): String? {
+            if (!hasDetectedGameDir || hasCustomEventOverrides) return null
+            val activeAudioItems = items.filter { it.enabled && (it.bankInfo?.totalSubsounds ?: 0) > 0 }
+            if (activeAudioItems.isEmpty()) return null
+            if (activeAudioItems.any { it.bankInfo?.hasCorruptedSndh == true }) return null
+
+            val hasVorbisCannonBank = activeAudioItems.any { item ->
+                val targetLow = item.targetRelativePath.substringAfterLast('/').lowercase()
+                val isCannonBank = targetLow == "mobile_base.assets.bank" ||
+                    targetLow == "mobile_tanks.assets.bank" ||
+                    targetLow == "mobile.assets.bank"
+                isCannonBank && item.bankInfo?.primaryMode == Fsb5Mode.VORBIS
+            }
+            if (hasVorbisCannonBank) return null
+
+            val allExact = activeAudioItems.all { it.confidence == MatchConfidence.EXACT }
+            if (!allExact) return null
+
+            return "检测到这可能已是完好的「手游已适配语音包」（文件名与结构均已匹配手游），无需重复适配转换。建议直接点击下方「直接作为手游包导入」更快且保留原包结构；仅在需要强改语言槽位或叠加音量增强时才需继续转换。"
+        }
+
         fun detectLanguageFromFilename(fileName: String): DetectedLanguage? {
-            val baseName = fileName.replace('\\', '/').substringAfterLast('/')
+            val baseName = stripDuplicateDownloadSuffix(fileName)
             val low = baseName.lowercase()
             val stem = when {
                 low.endsWith(".assets.bank") -> baseName.dropLast(".assets.bank".length)
@@ -874,22 +930,23 @@ class PcVoicePackAdapter(
             installedGameBanks: List<String>,
             languageTarget: LanguageTarget
         ): MatchDecision {
-            val isAssetsBank = sourceFileName.lowercase().endsWith(".assets.bank")
+            val normalizedFileName = stripDuplicateDownloadSuffix(sourceFileName)
+            val isAssetsBank = normalizedFileName.lowercase().endsWith(".assets.bank")
             val ext = if (isAssetsBank) ".assets.bank" else ".bank"
-            val stem = sourceFileName.dropLast(ext.length)
+            val stem = normalizedFileName.dropLast(ext.length)
 
             // Build lookup maps of installed game banks (case-insensitive)
             val byFileNameLower = installedGameBanks.associateBy { it.substringAfterLast('/').lowercase() }
 
             if (languageTarget == LanguageTarget.KEEP_ORIGINAL) {
                 if (installedGameBanks.isEmpty()) {
-                    return MatchDecision(sourceFileName, MatchConfidence.EXACT)
+                    return MatchDecision(normalizedFileName, MatchConfidence.EXACT)
                 }
-                byFileNameLower[sourceFileName.lowercase()]?.let { exactPath ->
+                byFileNameLower[normalizedFileName.lowercase()]?.let { exactPath ->
                     return MatchDecision(exactPath, MatchConfidence.EXACT)
                 }
                 return MatchDecision(
-                    targetRelativePath = sourceFileName,
+                    targetRelativePath = normalizedFileName,
                     confidence = MatchConfidence.UNMATCHED,
                     note = "游戏目录未找到同名文件，可点击手动指定"
                 )
@@ -914,9 +971,12 @@ class PcVoicePackAdapter(
 
             // 1. Exact filename match (when AUTO_MATCH)
             if (languageTarget == LanguageTarget.AUTO_MATCH) {
-                byFileNameLower[sourceFileName.lowercase()]?.let { exactPath ->
+                byFileNameLower[normalizedFileName.lowercase()]?.let { exactPath ->
                     val langLabel = detectLanguageFromFilename(exactPath)?.displayName
-                    val noteText = if (langLabel != null) "文件名精确匹配 ($langLabel)" else ""
+                    val strippedNote = if (!normalizedFileName.equals(sourceFileName.substringAfterLast('/'), ignoreCase = true)) {
+                        "已自动忽略重复下载后缀 · "
+                    } else ""
+                    val noteText = if (langLabel != null) "${strippedNote}文件名精确匹配 ($langLabel)" else strippedNote.trimEnd(' ', '·')
                     return MatchDecision(exactPath, MatchConfidence.EXACT, noteText)
                 }
             }

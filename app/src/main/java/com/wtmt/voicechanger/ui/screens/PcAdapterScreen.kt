@@ -1,6 +1,7 @@
 package com.wtmt.voicechanger.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,9 +25,11 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -79,6 +82,7 @@ fun PcAdapterScreen(
     onToggleEnabled: (String, Boolean) -> Unit,
     onUpdateTargetPath: (String, String) -> Unit,
     onClearSession: () -> Unit,
+    onDirectImportAsMobile: () -> Unit,
     onBuildPack: (String, String) -> Unit
 ) {
     var editingMappingItem by remember { mutableStateOf<BankMappingItem?>(null) }
@@ -232,6 +236,58 @@ fun PcAdapterScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (!session.likelyHealthyMobilePackNotice.isNullOrBlank()) {
+                item {
+                    Surface(
+                        color = WtmColors.ElectricCyan.copy(alpha = 0.11f),
+                        shape = ObsidianShapes.CardMedium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = 1.dp,
+                                color = WtmColors.ElectricCyan.copy(alpha = 0.42f),
+                                shape = ObsidianShapes.CardMedium
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = WtmColors.ElectricCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "疑似已是完好的手游已适配语音包",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WtmColors.ElectricCyan
+                                )
+                            }
+                            Text(
+                                text = session.likelyHealthyMobilePackNotice,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = WtmColors.TextPrimary
+                            )
+                            Button(
+                                onClick = onDirectImportAsMobile,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = ObsidianShapes.ButtonPrimary
+                            ) {
+                                Text("直接作为手游包导入（推荐 · 更快）", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 GlassCard(containerColor = WtmColors.SurfaceElevated) {
                     Column(

@@ -387,6 +387,7 @@ class MainActivity : ComponentActivity() {
                                                         onToggleEnabled = { id, en -> viewModel.togglePcMappingEnabled(id, en) },
                                                         onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
                                                         onClearSession = { viewModel.clearPcSession() },
+                                                        onDirectImportAsMobile = { viewModel.importPcSessionDirectlyAsMobilePack() },
                                                         onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) }
                                                     )
 

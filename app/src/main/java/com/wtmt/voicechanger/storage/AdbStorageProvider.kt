@@ -61,7 +61,7 @@ class AdbStorageProvider(
                 2000 -> "ADB/UID 2000"
                 else -> "UID ${ping.uid}"
             }
-            "离线保活守护进程已激活 ($uidLabel)，现在可关闭无线调试与 Wi-Fi 正常使用"
+            "离线保活守护进程已激活 ($uidLabel)。提示：部分机型关闭「无线调试」开关会连带停止进程，建议保持开启（直接断 Wi-Fi 切流量通常不受影响）"
         }
     }
 
@@ -91,9 +91,9 @@ class AdbStorageProvider(
                     mode = mode,
                     state = ProviderState.READY,
                     message = if (dirExists) {
-                        "离线保活运行中 ($uidLabel · 可关闭无线调试)，已检测到游戏音频目录"
+                        "离线保活运行中 ($uidLabel · 建议保持无线调试开启)，已检测到游戏音频目录"
                     } else {
-                        "离线保活运行中 ($uidLabel · 可关闭无线调试)（目标目录尚未存在，可在设置中检查路径）"
+                        "离线保活运行中 ($uidLabel · 建议保持无线调试开启)（目标目录尚未存在，可在设置中检查路径）"
                     }
                 )
             }
@@ -108,7 +108,7 @@ class AdbStorageProvider(
                 ProviderStatus(
                     mode = mode,
                     state = ProviderState.PERMISSION_REQUIRED,
-                    message = "免装 Shizuku：首次通过通知栏配对 1 次，激活后即可关闭无线调试离线使用"
+                    message = "免装 Shizuku：首次通过通知栏配对 1 次，激活后断 Wi-Fi 切流量也可用（部分机型请保持无线调试开关开启）"
                 )
             }
         }

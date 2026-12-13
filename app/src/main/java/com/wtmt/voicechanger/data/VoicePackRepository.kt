@@ -114,72 +114,22 @@ class VoicePackRepository(
             val stagingDir = File(context.cacheDir, "zip_import_${System.nanoTime()}").apply { mkdirs() }
             try {
                 onProgress(0.1f, "正在解压语音包...")
-                val extracted = mutableListOf<Pair<String, File>>()
                 val ins = context.contentResolver.openInputStream(uri)
                     ?: error("无法打开所选 ZIP 文件")
 
-                ins.use { rawIn ->
-                    ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
-                        val canonicalRoot = stagingDir.canonicalPath + File.separator
-                        val buf = ByteArray(64 * 1024)
-                        var totalBytes = 0L
-                        var skippedNonAudio = 0
-                        while (true) {
-                            val entry = zis.nextEntry ?: break
-                            if (entry.isDirectory) {
-                                zis.closeEntry()
-                                continue
-                            }
-                            val rawName = entry.name.replace('\\', '/').trimStart('/')
-                            if (rawName.isBlank() || rawName.contains("__MACOSX/") || rawName.endsWith(".DS_Store")) {
-                                zis.closeEntry()
-                                continue
-                            }
-                            val normName = PathSafetyGuard.sanitizeRelativePath(rawName)
-                                ?: error("ZIP 中存在非法路径穿越条目: $rawName")
-                            if (!PathSafetyGuard.isVoicePackAudioFile(normName)) {
-                                skippedNonAudio++
-                                zis.closeEntry()
-                                continue
-                            }
-                            PathSafetyGuard.checkImportFileQuota(
-                                currentFileCount = extracted.size,
-                                currentTotalBytes = totalBytes,
-                                nextFileBytes = entry.size.coerceAtLeast(0L),
-                                fileName = normName
-                            ).getOrThrow()
-
-                            val outFile = File(stagingDir, normName)
-                            if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
-                                error("ZIP 中存在非法路径穿越条目: $normName")
-                            }
-                            outFile.parentFile?.mkdirs()
-                            var writtenForFile = 0L
-                            FileOutputStream(outFile).use { fos ->
-                                while (true) {
-                                    val r = zis.read(buf)
-                                    if (r <= 0) break
-                                    writtenForFile += r
-                                    if (writtenForFile > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
-                                        error("安全熔断：压缩包内文件「$normName」解压体积超过 512 MB 上限")
-                                    }
-                                    if (totalBytes + writtenForFile > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
-                                        error("安全熔断：压缩包解压总大小超过 1.5 GB 上限")
-                                    }
-                                    fos.write(buf, 0, r)
-                                }
-                            }
-                            totalBytes += writtenForFile
-                            extracted.add(normName to outFile)
-                            zis.closeEntry()
-                        }
-                        if (extracted.isEmpty()) {
-                            if (skippedNonAudio > 0) {
-                                error("压缩包内未找到任何 .bank / .fsb 语音文件（已自动跳过 $skippedNonAudio 个非语音文件）")
-                            } else {
-                                error("ZIP 压缩包内没有可用文件")
-                            }
-                        }
+                val extractRes = ins.use { rawIn ->
+                    SafeZipExtractor.extractFromStream(
+                        inputStream = rawIn,
+                        stagingDir = stagingDir,
+                        entryFilter = { normName -> PathSafetyGuard.isVoicePackAudioFile(normName) }
+                    )
+                }
+                val extracted = extractRes.extracted
+                if (extracted.isEmpty()) {
+                    if (extractRes.skippedCount > 0) {
+                        error("压缩包内未找到任何 .bank / .fsb 语音文件（已自动跳过 ${extractRes.skippedCount} 个非语音文件）")
+                    } else {
+                        error("ZIP 压缩包内没有可用文件")
                     }
                 }
 

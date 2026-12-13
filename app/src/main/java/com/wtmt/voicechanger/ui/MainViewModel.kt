@@ -725,7 +725,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val catHint = PackContentDetector.formatSummary(
                     PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
-                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
+                val corruptHint = if (pack.hasCorruptedFiles) " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸" else ""
+                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
             }
@@ -744,7 +745,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val catHint = PackContentDetector.formatSummary(
                     PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
-                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
+                val corruptHint = if (pack.hasCorruptedFiles) " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸" else ""
+                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
             }
@@ -1029,6 +1031,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     AppLogger.e("PcAdapter", "buildMobilePack failed", e)
                     toast("生成失败: ${e.message}")
                 }
+            }
+        }
+    }
+
+    fun importPcSessionDirectlyAsMobilePack() {
+        val session = _pcSession.value ?: return
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("直接导入手游语音包", "正在写入语音包库...", 0f)
+            val res = pcAdapter.importSessionDirectlyAsMobilePack(
+                session = session,
+                packName = session.sourceName
+            ) { p, msg ->
+                _busyTask.value = BusyTask("直接导入手游语音包", msg, p)
+            }
+            _busyTask.value = null
+            res.onSuccess { pack ->
+                AppLogger.i("PcAdapter", "directImport ok: name=${pack.name}, files=${pack.files.size}")
+                pcAdapter.disposeSession(session)
+                _pcSession.value = null
+                selectPackAutoSlot(pack)
+                _selectedTab.value = AppTab.HOME
+                val catHint = PackContentDetector.formatSummary(
+                    PackContentDetector.detectFromPackFiles(pack.files)
+                )
+                val catSuffix = if (catHint != null) " · 包含: $catHint" else ""
+                toast("已直接导入「${pack.name}」(${pack.files.size} 个文件$catSuffix)")
+            }.onFailure { e ->
+                AppLogger.e("PcAdapter", "directImport failed", e)
+                toast("直接导入失败: ${e.message}")
             }
         }
     }

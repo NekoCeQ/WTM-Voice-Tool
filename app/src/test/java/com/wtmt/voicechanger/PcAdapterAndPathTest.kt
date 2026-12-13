@@ -583,4 +583,134 @@ class PcAdapterAndPathTest {
         assertFalse(com.wtmt.voicechanger.data.PackContentDetector.isCannonOnlyPack(hybridPack))
         assertTrue(com.wtmt.voicechanger.data.PackContentDetector.hasCannonContent(hybridPack))
     }
+
+    @Test
+    fun `strips duplicate download suffix and matches installed game bank`() {
+        assertEquals(
+            "mobile_base.assets.bank",
+            PcVoicePackAdapter.stripDuplicateDownloadSuffix("mobile_base.assets(4).bank")
+        )
+        assertEquals(
+            "mobile_tanks.assets.bank",
+            PcVoicePackAdapter.stripDuplicateDownloadSuffix("mobile_tanks (2).assets.bank")
+        )
+        val installed = listOf("mobile_base.assets.bank", "mobile_tanks.assets.bank")
+        val match = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "mobile_base.assets(4).bank",
+            installedGameBanks = installed,
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        assertEquals("mobile_base.assets.bank", match.targetRelativePath)
+        assertEquals(MatchConfidence.EXACT, match.confidence)
+    }
+
+    @Test
+    fun `healthy mobile pack notice skips corrupted and Vorbis cannon banks`() {
+        val dummyFile = File("dummy.bank")
+        fun fakeBank(mode: Fsb5Mode, corrupted: String? = null): FmodBankInfo = FmodBankInfo(
+            fileName = "test.assets.bank",
+            fileSize = 1024L,
+            isRiffFev = true,
+            fmodVersion = 142,
+            compatVersion = 142,
+            chunks = emptyList(),
+            sndhMode = SndhOffsetMode.ABSOLUTE_FILE,
+            sndhHeaderValue = 0,
+            sndhEntries = emptyList(),
+            fsb5Blocks = listOf(
+                Fsb5ContainerInfo(
+                    blockIndex = 0,
+                    fileOffset = 0L,
+                    version = 1,
+                    numSamples = 1,
+                    shdrSize = 8,
+                    nameTableSize = 0,
+                    dataSize = 128,
+                    mode = mode,
+                    dataStartOffset = 68L,
+                    samples = listOf(Fsb5SampleInfo(0, "voice_message_1", 44100, 1, 1000, 0L, 128, mode))
+                )
+            ),
+            sndhCorruptionReason = corrupted
+        )
+
+        val healthyVoice = listOf(
+            BankMappingItem(
+                sourceRelativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                sourceFile = dummyFile,
+                targetRelativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                confidence = MatchConfidence.EXACT,
+                bankInfo = fakeBank(Fsb5Mode.VORBIS),
+                enabled = true
+            )
+        )
+        assertTrue(
+            PcVoicePackAdapter.detectLikelyHealthyMobilePackNotice(
+                items = healthyVoice,
+                hasDetectedGameDir = true,
+                hasCustomEventOverrides = false
+            ) != null
+        )
+
+        // Old Vorbis cannon pack must NOT trigger "already healthy mobile pack"
+        val vorbisCannon = listOf(
+            BankMappingItem(
+                sourceRelativePath = "mobile_tanks.assets.bank",
+                sourceFile = dummyFile,
+                targetRelativePath = "mobile_tanks.assets.bank",
+                confidence = MatchConfidence.EXACT,
+                bankInfo = fakeBank(Fsb5Mode.VORBIS),
+                enabled = true
+            )
+        )
+        assertEquals(
+            null,
+            PcVoicePackAdapter.detectLikelyHealthyMobilePackNotice(
+                items = vorbisCannon,
+                hasDetectedGameDir = true,
+                hasCustomEventOverrides = false
+            )
+        )
+
+        // Corrupted bank must NOT trigger "already healthy mobile pack"
+        val corrupted = listOf(
+            BankMappingItem(
+                sourceRelativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                sourceFile = dummyFile,
+                targetRelativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+                confidence = MatchConfidence.EXACT,
+                bankInfo = fakeBank(Fsb5Mode.VORBIS, corrupted = "SND 音频块体积越界"),
+                enabled = true
+            )
+        )
+        assertEquals(
+            null,
+            PcVoicePackAdapter.detectLikelyHealthyMobilePackNotice(
+                items = corrupted,
+                hasDetectedGameDir = true,
+                hasCustomEventOverrides = false
+            )
+        )
+    }
+
+    @Test
+    fun `safe zip extractor translates invalid block type and rejects disguised rar`() {
+        val translated = com.wtmt.voicechanger.data.SafeZipExtractor.translateZipException(
+            java.util.zip.ZipException("invalid block type")
+        )
+        assertTrue(translated.message.orEmpty().contains("导入文件夹"))
+
+        val tmpDir = File.createTempFile("safe_zip_test_", "").apply { delete(); mkdirs() }
+        try {
+            val fakeRar = File(tmpDir, "fake.zip").apply {
+                writeBytes(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+            }
+            val err = runCatching {
+                com.wtmt.voicechanger.data.SafeZipExtractor.extractFromFile(fakeRar, File(tmpDir, "out")) { true }
+            }.exceptionOrNull()
+            assertTrue(err?.message.orEmpty().contains("RAR"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

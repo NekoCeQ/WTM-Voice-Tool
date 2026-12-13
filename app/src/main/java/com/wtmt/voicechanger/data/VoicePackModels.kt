@@ -142,6 +142,16 @@ data class VoicePack(
             adapterEngineVersion < currentAdapterEngineVersion &&
             dismissedReAdaptVersion < currentAdapterEngineVersion
     }
+
+    val corruptedFiles: List<VoicePackFile>
+        get() = files.filter {
+            it.fmodSummary.contains("损坏") ||
+                it.fmodSummary.contains("可能爆音") ||
+                it.fmodSummary.contains("越界")
+        }
+
+    val hasCorruptedFiles: Boolean
+        get() = corruptedFiles.isNotEmpty()
 }
 
 @Serializable

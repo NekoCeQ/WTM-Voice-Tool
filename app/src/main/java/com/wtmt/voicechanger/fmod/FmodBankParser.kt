@@ -104,6 +104,7 @@ object FmodBankParser {
         var pos = 12L
         var fmodVersion: Int? = null
         var compatVersion: Int? = null
+        var sndChunkDeclaredOverflow = false
 
         val chunkHdr = ByteArray(8)
         while (pos + 8 <= fileSize) {
@@ -113,6 +114,9 @@ object FmodBankParser {
             val size = readU32Le(chunkHdr, 4)
             val dataOffset = pos + 8
             if (dataOffset > fileSize) break
+            if (fourCC == "SND " && dataOffset + size > fileSize) {
+                sndChunkDeclaredOverflow = true
+            }
             val clampedSize = size.coerceAtMost(fileSize - dataOffset)
             chunks.add(RiffChunkInfo(fourCC, pos, dataOffset, clampedSize))
 
@@ -189,7 +193,7 @@ object FmodBankParser {
             sndDataOffset = sndChunk?.dataOffset ?: 0L,
             fileSize = fileSize,
             parsedBlockCount = fsbBlocks.size
-        )
+        ) ?: if (sndChunkDeclaredOverflow) "SND 音频块体积越界" else null
 
         return FmodBankInfo(
             fileName = fileName,
@@ -224,6 +228,7 @@ object FmodBankParser {
 
         // Scan top-level chunks (and nested LIST/PROJ) available inside prefixBytes
         var sndDataOffset: Long? = null
+        var sndChunkDeclaredOverflow = false
         var sndhDataOffset: Int? = null
         var sndhDataSize: Int = 0
 
@@ -235,6 +240,9 @@ object FmodBankParser {
                 val dataOff = pos + 8
                 if (cid == "SND ") {
                     sndDataOffset = dataOff.toLong()
+                    if (declaredFileSize > 0L && dataOff.toLong() + csz > effectiveFileSize) {
+                        sndChunkDeclaredOverflow = true
+                    }
                     return
                 }
                 if (cid == "SNDH" && csz >= 12L && dataOff + csz <= prefixBytes.size) {
@@ -280,13 +288,14 @@ object FmodBankParser {
             sndDataOffset != null && hasFsb5Magic(sndOff + first.offset) -> SndhOffsetMode.RELATIVE_TO_SND
             else -> SndhOffsetMode.ABSOLUTE_FILE
         }
-        return validateSndhIntegrity(
+        val sndhReason = validateSndhIntegrity(
             sndhEntries = entries,
             sndhMode = mode,
             sndDataOffset = sndOff,
             fileSize = effectiveFileSize,
             parsedBlockCount = null
         )
+        return sndhReason ?: if (sndChunkDeclaredOverflow) "SND 音频块体积越界" else null
     }
 
     private fun validateSndhIntegrity(

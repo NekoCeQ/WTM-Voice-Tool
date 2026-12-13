@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -75,19 +77,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
@@ -169,6 +168,7 @@ fun PacksScreen(
     var confirmDirectApplyPack by remember { mutableStateOf<VoicePack?>(null) }
     var overlayGuidePack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
     var firstLaunchGuidePack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
+    var corruptedLaunchGuardPack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
     var confirmDismissHeroFlowTip by remember { mutableStateOf(false) }
     var packSearchQuery by remember { mutableStateOf("") }
     var integrityBannerDismissedSession by remember { mutableStateOf(false) }
@@ -218,8 +218,7 @@ fun PacksScreen(
     val selectedPackIds = remember(selectedPacks) { selectedPacks.map { it.id }.toSet() }
     val activePackIds = remember(activePacks) { activePacks.map { it.id }.toSet() }
 
-    fun handleLaunchRequest(targetPacks: List<VoicePack>, launchGame: Boolean) {
-        if (targetPacks.isEmpty()) return
+    fun proceedLaunchAfterCorruptionCheck(targetPacks: List<VoicePack>, launchGame: Boolean) {
         if (config.enableFloatingOverlay && !hasOverlayPermission) {
             overlayGuidePack = targetPacks to launchGame
         } else if (!config.launchGuideShown) {
@@ -227,6 +226,15 @@ fun PacksScreen(
         } else {
             onStartHotSwap(targetPacks.map { it.id }, launchGame)
         }
+    }
+
+    fun handleLaunchRequest(targetPacks: List<VoicePack>, launchGame: Boolean) {
+        if (targetPacks.isEmpty()) return
+        if (targetPacks.any { it.hasCorruptedFiles }) {
+            corruptedLaunchGuardPack = targetPacks to launchGame
+            return
+        }
+        proceedLaunchAfterCorruptionCheck(targetPacks, launchGame)
     }
 
     LazyColumn(
@@ -946,28 +954,10 @@ fun PacksScreen(
         }
     }
 
-    // 5. Inspect Pack Files BottomSheet
+    // 5. Inspect Pack Files BottomSheet (non-draggable bottom dialog so LazyColumn scrolls freely without sheet swipe conflicts)
     inspectingPack?.let { pack ->
-        val blockSheetNestedScroll = remember {
-            object : NestedScrollConnection {
-                override fun onPostScroll(
-                    consumed: Offset,
-                    available: Offset,
-                    source: NestedScrollSource
-                ): Offset = available
-
-                override suspend fun onPostFling(
-                    consumed: Velocity,
-                    available: Velocity
-                ): Velocity = available
-            }
-        }
-        ModalBottomSheet(
-            onDismissRequest = { inspectingPack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            dragHandle = null,
-            containerColor = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.SheetTop
+        NonDraggableBottomSheetDialog(
+            onDismissRequest = { inspectingPack = null }
         ) {
             Column(
                 modifier = Modifier
@@ -1006,8 +996,7 @@ fun PacksScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 460.dp)
-                        .nestedScroll(blockSheetNestedScroll),
+                        .heightIn(min = 180.dp, max = 480.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(pack.files) { pf ->
@@ -1169,6 +1158,74 @@ fun PacksScreen(
             onConfirm = { preset, overwrite, newName, selectedFiles ->
                 boostingPack = null
                 onBoostPackVolume(pack.id, preset, overwrite, newName, selectedFiles)
+            }
+        )
+    }
+
+    corruptedLaunchGuardPack?.let { (targetPacks, launchGame) ->
+        val badNames = targetPacks
+            .flatMap { it.corruptedFiles }
+            .map { it.relativePath.substringAfterLast('/') }
+            .distinct()
+            .take(4)
+            .joinToString("、")
+        AlertDialog(
+            onDismissRequest = { corruptedLaunchGuardPack = null },
+            shape = ObsidianShapes.CardLarge,
+            containerColor = WtmColors.SurfaceElevated,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Warning,
+                        contentDescription = null,
+                        tint = WtmColors.AlertCrimson,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text("检测到损坏音频文件，已拦截", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "选中的语音包包含结构损坏的 .bank 文件（$badNames），直接替换进游戏极易导致爆音杂音、大厅音效异常或闪退。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextPrimary
+                    )
+                    Text(
+                        text = "正确修复方法：请前往底部「工坊 -> PC 适配」，重新选择该包的原始压缩包或文件夹，利用手机原版模板重铸生成后再替换。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    shape = ObsidianShapes.ButtonCompact,
+                    onClick = {
+                        corruptedLaunchGuardPack = null
+                        onOpenPcAdapter()
+                    }
+                ) {
+                    Text("前往 PC 适配修复", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            corruptedLaunchGuardPack = null
+                            proceedLaunchAfterCorruptionCheck(targetPacks, launchGame)
+                        }
+                    ) {
+                        Text("仍要继续", color = WtmColors.AlertCrimson)
+                    }
+                    TextButton(onClick = { corruptedLaunchGuardPack = null }) {
+                        Text("取消")
+                    }
+                }
             }
         )
     }
@@ -1889,19 +1946,17 @@ private fun VolumeBoostBottomSheet(
     }
     val nativeReady = remember { NativeAudioBridge.isAvailable }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = WtmColors.SurfaceElevated,
-        shape = ObsidianShapes.SheetTop
+    NonDraggableBottomSheetDialog(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -1931,6 +1986,17 @@ private fun VolumeBoostBottomSheet(
                 }
                 if (nativeReady) {
                     StatusPill(text = "原生加速", color = WtmColors.SignalGreen)
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭",
+                        tint = WtmColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
@@ -2622,6 +2688,47 @@ private fun FirstLaunchStepLine(
                 lineHeight = 17.sp,
                 color = WtmColors.TextSecondary
             )
+        }
+    }
+}
+
+@Composable
+private fun NonDraggableBottomSheetDialog(
+    onDismissRequest: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismissRequest
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                color = WtmColors.SurfaceElevated,
+                shape = ObsidianShapes.SheetTop,
+                tonalElevation = 6.dp
+            ) {
+                content()
+            }
         }
     }
 }

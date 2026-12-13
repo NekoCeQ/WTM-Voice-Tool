@@ -1024,7 +1024,7 @@ private fun WirelessAdbProviderCard(
                 )
             } else {
                 Text(
-                    text = status?.message ?: "免装 Shizuku：配对激活一次后，关闭无线调试和 Wi-Fi 也可持续使用",
+                    text = status?.message ?: "免装 Shizuku：配对激活一次后断 Wi-Fi 切流量也可用（部分机型请保持无线调试开关开启，避免被系统连带停掉）",
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     color = if (isReady) WtmColors.SignalGreen else WtmColors.TextSecondary

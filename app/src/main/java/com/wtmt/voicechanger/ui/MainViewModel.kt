@@ -21,6 +21,7 @@ import com.wtmt.voicechanger.data.GameSoundItem
 import com.wtmt.voicechanger.data.PackContentDetector
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.PcPackHint
+import com.wtmt.voicechanger.data.PreloadedBankGuard
 import com.wtmt.voicechanger.data.ThemeAccent
 import com.wtmt.voicechanger.data.ThemeMode
 import com.wtmt.voicechanger.data.VoicePack

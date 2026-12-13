@@ -621,14 +621,27 @@ class PcAdapterAndPathTest {
                 Fsb5ContainerInfo(
                     blockIndex = 0,
                     fileOffset = 0L,
+                    totalSize = 196L,
                     version = 1,
-                    numSamples = 1,
-                    shdrSize = 8,
-                    nameTableSize = 0,
-                    dataSize = 128,
+                    baseHeaderSize = 60,
                     mode = mode,
-                    dataStartOffset = 68L,
-                    samples = listOf(Fsb5SampleInfo(0, "voice_message_1", 44100, 1, 1000, 0L, 128, mode))
+                    numSamples = 1,
+                    sampleHeaderSize = 8L,
+                    nameTableSize = 0L,
+                    dataSize = 128L,
+                    dataFileOffset = 68L,
+                    hashBytes = ByteArray(16),
+                    samples = listOf(
+                        Fsb5SampleInfo(
+                            index = 0,
+                            name = "voice_message_1",
+                            sampleRate = 44100,
+                            channels = 1,
+                            numSamples = 1000L,
+                            dataOffsetInFsbData = 0L,
+                            dataSize = 128L
+                        )
+                    )
                 )
             ),
             sndhCorruptionReason = corrupted

@@ -231,9 +231,29 @@ fun PacksScreen(
         }
     }
 
+    val referencePreloadedSizes = remember(
+        backupManifest,
+        gameFiles,
+        config.activePackId,
+        config.activeCannonPackId
+    ) {
+        com.wtmt.voicechanger.data.PreloadedBankGuard.buildReferenceSizes(
+            backupManifest = backupManifest,
+            gameFiles = gameFiles,
+            hasActivePack = config.activePackId != null || config.activeCannonPackId != null
+        )
+    }
+
     fun handleLaunchRequest(targetPacks: List<VoicePack>, launchGame: Boolean) {
         if (targetPacks.isEmpty()) return
-        if (targetPacks.any { it.hasCorruptedFiles }) {
+        if (targetPacks.any {
+                it.hasCorruptedFiles ||
+                    com.wtmt.voicechanger.data.PreloadedBankGuard.findOffsetMismatchFiles(
+                        it,
+                        referencePreloadedSizes
+                    ).isNotEmpty()
+            }
+        ) {
             corruptedLaunchGuardPack = targetPacks to launchGame
             return
         }
@@ -1166,15 +1186,25 @@ fun PacksScreen(
     }
 
     corruptedLaunchGuardPack?.let { (targetPacks, launchGame) ->
+        val hasStructuralCorruption = targetPacks.any { it.hasCorruptedFiles }
         val badNames = targetPacks
-            .flatMap { it.corruptedFiles }
+            .flatMap { pack ->
+                pack.corruptedFiles + com.wtmt.voicechanger.data.PreloadedBankGuard.findOffsetMismatchFiles(
+                    pack,
+                    referencePreloadedSizes
+                )
+            }
             .map { it.relativePath.substringAfterLast('/') }
             .distinct()
             .take(4)
             .joinToString("、")
         CorruptedBankBottomSheet(
-            title = "检测到损坏音频文件，已拦截",
-            description = "选中的语音包包含结构损坏的 .bank 文件（$badNames），直接替换进游戏极易导致爆音杂音、大厅音效异常或闪退。",
+            title = if (hasStructuralCorruption) "检测到损坏音频文件，已拦截" else "检测到旧版非原位适配文件，已拦截",
+            description = if (hasStructuralCorruption) {
+                "选中的语音包包含结构损坏的 .bank 文件（$badNames），直接替换进游戏极易导致爆音杂音、大厅音效异常或闪退。"
+            } else {
+                "选中的语音包中 $badNames 未与当前手机原版保持固定偏移（旧版适配或跨版本包），直接替换极易导致大厅或空战爆音。"
+            },
             advice = "正确修复方法：请前往底部「工坊 -> PC 适配」，重新选择该包的原始压缩包或文件夹，利用手机原版模板重铸生成后再替换。",
             primaryButtonText = "前往 PC 适配修复",
             secondaryButtonText = "仍要继续",
@@ -1191,14 +1221,22 @@ fun PacksScreen(
     }
 
     corruptedImportPack?.let { pack ->
-        val badNames = pack.corruptedFiles
+        val hasStructuralCorruption = pack.hasCorruptedFiles
+        val badNames = (pack.corruptedFiles + com.wtmt.voicechanger.data.PreloadedBankGuard.findOffsetMismatchFiles(
+            pack,
+            referencePreloadedSizes
+        ))
             .map { it.relativePath.substringAfterLast('/') }
             .distinct()
             .take(4)
             .joinToString("、")
         CorruptedBankBottomSheet(
-            title = "检测到损坏音频文件",
-            description = "已导入「${pack.name}」，但检测到结构损坏的 .bank 文件（$badNames），直接替换进游戏极易导致爆音杂音、大厅音效异常或闪退。",
+            title = if (hasStructuralCorruption) "检测到损坏音频文件" else "检测到旧版非原位适配文件",
+            description = if (hasStructuralCorruption) {
+                "已导入「${pack.name}」，但检测到结构损坏的 .bank 文件（$badNames），直接替换进游戏极易导致爆音杂音、大厅音效异常或闪退。"
+            } else {
+                "已导入「${pack.name}」，但检测到 $badNames 未与当前手机原版保持固定偏移（旧版适配或跨版本包），直接替换极易导致大厅或空战爆音。"
+            },
             advice = "建议前往底部「工坊 -> PC 适配」，重新选择该包的原始压缩包或文件夹，利用手机原版模板重铸后再使用。",
             primaryButtonText = "前往 PC 适配修复",
             secondaryButtonText = null,

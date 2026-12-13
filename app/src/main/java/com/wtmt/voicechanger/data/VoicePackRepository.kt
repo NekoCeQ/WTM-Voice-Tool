@@ -593,7 +593,10 @@ class VoicePackRepository(
      * Quickly inspects a ZIP archive's entry names (without full extraction)
      * to detect whether it looks like a PC War Thunder voice pack (sound/mod/, config.blk, leading underscore banks).
      */
-    suspend fun detectPcPackSignature(uri: Uri): PcPackHint = withContext(Dispatchers.IO) {
+    suspend fun detectPcPackSignature(
+        uri: Uri,
+        referencePreloadedBankSizes: Map<String, Long> = emptyMap()
+    ): PcPackHint = withContext(Dispatchers.IO) {
         runCatching {
             val displayName = queryDisplayName(uri) ?: "voice_pack.zip"
             var hasConfigBlk = false
@@ -603,6 +606,7 @@ class VoicePackRepository(
             var hasMobileGroundNewNaming = false
             var hasMetadataBankStub = false
             var corruptedBankInfo: String? = null
+            var offsetMismatchInfo: String? = null
             var bankCount = 0
 
             val ins = context.contentResolver.openInputStream(uri)
@@ -610,6 +614,7 @@ class VoicePackRepository(
             ins.use { raw ->
                 ZipInputStream(BufferedInputStream(raw)).use { zis ->
                     val prefixBuf = ByteArray(256 * 1024)
+                    val discardBuf = ByteArray(64 * 1024)
                     while (true) {
                         val entry = zis.nextEntry ?: break
                         val norm = entry.name.replace('\\', '/').lowercase()
@@ -627,20 +632,38 @@ class VoicePackRepository(
                             if (!fileName.endsWith(".assets.bank") && entry.size in 1L..32_768L) {
                                 hasMetadataBankStub = true
                             }
+                            val refSize = if (fileName in PreloadedBankGuard.PRELOADED_BANK_NAMES) {
+                                referencePreloadedBankSizes[fileName]
+                            } else {
+                                null
+                            }
                             // Fast prefix-only SNDH integrity inspection on .assets.bank entries (catches broken/outdated mobile mods)
-                            if (corruptedBankInfo == null && fileName.endsWith(".assets.bank")) {
+                            if ((corruptedBankInfo == null || (refSize != null && offsetMismatchInfo == null)) &&
+                                fileName.endsWith(".assets.bank")
+                            ) {
                                 var filled = 0
                                 while (filled < prefixBuf.size) {
                                     val r = zis.read(prefixBuf, filled, prefixBuf.size - filled)
                                     if (r <= 0) break
                                     filled += r
                                 }
-                                if (filled >= 20) {
+                                var actualEntrySize = if (entry.size > 0L) entry.size else filled.toLong()
+                                if (entry.size <= 0L && refSize != null && filled == prefixBuf.size) {
+                                    while (true) {
+                                        val r = zis.read(discardBuf)
+                                        if (r <= 0) break
+                                        actualEntrySize += r
+                                    }
+                                }
+                                if (corruptedBankInfo == null && filled >= 20) {
                                     val slice = if (filled == prefixBuf.size) prefixBuf else prefixBuf.copyOf(filled)
-                                    val err = FmodBankParser.inspectHeaderSndhCorruption(slice, entry.size)
+                                    val err = FmodBankParser.inspectHeaderSndhCorruption(slice, actualEntrySize)
                                     if (err != null) {
                                         corruptedBankInfo = "$fileName（$err）"
                                     }
+                                }
+                                if (offsetMismatchInfo == null && refSize != null && actualEntrySize > 0L && actualEntrySize != refSize) {
+                                    offsetMismatchInfo = "$fileName（非原位固定偏移，易导致大厅或空战爆音）"
                                 }
                             }
                         }
@@ -650,6 +673,7 @@ class VoicePackRepository(
             }
             val reasons = buildList {
                 if (corruptedBankInfo != null) add("检测到结构损坏文件 $corruptedBankInfo")
+                if (offsetMismatchInfo != null) add("检测到旧版非原位适配文件 $offsetMismatchInfo")
                 if (hasSoundModDir) add("包含 sound/mod 目录")
                 if (hasConfigBlk) add("包含端游 config.blk")
                 if (hasMasterBank) add("包含端游 masterbank")
@@ -661,7 +685,7 @@ class VoicePackRepository(
                 isLikelyPcPack = bankCount > 0 && reasons.isNotEmpty(),
                 reason = reasons.joinToString("、"),
                 bankCount = bankCount,
-                hasCorruptedBank = corruptedBankInfo != null
+                hasCorruptedBank = corruptedBankInfo != null || offsetMismatchInfo != null
             )
         }.getOrDefault(PcPackHint("voice_pack.zip", false, ""))
     }

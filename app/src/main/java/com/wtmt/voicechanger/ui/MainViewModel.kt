@@ -270,10 +270,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _corruptedImportPack.value = null
     }
 
+    private fun currentPreloadedReferenceSizes(): Map<String, Long> {
+        val cfg = configStore.current
+        return PreloadedBankGuard.buildReferenceSizes(
+            backupManifest = repository.backupManifest.value,
+            gameFiles = _gameFiles.value.map { it.entry },
+            hasActivePack = cfg.activePackId != null || cfg.activeCannonPackId != null
+        )
+    }
+
     fun smartImportZip(uri: Uri) {
         viewModelScope.launch {
             _busyTask.value = BusyTask("检测压缩包结构", "正在识别语音包格式...")
-            val hint = repository.detectPcPackSignature(uri)
+            val hint = repository.detectPcPackSignature(uri, currentPreloadedReferenceSizes())
             _busyTask.value = null
             if (hint.isLikelyPcPack) {
                 _pendingSmartZip.value = SmartZipPrompt(uri, hint)
@@ -732,9 +741,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val catHint = PackContentDetector.formatSummary(
                     PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
-                val corruptHint = if (pack.hasCorruptedFiles) " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸" else ""
+                val hasOffsetMismatch = PreloadedBankGuard.findOffsetMismatchFiles(
+                    pack,
+                    currentPreloadedReferenceSizes()
+                ).isNotEmpty()
+                val needsRepair = pack.hasCorruptedFiles || hasOffsetMismatch
+                val corruptHint = when {
+                    pack.hasCorruptedFiles -> " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸"
+                    hasOffsetMismatch -> " · 警告：含旧版非原位文件，请改用「PC 适配」重铸防爆音"
+                    else -> ""
+                }
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
-                if (pack.hasCorruptedFiles) {
+                if (needsRepair) {
                     _corruptedImportPack.value = pack
                 }
             }.onFailure { e ->
@@ -755,9 +773,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val catHint = PackContentDetector.formatSummary(
                     PackContentDetector.detectFromPackFiles(pack.files)
                 )?.let { " · 包含：$it" }.orEmpty()
-                val corruptHint = if (pack.hasCorruptedFiles) " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸" else ""
+                val hasOffsetMismatch = PreloadedBankGuard.findOffsetMismatchFiles(
+                    pack,
+                    currentPreloadedReferenceSizes()
+                ).isNotEmpty()
+                val needsRepair = pack.hasCorruptedFiles || hasOffsetMismatch
+                val corruptHint = when {
+                    pack.hasCorruptedFiles -> " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸"
+                    hasOffsetMismatch -> " · 警告：含旧版非原位文件，请改用「PC 适配」重铸防爆音"
+                    else -> ""
+                }
                 toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
-                if (pack.hasCorruptedFiles) {
+                if (needsRepair) {
                     _corruptedImportPack.value = pack
                 }
             }.onFailure { e ->

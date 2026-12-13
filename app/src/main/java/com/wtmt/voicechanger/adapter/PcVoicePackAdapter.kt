@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.wtmt.voicechanger.data.ConfigStore
 import com.wtmt.voicechanger.data.PackSourceType
+import com.wtmt.voicechanger.data.PreloadedBankGuard
 import com.wtmt.voicechanger.data.SafeZipExtractor
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackRepository
@@ -22,6 +23,7 @@ import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
 import com.wtmt.voicechanger.fmod.ResolvedEventOverrides
 import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
+import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +74,8 @@ data class PcAdaptSession(
     val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
     val eventOverrides: ResolvedEventOverrides? = null,
     val customEventNotice: String? = null,
-    val likelyHealthyMobilePackNotice: String? = null
+    val likelyHealthyMobilePackNotice: String? = null,
+    val preloadedReferenceSizes: Map<String, Long> = emptyMap()
 )
 
 class PcVoicePackAdapter(
@@ -192,7 +195,14 @@ class PcVoicePackAdapter(
         skipped: Int,
         languageTarget: LanguageTarget
     ): PcAdaptSession {
-        val gameBanks = fetchInstalledGameBankNames()
+        val gameFileEntries = fetchInstalledGameBankEntries()
+        val gameBanks = gameFileEntries.map { it.relativePath }
+        val cfg = configStore.current
+        val preloadedRefSizes = PreloadedBankGuard.buildReferenceSizes(
+            backupManifest = repository.backupManifest.value,
+            gameFiles = gameFileEntries,
+            hasActivePack = cfg.activePackId != null || cfg.activeCannonPackId != null
+        )
         val parsedList = extracted.map { (srcRel, file) ->
             Triple(srcRel, file, FmodBankParser.parse(file).getOrNull())
         }
@@ -251,7 +261,8 @@ class PcVoicePackAdapter(
         val likelyHealthyMobilePackNotice = detectLikelyHealthyMobilePackNotice(
             items = items,
             hasDetectedGameDir = gameBanks.isNotEmpty(),
-            hasCustomEventOverrides = eventOverrides != null
+            hasCustomEventOverrides = eventOverrides != null,
+            preloadedReferenceSizes = preloadedRefSizes
         )
 
         return PcAdaptSession(
@@ -263,7 +274,8 @@ class PcVoicePackAdapter(
             languageTarget = languageTarget,
             eventOverrides = eventOverrides,
             customEventNotice = customEventNotice,
-            likelyHealthyMobilePackNotice = likelyHealthyMobilePackNotice
+            likelyHealthyMobilePackNotice = likelyHealthyMobilePackNotice,
+            preloadedReferenceSizes = preloadedRefSizes
         )
     }
 
@@ -289,7 +301,8 @@ class PcVoicePackAdapter(
             likelyHealthyMobilePackNotice = detectLikelyHealthyMobilePackNotice(
                 items = rematched,
                 hasDetectedGameDir = session.detectedGameBanks.isNotEmpty(),
-                hasCustomEventOverrides = session.eventOverrides != null
+                hasCustomEventOverrides = session.eventOverrides != null,
+                preloadedReferenceSizes = session.preloadedReferenceSizes
             )
         )
     }
@@ -641,13 +654,12 @@ class PcVoicePackAdapter(
         runCatching { session?.stagingDir?.deleteRecursively() }
     }
 
-    private suspend fun fetchInstalledGameBankNames(): List<String> {
+    private suspend fun fetchInstalledGameBankEntries(): List<GameFileEntry> {
         val provider = storageManager.requireActiveProvider().getOrNull() ?: return emptyList()
         val root = configStore.current.resolvedSoundDir
         return provider.listFiles(root, recursive = true)
             .getOrDefault(emptyList())
             .filter { !it.isDirectory && it.name.lowercase().endsWith(".bank") }
-            .map { it.relativePath }
     }
 
     private fun queryDisplayName(uri: Uri): String? {
@@ -829,12 +841,22 @@ class PcVoicePackAdapter(
         fun detectLikelyHealthyMobilePackNotice(
             items: List<BankMappingItem>,
             hasDetectedGameDir: Boolean,
-            hasCustomEventOverrides: Boolean
+            hasCustomEventOverrides: Boolean,
+            preloadedReferenceSizes: Map<String, Long> = emptyMap()
         ): String? {
             if (!hasDetectedGameDir || hasCustomEventOverrides) return null
             val activeAudioItems = items.filter { it.enabled && (it.bankInfo?.totalSubsounds ?: 0) > 0 }
             if (activeAudioItems.isEmpty()) return null
             if (activeAudioItems.any { it.bankInfo?.hasCorruptedSndh == true }) return null
+            if (preloadedReferenceSizes.isNotEmpty()) {
+                val hasOffsetMismatch = activeAudioItems.any { item ->
+                    val targetLow = item.targetRelativePath.substringAfterLast('/').lowercase()
+                    val refSize = preloadedReferenceSizes[targetLow] ?: return@any false
+                    val srcLen = item.sourceFile.length()
+                    srcLen > 0L && srcLen != refSize
+                }
+                if (hasOffsetMismatch) return null
+            }
 
             val hasVorbisCannonBank = activeAudioItems.any { item ->
                 val targetLow = item.targetRelativePath.substringAfterLast('/').lowercase()

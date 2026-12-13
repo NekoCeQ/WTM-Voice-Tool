@@ -205,3 +205,49 @@ data class PcPackHint(
     val bankCount: Int = 0,
     val hasCorruptedBank: Boolean = false
 )
+
+/**
+ * Checks whether pre-loaded WTM banks (mobile_base.assets.bank / mobile.assets.bank) match the
+ * exact byte size of the installed game's untouched originals (in-place fixed-offset requirement).
+ */
+object PreloadedBankGuard {
+    val PRELOADED_BANK_NAMES: Set<String> = setOf(
+        "mobile_base.assets.bank",
+        "mobile.assets.bank"
+    )
+
+    fun buildReferenceSizes(
+        backupManifest: BackupManifest,
+        gameFiles: List<GameFileEntry>,
+        hasActivePack: Boolean
+    ): Map<String, Long> {
+        val map = LinkedHashMap<String, Long>()
+        backupManifest.entries.values.forEach { entry ->
+            val fileName = entry.relativePath.replace('\\', '/').substringAfterLast('/').lowercase()
+            if (fileName in PRELOADED_BANK_NAMES && entry.originalSize > 0L) {
+                map[fileName] = entry.originalSize
+            }
+        }
+        if (!hasActivePack) {
+            gameFiles.forEach { gf ->
+                val fileName = gf.relativePath.replace('\\', '/').substringAfterLast('/').lowercase()
+                if (fileName in PRELOADED_BANK_NAMES && gf.size > 0L && fileName !in map) {
+                    map[fileName] = gf.size
+                }
+            }
+        }
+        return map
+    }
+
+    fun findOffsetMismatchFiles(
+        pack: VoicePack,
+        referenceSizes: Map<String, Long>
+    ): List<VoicePackFile> {
+        if (referenceSizes.isEmpty()) return emptyList()
+        return pack.files.filter { pf ->
+            val fileName = pf.relativePath.replace('\\', '/').substringAfterLast('/').lowercase()
+            val refSize = referenceSizes[fileName] ?: return@filter false
+            pf.size > 0L && pf.size != refSize
+        }
+    }
+}

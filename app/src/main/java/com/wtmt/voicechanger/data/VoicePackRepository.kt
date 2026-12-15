@@ -599,16 +599,7 @@ class VoicePackRepository(
     ): PcPackHint = withContext(Dispatchers.IO) {
         runCatching {
             val displayName = queryDisplayName(uri) ?: "voice_pack.zip"
-            var hasConfigBlk = false
-            var hasSoundModDir = false
-            var hasMasterBank = false
-            var hasPcGroundNaming = false
-            var hasMobileGroundNewNaming = false
-            var hasMetadataBankStub = false
-            var corruptedBankInfo: String? = null
-            var offsetMismatchInfo: String? = null
-            var bankCount = 0
-
+            val acc = PcSignatureAccumulator(displayName, referencePreloadedBankSizes)
             val ins = context.contentResolver.openInputStream(uri)
                 ?: return@runCatching PcPackHint(displayName, isLikelyPcPack = false, reason = "")
             ins.use { raw ->
@@ -619,75 +610,113 @@ class VoicePackRepository(
                         val entry = zis.nextEntry ?: break
                         val norm = entry.name.replace('\\', '/').lowercase()
                         val fileName = norm.substringAfterLast('/')
-                        if (fileName == "config.blk") hasConfigBlk = true
-                        if (norm.contains("sound/mod/") || norm.startsWith("mod/")) hasSoundModDir = true
-                        if (fileName.endsWith(".bank")) {
-                            bankCount++
-                            if (fileName.startsWith("masterbank")) hasMasterBank = true
-                            if (fileName.contains("crew_dialogs_ground_new_")) {
-                                hasMobileGroundNewNaming = true
-                            } else if (fileName.contains("crew_dialogs_ground_")) {
-                                hasPcGroundNaming = true
+                        var headerSlice: ByteArray? = null
+                        var actualEntrySize = entry.size
+                        if (fileName.endsWith(".bank") && acc.shouldInspectHeader(fileName)) {
+                            var filled = 0
+                            while (filled < prefixBuf.size) {
+                                val r = zis.read(prefixBuf, filled, prefixBuf.size - filled)
+                                if (r <= 0) break
+                                filled += r
                             }
-                            if (!fileName.endsWith(".assets.bank") && entry.size in 1L..32_768L) {
-                                hasMetadataBankStub = true
-                            }
-                            val refSize = if (fileName in PreloadedBankGuard.PRELOADED_BANK_NAMES) {
-                                referencePreloadedBankSizes[fileName]
-                            } else {
-                                null
-                            }
-                            // Fast prefix-only SNDH integrity inspection on .assets.bank entries (catches broken/outdated mobile mods)
-                            if ((corruptedBankInfo == null || (refSize != null && offsetMismatchInfo == null)) &&
-                                fileName.endsWith(".assets.bank")
-                            ) {
-                                var filled = 0
-                                while (filled < prefixBuf.size) {
-                                    val r = zis.read(prefixBuf, filled, prefixBuf.size - filled)
+                            actualEntrySize = if (entry.size > 0L) entry.size else filled.toLong()
+                            if (entry.size <= 0L && acc.needsExactSizeForOffsetCheck(fileName) && filled == prefixBuf.size) {
+                                while (true) {
+                                    val r = zis.read(discardBuf)
                                     if (r <= 0) break
-                                    filled += r
+                                    actualEntrySize += r
                                 }
-                                var actualEntrySize = if (entry.size > 0L) entry.size else filled.toLong()
-                                if (entry.size <= 0L && refSize != null && filled == prefixBuf.size) {
-                                    while (true) {
-                                        val r = zis.read(discardBuf)
-                                        if (r <= 0) break
-                                        actualEntrySize += r
-                                    }
-                                }
-                                if (corruptedBankInfo == null && filled >= 20) {
-                                    val slice = if (filled == prefixBuf.size) prefixBuf else prefixBuf.copyOf(filled)
-                                    val err = FmodBankParser.inspectHeaderSndhCorruption(slice, actualEntrySize)
-                                    if (err != null) {
-                                        corruptedBankInfo = "$fileName（$err）"
-                                    }
-                                }
-                                if (offsetMismatchInfo == null && refSize != null && actualEntrySize > 0L && actualEntrySize != refSize) {
-                                    offsetMismatchInfo = "$fileName（非原位固定偏移，易导致大厅或空战爆音）"
-                                }
+                            }
+                            if (filled >= 20) {
+                                headerSlice = if (filled == prefixBuf.size) prefixBuf else prefixBuf.copyOf(filled)
                             }
                         }
+                        acc.recordEntry(entry.name, actualEntrySize, headerSlice)
                         zis.closeEntry()
                     }
                 }
             }
-            val reasons = buildList {
-                if (corruptedBankInfo != null) add("检测到结构损坏文件 $corruptedBankInfo")
-                if (offsetMismatchInfo != null) add("检测到旧版非原位适配文件 $offsetMismatchInfo")
-                if (hasSoundModDir) add("包含 sound/mod 目录")
-                if (hasConfigBlk) add("包含端游 config.blk")
-                if (hasMasterBank) add("包含端游 masterbank")
-                if (hasPcGroundNaming && !hasMobileGroundNewNaming) add("包含端游 crew_dialogs_ground 命名（手游需移植至 ground_new）")
-                if (hasMetadataBankStub && !hasMobileGroundNewNaming) add("包含端游索引 .bank 文件")
-            }
-            PcPackHint(
-                displayName = displayName,
-                isLikelyPcPack = bankCount > 0 && reasons.isNotEmpty(),
-                reason = reasons.joinToString("、"),
-                bankCount = bankCount,
-                hasCorruptedBank = corruptedBankInfo != null || offsetMismatchInfo != null
-            )
+            acc.buildHint()
         }.getOrDefault(PcPackHint("voice_pack.zip", false, ""))
+    }
+
+    suspend fun detectPcPackSignatureFromFolder(
+        treeUri: Uri,
+        referencePreloadedBankSizes: Map<String, Long> = emptyMap()
+    ): PcPackHint = withContext(Dispatchers.IO) {
+        runCatching {
+            val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
+                ?: return@runCatching PcPackHint("文件夹语音包", isLikelyPcPack = false, reason = "")
+            val displayName = rootDoc.name ?: "文件夹语音包"
+            val acc = PcSignatureAccumulator(displayName, referencePreloadedBankSizes)
+            val prefixBuf = ByteArray(256 * 1024)
+            var visited = 0
+
+            fun walk(doc: DocumentFile, prefix: String, depth: Int) {
+                if (depth > PathSafetyGuard.MAX_SCAN_DEPTH) return
+                for (child in doc.listFiles()) {
+                    visited++
+                    if (visited > PathSafetyGuard.MAX_VISITED_ENTRIES) return
+                    val name = child.name ?: continue
+                    val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                    if (child.isDirectory) {
+                        walk(child, rel, depth + 1)
+                    } else if (child.isFile) {
+                        val fileNameLower = name.lowercase()
+                        var headerSlice: ByteArray? = null
+                        if (fileNameLower.endsWith(".bank") && acc.shouldInspectHeader(fileNameLower)) {
+                            headerSlice = readHeaderPrefix(child.uri, prefixBuf)
+                        }
+                        acc.recordEntry(rel, child.length().coerceAtLeast(0L), headerSlice)
+                    }
+                }
+            }
+
+            walk(rootDoc, "", 0)
+            acc.buildHint()
+        }.getOrDefault(PcPackHint("文件夹语音包", false, ""))
+    }
+
+    suspend fun detectPcPackSignatureFromUris(
+        uris: List<Uri>,
+        packName: String,
+        referencePreloadedBankSizes: Map<String, Long> = emptyMap()
+    ): PcPackHint = withContext(Dispatchers.IO) {
+        runCatching {
+            val acc = PcSignatureAccumulator(packName, referencePreloadedBankSizes)
+            val prefixBuf = ByteArray(256 * 1024)
+            for (uri in uris) {
+                val doc = DocumentFile.fromSingleUri(context, uri)
+                val name = queryDisplayName(uri) ?: doc?.name ?: continue
+                val fileNameLower = name.lowercase()
+                val headerSlice = if (fileNameLower.endsWith(".bank") && acc.shouldInspectHeader(fileNameLower)) {
+                    readHeaderPrefix(uri, prefixBuf)
+                } else {
+                    null
+                }
+                val sizeBytes = doc?.length()?.coerceAtLeast(0L) ?: 0L
+                acc.recordEntry(name, sizeBytes, headerSlice)
+            }
+            acc.buildHint()
+        }.getOrDefault(PcPackHint(packName, false, ""))
+    }
+
+    private fun readHeaderPrefix(uri: Uri, prefixBuf: ByteArray): ByteArray? {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { ins ->
+                var filled = 0
+                while (filled < prefixBuf.size) {
+                    val r = ins.read(prefixBuf, filled, prefixBuf.size - filled)
+                    if (r <= 0) break
+                    filled += r
+                }
+                if (filled >= 20) {
+                    if (filled == prefixBuf.size) prefixBuf else prefixBuf.copyOf(filled)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
     }
 
     suspend fun exportPackToZip(packId: String): Result<File> = withContext(Dispatchers.IO) {

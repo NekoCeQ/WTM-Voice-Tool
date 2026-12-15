@@ -726,4 +726,31 @@ class PcAdapterAndPathTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `pc signature accumulator detects extracted mod folder with pc ground naming and masterbank`() {
+        val acc = com.wtmt.voicechanger.data.PcSignatureAccumulator("mod")
+        listOf(
+            "mod/crew_dialogs_common.bank" to 1_267_136L,
+            "mod/crew_dialogs_ground.bank" to 1_361_322L,
+            "mod/masterbank.assets.bank" to 24_384L,
+            "mod/masterbank.bank" to 1_592_044L,
+            "mod/masterbank.strings.bank" to 535_986L,
+            "mod/_crew_dialogs_common_en.assets.bank" to 31_811_040L,
+            "mod/_crew_dialogs_common_zh.assets.bank" to 31_811_040L,
+            "mod/_crew_dialogs_ground_en.assets.bank" to 18_776_832L,
+            "mod/_crew_dialogs_ground_zh.assets.bank" to 18_776_832L
+        ).forEach { (rel, sz) -> acc.recordEntry(rel, sz) }
+
+        val hint = acc.buildHint()
+        assertTrue(hint.isLikelyPcPack)
+        assertEquals(9, hint.bankCount)
+        assertTrue(hint.reason.contains("masterbank"))
+        assertTrue(hint.reason.contains("crew_dialogs_ground"))
+
+        val mobileAcc = com.wtmt.voicechanger.data.PcSignatureAccumulator("wtm_mobile")
+        mobileAcc.recordEntry("_crew_dialogs_ground_new_zh.assets.bank", 4_531_782L)
+        mobileAcc.recordEntry("_crew_dialogs_common_zh.assets.bank", 16_676_580L)
+        assertFalse(mobileAcc.buildHint().isLikelyPcPack)
+    }
 }

@@ -80,7 +80,10 @@ enum class WorkshopSubTab(val label: String) {
 }
 
 data class SmartZipPrompt(
-    val uri: Uri,
+    val uri: Uri? = null,
+    val folderUri: Uri? = null,
+    val bankUris: List<Uri> = emptyList(),
+    val packName: String = "",
     val hint: PcPackHint
 )
 
@@ -286,7 +289,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val hint = repository.detectPcPackSignature(uri, currentPreloadedReferenceSizes())
             _busyTask.value = null
             if (hint.isLikelyPcPack) {
-                _pendingSmartZip.value = SmartZipPrompt(uri, hint)
+                _pendingSmartZip.value = SmartZipPrompt(uri = uri, hint = hint)
             } else {
                 importZipPack(uri)
             }
@@ -298,13 +301,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pendingSmartZip.value = null
         _selectedTab.value = AppTab.WORKSHOP
         _workshopSubTab.value = WorkshopSubTab.PC_ADAPTER
-        inspectPcZip(prompt.uri)
+        when {
+            prompt.uri != null -> inspectPcZip(prompt.uri)
+            prompt.folderUri != null -> inspectPcFolder(prompt.folderUri)
+            prompt.bankUris.isNotEmpty() -> inspectPcBankUris(prompt.bankUris, prompt.packName)
+        }
     }
 
     fun acceptSmartZipAsMobilePack() {
         val prompt = _pendingSmartZip.value ?: return
         _pendingSmartZip.value = null
-        importZipPack(prompt.uri)
+        when {
+            prompt.uri != null -> importZipPack(prompt.uri)
+            prompt.folderUri != null -> performImportFolderPack(prompt.folderUri)
+            prompt.bankUris.isNotEmpty() -> performImportBankFiles(prompt.bankUris, prompt.packName)
+        }
     }
 
     private fun toast(msg: String) {
@@ -729,7 +740,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun handleImportedPackSuccess(pack: VoicePack) {
+        selectPackAutoSlot(pack)
+        val catHint = PackContentDetector.formatSummary(
+            PackContentDetector.detectFromPackFiles(pack.files)
+        )?.let { " · 包含：$it" }.orEmpty()
+        val hasOffsetMismatch = PreloadedBankGuard.findOffsetMismatchFiles(
+            pack,
+            currentPreloadedReferenceSizes()
+        ).isNotEmpty()
+        val needsRepair = pack.hasCorruptedFiles || hasOffsetMismatch
+        val corruptHint = when {
+            pack.hasCorruptedFiles -> " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸"
+            hasOffsetMismatch -> " · 警告：含旧版非原位文件，请改用「PC 适配」重铸防爆音"
+            else -> ""
+        }
+        toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
+        if (needsRepair) {
+            _corruptedImportPack.value = pack
+        }
+    }
+
     fun importBankFiles(uris: List<Uri>, packName: String) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("检测音频文件", "正在识别语音包格式...")
+            val hint = repository.detectPcPackSignatureFromUris(uris, packName, currentPreloadedReferenceSizes())
+            _busyTask.value = null
+            if (hint.isLikelyPcPack) {
+                _pendingSmartZip.value = SmartZipPrompt(bankUris = uris, packName = packName, hint = hint)
+            } else {
+                performImportBankFiles(uris, packName)
+            }
+        }
+    }
+
+    private fun performImportBankFiles(uris: List<Uri>, packName: String) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _busyTask.value = BusyTask("导入 Bank 文件", "正在复制并校验...", 0f)
@@ -737,26 +783,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _busyTask.value = BusyTask("导入 Bank 文件", msg, p)
             }
             _busyTask.value = null
-            res.onSuccess { pack ->
-                selectPackAutoSlot(pack)
-                val catHint = PackContentDetector.formatSummary(
-                    PackContentDetector.detectFromPackFiles(pack.files)
-                )?.let { " · 包含：$it" }.orEmpty()
-                val hasOffsetMismatch = PreloadedBankGuard.findOffsetMismatchFiles(
-                    pack,
-                    currentPreloadedReferenceSizes()
-                ).isNotEmpty()
-                val needsRepair = pack.hasCorruptedFiles || hasOffsetMismatch
-                val corruptHint = when {
-                    pack.hasCorruptedFiles -> " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸"
-                    hasOffsetMismatch -> " · 警告：含旧版非原位文件，请改用「PC 适配」重铸防爆音"
-                    else -> ""
-                }
-                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
-                if (needsRepair) {
-                    _corruptedImportPack.value = pack
-                }
-            }.onFailure { e ->
+            res.onSuccess(::handleImportedPackSuccess).onFailure { e ->
                 toast("导入失败: ${e.message}")
             }
         }
@@ -764,31 +791,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importFolderPack(treeUri: Uri) {
         viewModelScope.launch {
+            _busyTask.value = BusyTask("检测文件夹结构", "正在识别语音包格式...")
+            val hint = repository.detectPcPackSignatureFromFolder(treeUri, currentPreloadedReferenceSizes())
+            _busyTask.value = null
+            if (hint.isLikelyPcPack) {
+                _pendingSmartZip.value = SmartZipPrompt(folderUri = treeUri, hint = hint)
+            } else {
+                performImportFolderPack(treeUri)
+            }
+        }
+    }
+
+    private fun performImportFolderPack(treeUri: Uri) {
+        viewModelScope.launch {
             _busyTask.value = BusyTask("导入文件夹语音包", "正在扫描文件夹...", 0f)
             val res = repository.importFromFolderUri(treeUri) { p, msg ->
                 _busyTask.value = BusyTask("导入文件夹语音包", msg, p)
             }
             _busyTask.value = null
-            res.onSuccess { pack ->
-                selectPackAutoSlot(pack)
-                val catHint = PackContentDetector.formatSummary(
-                    PackContentDetector.detectFromPackFiles(pack.files)
-                )?.let { " · 包含：$it" }.orEmpty()
-                val hasOffsetMismatch = PreloadedBankGuard.findOffsetMismatchFiles(
-                    pack,
-                    currentPreloadedReferenceSizes()
-                ).isNotEmpty()
-                val needsRepair = pack.hasCorruptedFiles || hasOffsetMismatch
-                val corruptHint = when {
-                    pack.hasCorruptedFiles -> " · 警告：含损坏文件，直接替换易爆音，请改用「PC 适配」重铸"
-                    hasOffsetMismatch -> " · 警告：含旧版非原位文件，请改用「PC 适配」重铸防爆音"
-                    else -> ""
-                }
-                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)$corruptHint")
-                if (needsRepair) {
-                    _corruptedImportPack.value = pack
-                }
-            }.onFailure { e ->
+            res.onSuccess(::handleImportedPackSuccess).onFailure { e ->
                 toast("导入失败: ${e.message}")
             }
         }
@@ -987,6 +1008,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 toast("已识别 ${session.items.size} 个 .bank 文件")
             }.onFailure { e ->
                 toast("解析文件夹失败: ${e.message}")
+            }
+        }
+    }
+
+    fun inspectPcBankUris(uris: List<Uri>, packName: String) {
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("分析 PC 语音包", "正在读取音频文件并解析 FMOD Bank...")
+            pcAdapter.disposeSession(_pcSession.value)
+            val res = pcAdapter.inspectBankUris(uris, packName, LanguageTarget.AUTO_MATCH)
+            _busyTask.value = null
+            res.onSuccess { session ->
+                _pcSession.value = session
+                toast("已识别 ${session.items.size} 个 .bank 文件")
+            }.onFailure { e ->
+                toast("解析音频文件失败: ${e.message}")
             }
         }
     }

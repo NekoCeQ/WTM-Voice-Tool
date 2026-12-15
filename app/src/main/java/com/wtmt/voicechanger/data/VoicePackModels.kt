@@ -251,3 +251,99 @@ object PreloadedBankGuard {
         }
     }
 }
+
+/**
+ * Shared signature detector for PC voice packs and corrupted/non-in-place banks across
+ * ZIP archives, extracted folders, and multi-selected `.bank` files.
+ */
+class PcSignatureAccumulator(
+    private val displayName: String,
+    private val referencePreloadedBankSizes: Map<String, Long> = emptyMap()
+) {
+    private var hasConfigBlk = false
+    private var hasSoundModDir = false
+    private var hasMasterBank = false
+    private var hasPcGroundNaming = false
+    private var hasMobileGroundNewNaming = false
+    private var hasMetadataBankStub = false
+    private var corruptedBankInfo: String? = null
+    private var offsetMismatchInfo: String? = null
+    private var bankCount = 0
+
+    fun shouldInspectHeader(fileNameLower: String): Boolean {
+        if (!fileNameLower.endsWith(".assets.bank")) return false
+        val hasRef = fileNameLower in PreloadedBankGuard.PRELOADED_BANK_NAMES &&
+            referencePreloadedBankSizes[fileNameLower] != null
+        return corruptedBankInfo == null || (hasRef && offsetMismatchInfo == null)
+    }
+
+    fun needsExactSizeForOffsetCheck(fileNameLower: String): Boolean {
+        return fileNameLower in PreloadedBankGuard.PRELOADED_BANK_NAMES &&
+            referencePreloadedBankSizes[fileNameLower] != null
+    }
+
+    fun recordEntry(
+        relativePath: String,
+        sizeBytes: Long,
+        headerPrefixBytes: ByteArray? = null
+    ) {
+        val norm = relativePath.replace('\\', '/').lowercase()
+        val fileName = norm.substringAfterLast('/')
+        if (fileName == "config.blk") hasConfigBlk = true
+        if (norm.contains("sound/mod/") || norm.startsWith("mod/") || norm.contains("/mod/")) {
+            hasSoundModDir = true
+        }
+        if (!fileName.endsWith(".bank")) return
+
+        bankCount++
+        if (fileName.startsWith("masterbank")) hasMasterBank = true
+        if (fileName.contains("crew_dialogs_ground_new")) {
+            hasMobileGroundNewNaming = true
+        } else if (fileName.contains("crew_dialogs_ground_") || fileName == "crew_dialogs_ground.bank") {
+            hasPcGroundNaming = true
+        }
+        if (!fileName.endsWith(".assets.bank") && sizeBytes in 1L..32_768L) {
+            hasMetadataBankStub = true
+        }
+        if (fileName.endsWith(".assets.bank")) {
+            if (corruptedBankInfo == null && headerPrefixBytes != null && headerPrefixBytes.size >= 20) {
+                val err = com.wtmt.voicechanger.fmod.FmodBankParser.inspectHeaderSndhCorruption(
+                    headerPrefixBytes,
+                    sizeBytes
+                )
+                if (err != null) {
+                    corruptedBankInfo = "$fileName（$err）"
+                }
+            }
+            val refSize = if (fileName in PreloadedBankGuard.PRELOADED_BANK_NAMES) {
+                referencePreloadedBankSizes[fileName]
+            } else {
+                null
+            }
+            if (offsetMismatchInfo == null && refSize != null && sizeBytes > 0L && sizeBytes != refSize) {
+                offsetMismatchInfo = "$fileName（非原位固定偏移，易导致大厅或空战爆音）"
+            }
+        }
+    }
+
+    fun buildHint(): PcPackHint {
+        val reasons = buildList {
+            if (corruptedBankInfo != null) add("检测到结构损坏文件 $corruptedBankInfo")
+            if (offsetMismatchInfo != null) add("检测到旧版非原位适配文件 $offsetMismatchInfo")
+            if (hasSoundModDir) add("包含 sound/mod 目录")
+            if (hasConfigBlk) add("包含端游 config.blk")
+            if (hasMasterBank) add("包含端游 masterbank")
+            if (hasPcGroundNaming && !hasMobileGroundNewNaming) {
+                add("包含端游 crew_dialogs_ground 命名（手游需移植至 ground_new）")
+            }
+            if (hasMetadataBankStub && !hasMobileGroundNewNaming) add("包含端游索引 .bank 文件")
+        }
+        return PcPackHint(
+            displayName = displayName,
+            isLikelyPcPack = bankCount > 0 && reasons.isNotEmpty(),
+            reason = reasons.joinToString("、"),
+            bankCount = bankCount,
+            hasCorruptedBank = corruptedBankInfo != null || offsetMismatchInfo != null
+        )
+    }
+}

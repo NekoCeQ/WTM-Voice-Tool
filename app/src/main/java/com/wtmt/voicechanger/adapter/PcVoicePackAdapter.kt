@@ -188,6 +188,62 @@ class PcVoicePackAdapter(
         }
     }
 
+    suspend fun inspectBankUris(
+        uris: List<Uri>,
+        packName: String,
+        languageTarget: LanguageTarget = LanguageTarget.AUTO_MATCH
+    ): Result<PcAdaptSession> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stagingDir = File(context.cacheDir, "pc_adapt_${System.nanoTime()}").apply { mkdirs() }
+            val extracted = mutableListOf<Pair<String, File>>()
+            var skipped = 0
+            var totalBytes = 0L
+            val canonicalRoot = stagingDir.canonicalPath + File.separator
+
+            for ((idx, uri) in uris.withIndex()) {
+                val rawName = queryDisplayName(uri) ?: DocumentFile.fromSingleUri(context, uri)?.name ?: "bank_$idx.bank"
+                if (!rawName.lowercase().endsWith(".bank")) {
+                    skipped++
+                    continue
+                }
+                val safeName = PathSafetyGuard.sanitizeRelativePath(rawName.substringAfterLast('/').substringAfterLast('\\'))
+                    ?: continue
+                val fileSize = DocumentFile.fromSingleUri(context, uri)?.length()?.coerceAtLeast(0L) ?: 0L
+                PathSafetyGuard.checkImportFileQuota(
+                    currentFileCount = extracted.size,
+                    currentTotalBytes = totalBytes,
+                    nextFileBytes = fileSize,
+                    fileName = safeName
+                ).getOrThrow()
+
+                val outFile = File(stagingDir, safeName)
+                if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
+                    error("非法路径: $safeName")
+                }
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        input.copyTo(output, 64 * 1024)
+                    }
+                }
+                if (outFile.exists()) {
+                    totalBytes += outFile.length()
+                    if (totalBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                        stagingDir.deleteRecursively()
+                        error("安全熔断：端游语音包总大小超过 1.5 GB 上限")
+                    }
+                    extracted.add(safeName to outFile)
+                }
+            }
+
+            if (extracted.isEmpty()) {
+                stagingDir.deleteRecursively()
+                error("所选文件中未找到任何 .bank 文件")
+            }
+
+            buildSession(packName, stagingDir, extracted, skipped, languageTarget)
+        }
+    }
+
     private suspend fun buildSession(
         sourceName: String,
         stagingDir: File,

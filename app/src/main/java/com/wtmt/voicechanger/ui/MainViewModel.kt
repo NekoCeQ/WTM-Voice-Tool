@@ -213,6 +213,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun selectPackAutoSlot(pack: VoicePack) {
+        // Only auto-select when adding the very first pack into an empty library
+        if (packs.value.any { it.id != pack.id }) return
         configStore.update { cfg ->
             when {
                 PackContentDetector.isCannonOnlyPack(pack) ->
@@ -947,7 +949,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0
                 AppLogger.i("Boost", "done: pack=${boostedPack.name}, elapsed=${"%.1f".format(elapsedSec)}s")
                 selectPackAutoSlot(boostedPack)
-                val modeTip = if (overwriteExisting) "已覆盖原语音包" else "已另存为新语音包并设为当前选中"
+                val modeTip = when {
+                    overwriteExisting -> "已覆盖原语音包"
+                    packs.value.none { it.id != boostedPack.id } -> "已另存为新语音包并设为当前选中"
+                    else -> "已另存为新语音包"
+                }
                 toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
             }.onFailure { e ->
                 if (e !is CancellationException) {

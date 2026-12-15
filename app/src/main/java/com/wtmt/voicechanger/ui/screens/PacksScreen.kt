@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1971,11 +1973,7 @@ private fun VolumeBoostBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 620.dp)
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 18.dp)
-                .padding(bottom = 8.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -2018,6 +2016,14 @@ private fun VolumeBoostBottomSheet(
                     )
                 }
             }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -2261,16 +2267,19 @@ private fun VolumeBoostBottomSheet(
                 }
             }
 
-            Text(
-                text = if (nativeReady) {
-                    "引擎：原生 C/C++ 多核音频加速已启用，重编码为手游原生 FADPCM 并自带软限幅防破音。"
-                } else {
-                    "说明：将使用多核并行解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音。"
-                },
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                color = WtmColors.TextMuted
-            )
+                Text(
+                    text = if (nativeReady) {
+                        "引擎：原生 C/C++ 多核音频加速已启用，重编码为手游原生 FADPCM 并自带软限幅防破音。"
+                    } else {
+                        "说明：将使用多核并行解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音。"
+                    },
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = WtmColors.TextMuted
+                )
+            }
+
+            HorizontalDivider(color = WtmColors.BorderSubtle)
 
             ObsidianGradientButton(
                 text = when {
@@ -2716,11 +2725,12 @@ private fun NonDraggableBottomSheetDialog(
     onDismissRequest: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
         Box(
@@ -2737,6 +2747,8 @@ private fun NonDraggableBottomSheetDialog(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
+                    .heightIn(max = maxSheetHeight)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

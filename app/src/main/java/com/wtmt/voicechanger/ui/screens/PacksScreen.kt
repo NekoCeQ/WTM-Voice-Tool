@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.padding
@@ -987,7 +990,6 @@ fun PacksScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .padding(horizontal = 18.dp, vertical = 16.dp)
                     .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2017,6 +2019,8 @@ private fun VolumeBoostBottomSheet(
                 }
             }
 
+            HorizontalDivider(color = WtmColors.BorderSubtle)
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2725,14 +2729,23 @@ private fun NonDraggableBottomSheetDialog(
     onDismissRequest: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+    // Capture the host Activity's true navigation bar height before entering the separate Dialog window
+    // (on Android 15+ / 3-button nav ROMs, a plain Dialog window often reports 0dp for navigationBars).
+    val hostNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true
+            decorFitsSystemWindows = false
         )
     ) {
+        val dialogNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val effectiveBottomInset = if (hostNavBarBottom >= dialogNavBarBottom) {
+            hostNavBarBottom
+        } else {
+            dialogNavBarBottom
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2758,7 +2771,13 @@ private fun NonDraggableBottomSheetDialog(
                 shape = ObsidianShapes.SheetTop,
                 tonalElevation = 6.dp
             ) {
-                content()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = effectiveBottomInset)
+                ) {
+                    content()
+                }
             }
         }
     }

@@ -258,13 +258,10 @@ object SafeZipExtractor {
 
     internal fun translateZipException(e: Throwable): Throwable {
         val msg = e.message.orEmpty()
-        // Already a user-friendly Chinese error from our own checks
-        if (msg.any { it in '\u4e00'..'\u9fff' }) return e
-
         val low = msg.lowercase()
         val friendly = when {
             low.contains("encrypted") || low.contains("password") ->
-                "该压缩包已加密/含密码，请先用解压软件输入密码解压后，改用「导入文件夹」"
+                "该压缩包已加密/含密码，暂不支持直接解密；请先用解压软件输入密码解压后，改用「导入文件夹」"
             low.contains("invalid block type") ||
                 low.contains("invalid stored block") ||
                 low.contains("invalid distance") ||
@@ -278,6 +275,8 @@ object SafeZipExtractor {
                 low.contains("error in opening zip") ||
                 e is EOFException ->
                 "压缩包不完整或已损坏（可能未下载完），请重新下载或先手动解压后改用「导入文件夹」"
+            // Already a user-friendly Chinese error from our own checks
+            msg.any { it in '\u4e00'..'\u9fff' } -> return e
             e is ZipException || e is IOException ->
                 "解压压缩包失败（$msg），建议先用手机解压软件手动解压后，再改用「导入文件夹」"
             else -> return e

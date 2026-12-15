@@ -477,6 +477,7 @@ object FmodBankRepacker {
         eventOverrides: ResolvedEventOverrides? = null,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
         preserveFixedOffsets: Boolean = false,
+        volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
         isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankTransplantResult> = runCatching {
@@ -499,6 +500,7 @@ object FmodBankRepacker {
                 outputFile = outputFile,
                 eventOverrides = eventOverrides,
                 externalSampleDecoderFactory = externalSampleDecoderFactory,
+                volumeBoost = volumeBoost,
                 isCancelled = isCancelled,
                 onProgress = onProgress
             )
@@ -931,6 +933,7 @@ object FmodBankRepacker {
         outputFile: File,
         eventOverrides: ResolvedEventOverrides?,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)?,
+        volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
         isCancelled: () -> Boolean,
         onProgress: (Float, String) -> Unit
     ): BankTransplantResult {
@@ -1063,12 +1066,23 @@ object FmodBankRepacker {
                                 targetFrames = targetFrames,
                                 sampleRate = mobSample.sampleRate
                             )
-                            val encoded = NativeAudioBridge.boostAndEncodePcm16(
-                                pcm = fittedPcm,
-                                channels = mobSample.channels,
-                                preset = VolumeBoostPreset.ORIGINAL,
-                                outputMode = Fsb5Mode.FADPCM
-                            ) ?: FsbAudioCodec.encodeFromPcm16(fittedPcm, mobSample.channels, Fsb5Mode.FADPCM)
+                            val encoded = if (NativeAudioBridge.isAvailable) {
+                                NativeAudioBridge.boostAndEncodePcm16(
+                                    pcm = fittedPcm,
+                                    channels = mobSample.channels,
+                                    preset = volumeBoost,
+                                    outputMode = Fsb5Mode.FADPCM
+                                )
+                            } else {
+                                null
+                            } ?: run {
+                                val boostedPcm = if (volumeBoost != VolumeBoostPreset.ORIGINAL) {
+                                    AudioLoudnessProcessor.processPcm16(fittedPcm, volumeBoost)
+                                } else {
+                                    fittedPcm
+                                }
+                                FsbAudioCodec.encodeFromPcm16(boostedPcm, mobSample.channels, Fsb5Mode.FADPCM)
+                            }
 
                             val expectedBytes = (targetFrames / FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME) *
                                 mobSample.channels * FsbAudioCodec.FADPCM_FRAME_BYTES

@@ -46,7 +46,19 @@ class AdbDaemonClient(
         require(token.isNotBlank()) { "内置无线 ADB 尚未激活" }
         val port = portProvider()
         Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", port), connectTimeoutMs)
+            try {
+                socket.connect(InetSocketAddress("127.0.0.1", port), connectTimeoutMs)
+            } catch (e: java.net.ConnectException) {
+                throw IllegalStateException(
+                    "内置无线 ADB 守护进程已断开，请返回 App「设置」重新激活（HyperOS 等机型请保持系统「无线调试」开关开启）",
+                    e
+                )
+            } catch (e: java.net.SocketTimeoutException) {
+                throw IllegalStateException(
+                    "连接内置无线 ADB 守护进程超时，请返回 App「设置」重新激活",
+                    e
+                )
+            }
             socket.soTimeout = soTimeoutMs
             val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 64 * 1024))
             val input = DataInputStream(BufferedInputStream(socket.getInputStream(), 64 * 1024))

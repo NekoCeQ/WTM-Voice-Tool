@@ -487,13 +487,14 @@ class PcVoicePackAdapter(
                     null
                 }
 
+                val targetFileName = target.substringAfterLast('/')
+                val isPreloadedLobbyBank =
+                    targetFileName.equals("mobile_base.assets.bank", ignoreCase = true) ||
+                        targetFileName.equals("mobile.assets.bank", ignoreCase = true)
                 var producedFile: File? = item.sourceFile
                 var matchScore = 0
+                var didInPlaceBoost = false
                 if (templateFile != null) {
-                    val targetFileName = target.substringAfterLast('/')
-                    val isPreloadedLobbyBank =
-                        targetFileName.equals("mobile_base.assets.bank", ignoreCase = true) ||
-                            targetFileName.equals("mobile.assets.bank", ignoreCase = true)
                     onProgress(
                         baseP,
                         if (isPreloadedLobbyBank) {
@@ -510,6 +511,7 @@ class PcVoicePackAdapter(
                         eventOverrides = applicableOverrides,
                         externalSampleDecoderFactory = vorbisDecoderFactory,
                         preserveFixedOffsets = isPreloadedLobbyBank,
+                        volumeBoost = if (isPreloadedLobbyBank) session.volumeBoost else VolumeBoostPreset.ORIGINAL,
                         isCancelled = isCancelled,
                         onProgress = { subP, subMsg ->
                             onProgress(baseP + transplantSpan * subP, subMsg)
@@ -525,6 +527,10 @@ class PcVoicePackAdapter(
                             totalMatchedTracks += tr.matchedCount
                             totalEventOverrideTracks += tr.eventOverrideCount
                             totalMobileSlots += tr.totalMobileSlots
+                            if (isPreloadedLobbyBank && boostActive) {
+                                didInPlaceBoost = true
+                                boostedTracksCount += tr.matchedCount
+                            }
                         } else {
                             // 0 matching track names against mobile template: copying raw PC bank would silence the game
                             producedFile = null
@@ -556,7 +562,7 @@ class PcVoicePackAdapter(
                 }
 
                 var finalFile = candidateFile
-                if (boostActive) {
+                if (boostActive && !didInPlaceBoost && !isPreloadedLobbyBank) {
                     val boostOut = File(boostedDir, "${idx}_${target.replace('/', '_')}")
                     boostOut.parentFile?.mkdirs()
                     val boostStart = baseP + transplantSpan

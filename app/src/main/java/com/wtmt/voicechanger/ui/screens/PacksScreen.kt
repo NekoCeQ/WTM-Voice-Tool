@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -2729,10 +2732,9 @@ private fun NonDraggableBottomSheetDialog(
     onDismissRequest: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    // Capture the host Activity's true navigation bar height before entering the separate Dialog window
-    // (on Android 15+ / 3-button nav ROMs, a plain Dialog window often reports 0dp for navigationBars).
+    // Capture the host Activity's true navigation bar height before entering the separate Dialog window.
     val hostNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -2740,44 +2742,39 @@ private fun NonDraggableBottomSheetDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { w ->
+                w.setGravity(android.view.Gravity.BOTTOM)
+                w.setLayout(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                w.setBackgroundDrawableResource(android.R.color.transparent)
+                w.setDimAmount(0.56f)
+            }
+        }
         val dialogNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val effectiveBottomInset = if (hostNavBarBottom >= dialogNavBarBottom) {
             hostNavBarBottom
         } else {
             dialogNavBarBottom
         }
-        Box(
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.56f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismissRequest
-                ),
-            contentAlignment = Alignment.BottomCenter
+                .fillMaxWidth()
+                .imePadding()
+                .heightIn(max = maxSheetHeight),
+            color = WtmColors.SurfaceElevated,
+            shape = ObsidianShapes.SheetTop,
+            tonalElevation = 6.dp
         ) {
-            Surface(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .imePadding()
-                    .heightIn(max = maxSheetHeight)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    ),
-                color = WtmColors.SurfaceElevated,
-                shape = ObsidianShapes.SheetTop,
-                tonalElevation = 6.dp
+                    .padding(bottom = effectiveBottomInset)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = effectiveBottomInset)
-                ) {
-                    content()
-                }
+                content()
             }
         }
     }

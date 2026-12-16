@@ -1392,18 +1392,13 @@ private fun LauncherHeroCard(
                     }
                 }
 
-                // Prominent Active Replaced Status Banner
+                // Prominent Active Replaced Status Banner (borderless soft fill)
                 if (activePacks.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(ObsidianShapes.CardMedium)
-                            .background(WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.12f else 0.16f))
-                            .border(
-                                1.dp,
-                                WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.40f else 0.52f),
-                                ObsidianShapes.CardMedium
-                            )
+                            .background(WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.11f else 0.15f))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1499,55 +1494,53 @@ private fun LauncherHeroCard(
                     }
                 }
 
-                // Compact 3-Step Visual Flow Strip (permanently dismissible)
+                // Compact 3-Step Visual Flow Strip (clean divider, no nested border box)
                 if (showFlowTip && storageOverview.isReady && selectedPacks.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(ObsidianShapes.ButtonCompact)
-                            .background(WtmColors.SurfaceElevated.copy(alpha = if (WtmColors.IsLight) 0.9f else 0.65f))
-                            .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
-                            .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
                         Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable(onClick = onOpenGuide)
-                                .padding(vertical = 2.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "1.安全启动  →  2.进游戏主大厅  →  3.点悬浮窗替换",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = WtmColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.HelpOutline,
-                                contentDescription = "查看指引",
-                                tint = WtmColors.TechYellow,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onRequestDismissFlowTip),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "永久关闭提示",
-                                tint = WtmColors.TextMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(onClick = onOpenGuide)
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "1.安全启动  →  2.进游戏主大厅  →  3.点悬浮窗替换",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = WtmColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.HelpOutline,
+                                    contentDescription = "查看指引",
+                                    tint = WtmColors.TechYellow,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onRequestDismissFlowTip),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "永久关闭提示",
+                                    tint = WtmColors.TextMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1671,8 +1664,7 @@ private fun HeroStackedSlotRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(ObsidianShapes.CardMedium)
-            .background(WtmColors.SurfaceElevated.copy(alpha = if (WtmColors.IsLight) 0.92f else 0.72f))
-            .border(0.75.dp, slotColor.copy(alpha = 0.35f), ObsidianShapes.CardMedium)
+            .background(WtmColors.SurfaceHighlight.copy(alpha = if (WtmColors.IsLight) 0.55f else 0.50f))
             .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1744,13 +1736,23 @@ private fun SelectableVoicePackRow(
     val needsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
     val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
     val selectedAccent = if (isCannonOnly) amberColor else WtmColors.TechYellow
+    val metaLine = remember(pack.id, pack.sourceType, languageBadge, pack.files.size, pack.totalSize, pack.description) {
+        buildList {
+            add(pack.sourceType.label)
+            if (languageBadge != null) add(languageBadge)
+            add("${pack.files.size} 文件")
+            add(formatFileSize(pack.totalSize))
+            if (pack.description.isNotBlank()) add(pack.description)
+        }.joinToString(" · ")
+    }
 
     GlassCard(
         borderColor = when {
-            isSelected -> selectedAccent.copy(alpha = if (WtmColors.IsLight) 0.50f else 0.65f)
+            isSelected -> selectedAccent.copy(alpha = if (WtmColors.IsLight) 0.90f else 0.95f)
             isActiveOnDisk -> WtmColors.SignalGreen.copy(alpha = 0.45f)
             else -> WtmColors.BorderSubtle
         },
+        borderWidth = if (isSelected) 2.5.dp else 1.dp,
         containerColor = if (isSelected) WtmColors.SurfaceElevated else WtmColors.SurfaceDark,
         shape = ObsidianShapes.CardMedium,
         modifier = Modifier.clickable(onClick = onSelect)
@@ -1758,7 +1760,7 @@ private fun SelectableVoicePackRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 13.dp, bottom = 13.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -1770,7 +1772,7 @@ private fun SelectableVoicePackRow(
             Spacer(Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1778,7 +1780,7 @@ private fun SelectableVoicePackRow(
                 ) {
                     Text(
                         text = pack.name,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = WtmColors.TextPrimary,
                         maxLines = 1,
@@ -1792,29 +1794,18 @@ private fun SelectableVoicePackRow(
                             text = if (isCannonOnly) "已选 · 音效" else "已选 · 语音",
                             color = selectedAccent
                         )
-                    }
-                }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    StatusPill(text = pack.sourceType.label, color = sourceColor)
-                    if (languageBadge != null) {
-                        StatusPill(
-                            text = languageBadge,
-                            color = if (coveredSummary.coversChinese) WtmColors.SignalGreen else WtmColors.ElectricCyan
-                        )
-                    }
-                    if (needsReAdapt) {
+                    } else if (needsReAdapt) {
                         StatusPill(text = "建议重新适配", color = amberColor)
                     }
                 }
+                if (needsReAdapt && (isActiveOnDisk || (isSelected && isDualSlotActive))) {
+                    StatusPill(text = "建议重新适配", color = amberColor)
+                }
                 PackCategoryIndicatorRow(categories = packCategories)
                 Text(
-                    text = "${pack.files.size} 文件 · ${formatFileSize(pack.totalSize)}" +
-                        if (pack.description.isNotBlank()) " · ${pack.description}" else "",
-                    fontSize = 11.5.sp,
+                    text = metaLine,
+                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = WtmColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

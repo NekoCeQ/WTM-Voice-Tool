@@ -1,6 +1,8 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -24,6 +26,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Security
@@ -50,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -87,6 +92,7 @@ fun PcAdapterScreen(
 ) {
     var editingMappingItem by remember { mutableStateOf<BankMappingItem?>(null) }
     var showBuildSheet by remember { mutableStateOf(false) }
+    var showHowItWorks by remember { mutableStateOf(false) }
     var dismissedMobileHintSessionKey by remember { mutableStateOf<String?>(null) }
 
     if (session == null) {
@@ -126,47 +132,70 @@ fun PcAdapterScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusPill(text = "无损音轨移植", color = WtmColors.TechYellow)
-                        StatusPill(text = "保留手游结构", color = WtmColors.ElectricCyan)
-                        StatusPill(text = "语言槽位重映射", color = WtmColors.SignalGreen)
-                    }
-
                     Text(
-                        text = "1. 先在「设置」授予目录权限，工具会自动读取手机原版音频作为模板\n" +
-                            "2. 选择 PC 端游语音包 ZIP 或文件夹，自动匹配手游音频并跳过纯索引文件\n" +
-                            "3. 按音轨名称免转码无损移植全部匹配语音，并保留原版缺失槽位不静音\n" +
-                            "4. 支持强制语言重映射（如把外语端游包一键映射到手游中文 _zh 槽位）",
+                        text = "读取手机原版音频模板，免转码无损移植匹配音轨，并支持将外语端游包重映射至中文槽位。",
                         style = MaterialTheme.typography.bodySmall,
                         color = WtmColors.TextSecondary,
-                        lineHeight = 20.sp
+                        lineHeight = 19.sp
                     )
 
-                    GlassCard(
-                        borderColor = WtmColors.TechYellow.copy(alpha = 0.35f),
-                        containerColor = WtmColors.BgDark,
-                        shape = ObsidianShapes.ButtonCompact
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .clickable { showHowItWorks = !showHowItWorks }
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = WtmColors.TechYellow,
-                                modifier = Modifier.size(16.dp)
-                            )
                             Text(
-                                text = "提醒：PC 适配为跨端移植功能，不保证每一个端游语音包都能成功导入并正常使用，可能会出现语音缺失、不生效等兼容问题；相关问题与端游原作者无关，请在本工具 GitHub Issues 反馈，切勿因此打扰端游语音包原作者。",
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.5.sp,
-                                color = WtmColors.TextSecondary
+                                text = "工作原理与步骤说明",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = WtmColors.TextPrimary
+                            )
+                            Icon(
+                                imageVector = if (showHowItWorks) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = WtmColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+                        AnimatedVisibility(visible = showHowItWorks) {
+                            Text(
+                                text = "1. 先在「设置」授予目录权限，工具会自动读取手机原版音频作为模板\n" +
+                                    "2. 选择 PC 端游语音包 ZIP 或文件夹，自动匹配手游音频并跳过纯索引文件\n" +
+                                    "3. 按音轨名称免转码无损移植全部匹配语音，并保留原版缺失槽位不静音\n" +
+                                    "4. 支持强制语言重映射（如把外语端游包一键映射到手游中文 _zh 槽位）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WtmColors.TextSecondary,
+                                lineHeight = 20.sp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .background(WtmColors.SurfaceHighlight.copy(alpha = if (WtmColors.IsLight) 0.55f else 0.45f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = WtmColors.TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "跨端移植不保证所有端游语音包都完全兼容；如遇缺失或不生效，请在本工具 GitHub Issues 反馈，切勿打扰端游原作者。",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.5.sp,
+                            color = WtmColors.TextSecondary
+                        )
                     }
 
                     if (!isStorageReady) {

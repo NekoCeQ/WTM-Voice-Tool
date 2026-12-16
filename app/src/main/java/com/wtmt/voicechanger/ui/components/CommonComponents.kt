@@ -171,91 +171,37 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
             modifier = modifier
                 .fillMaxSize()
                 .background(WtmColors.BgDark)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(WtmColors.AmbientGold.copy(alpha = 0.12f), Color.Transparent),
-                        center = Offset(540f, 0f),
-                        radius = 850f
-                    )
-                )
         )
         return
     }
 
-    val transition = rememberInfiniteTransition(label = "liquid_ambient")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 18000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orb_phase"
-    )
-
-    Canvas(
+    // Restrained single monochrome top ambient glow (no noisy multi-color drifting blobs)
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(WtmColors.BgDark)
-    ) {
-        val w = size.width
-        val h = size.height
-
-        // Top warm gold ambient orb
-        val goldCenter = Offset(
-            x = w * (0.62f + 0.12f * cos(phase)),
-            y = h * (0.08f + 0.04f * sin(phase))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(WtmColors.AmbientGold, Color.Transparent),
-                center = goldCenter,
-                radius = w * 0.85f
-            ),
-            radius = w * 0.85f,
-            center = goldCenter
-        )
-
-        // Mid-left electric cyan orb
-        val cyanCenter = Offset(
-            x = w * (0.14f + 0.10f * sin(phase * 0.8f)),
-            y = h * (0.42f + 0.06f * cos(phase * 0.8f))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(WtmColors.AmbientIndigo, Color.Transparent),
-                center = cyanCenter,
-                radius = w * 0.72f
-            ),
-            radius = w * 0.72f,
-            center = cyanCenter
-        )
-
-        // Bottom-right subtle violet/gold orb (gives rich refraction through the floating bottom dock!)
-        val bottomCenter = Offset(
-            x = w * (0.76f + 0.10f * cos(phase + 1.8f)),
-            y = h * (0.90f + 0.04f * sin(phase + 1.8f))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(WtmColors.AmbientViolet, Color.Transparent),
-                center = bottomCenter,
-                radius = w * 0.78f
-            ),
-            radius = w * 0.78f,
-            center = bottomCenter
-        )
-    }
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        WtmColors.AmbientGold.copy(alpha = if (WtmColors.IsLight) 0.14f else 0.16f),
+                        Color.Transparent
+                    ),
+                    center = Offset(540f, -80f),
+                    radius = 960f
+                )
+            )
+    )
 }
 
 /**
  * Multi-layer Liquid Glass card with translucent smoked tint, internal vertical glass sheen,
- * and directional diagonal specular rim lighting.
+ * and directional diagonal specular rim lighting. Supports thicker solid accent borders for selection.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     borderColor: Color = WtmColors.BorderGlass,
+    borderWidth: Dp = 1.dp,
     containerColor: Color = WtmColors.SurfaceGlass,
     shape: Shape = ObsidianShapes.CardLarge,
     content: @Composable () -> Unit
@@ -267,7 +213,7 @@ fun GlassCard(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
             color = if (containerColor == WtmColors.SurfaceGlass) WtmColors.SurfaceDark else containerColor.copy(alpha = 1f),
-            border = BorderStroke(1.dp, borderColor),
+            border = BorderStroke(borderWidth, borderColor),
             shadowElevation = if (isLight) 1.5.dp else 0.dp
         ) {
             content()
@@ -276,7 +222,12 @@ fun GlassCard(
     }
 
     val isCustomAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
-    val rimBrush = if (isCustomAccentBorder) liquidGlassRimBrush(borderColor) else liquidGlassRimBrush(null)
+    val borderStroke = if (borderWidth > 1.dp) {
+        BorderStroke(borderWidth, borderColor)
+    } else {
+        val rimBrush = if (isCustomAccentBorder) liquidGlassRimBrush(borderColor) else liquidGlassRimBrush(null)
+        BorderStroke(borderWidth, rimBrush)
+    }
     val glassFill = when {
         isLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.94f)
         !isLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.72f)
@@ -287,7 +238,7 @@ fun GlassCard(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = glassFill,
-        border = BorderStroke(1.dp, rimBrush),
+        border = borderStroke,
         shadowElevation = if (isLight) 2.dp else 0.dp
     ) {
         Box(
@@ -571,8 +522,7 @@ fun StatusPill(
         modifier = modifier
             .clip(ObsidianShapes.Pill)
             .background(color.copy(alpha = if (isLight) 0.11f else 0.14f))
-            .border(0.75.dp, color.copy(alpha = if (isLight) 0.26f else 0.32f), ObsidianShapes.Pill)
-            .padding(horizontal = 9.dp, vertical = 3.dp)
+            .padding(horizontal = 9.dp, vertical = 3.5.dp)
     ) {
         Text(
             text = text,
@@ -804,7 +754,7 @@ fun BusyOverlayDialog(
 
 /**
  * Compact 4-mode indicator strip (陆战 / 空战 / 海战 / 音效).
- * Matched categories light up in distinct accent colors; unmatched ones remain dim.
+ * Borderless restrained micro-pills: matched categories show a crisp dot and readable ink; unmatched ones stay quiet.
  */
 @Composable
 fun PackCategoryIndicatorRow(
@@ -815,34 +765,28 @@ fun PackCategoryIndicatorRow(
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         PackContentCategory.entries.forEach { cat ->
             val lit = cat in categories
-            val activeColor = when (cat) {
+            val dotColor = when (cat) {
                 PackContentCategory.GROUND -> WtmColors.SignalGreen
                 PackContentCategory.AIR -> WtmColors.ElectricCyan
                 PackContentCategory.NAVAL -> WtmColors.PurpleTag
                 PackContentCategory.CANNON -> if (isLight) Color(0xFFD97706) else Color(0xFFF59E0B)
             }
             val bgColor = if (lit) {
-                activeColor.copy(alpha = if (isLight) 0.14f else 0.18f)
+                if (isLight) Color(0x0D0F172A) else Color(0x14FFFFFF)
             } else {
-                if (isLight) Color(0x0A0F172A) else Color(0x0DFFFFFF)
+                Color.Transparent
             }
-            val borderColor = if (lit) {
-                activeColor.copy(alpha = if (isLight) 0.48f else 0.58f)
-            } else {
-                WtmColors.BorderSubtle
-            }
-            val textColor = if (lit) activeColor else WtmColors.TextMuted.copy(alpha = 0.55f)
+            val textColor = if (lit) WtmColors.TextPrimary else WtmColors.TextMuted.copy(alpha = 0.45f)
 
             Row(
                 modifier = Modifier
                     .clip(ObsidianShapes.Pill)
                     .background(bgColor)
-                    .border(0.75.dp, borderColor, ObsidianShapes.Pill)
-                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                    .padding(horizontal = if (lit) 7.dp else 4.dp, vertical = 2.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -850,12 +794,12 @@ fun PackCategoryIndicatorRow(
                     modifier = Modifier
                         .size(5.dp)
                         .clip(CircleShape)
-                        .background(if (lit) activeColor else WtmColors.TextMuted.copy(alpha = 0.30f))
+                        .background(if (lit) dotColor else WtmColors.TextMuted.copy(alpha = 0.28f))
                 )
                 Text(
                     text = cat.label,
-                    fontSize = 10.sp,
-                    fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal,
                     color = textColor,
                     maxLines = 1,
                     softWrap = false

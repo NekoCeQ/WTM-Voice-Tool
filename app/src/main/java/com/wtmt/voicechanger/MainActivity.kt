@@ -723,24 +723,9 @@ private fun LiquidTopBar(
         "${storageOverview.selectedMode.shortLabel} 不可用"
     }
 
-    val bgModifier = if (liquidEnabled) {
-        Modifier.hazeEffect(
-            state = hazeState,
-            style = HazeStyle(
-                backgroundColor = WtmColors.BgDark,
-                tint = HazeTint(WtmColors.TopBarHazeTint),
-                blurRadius = 24.dp,
-                noiseFactor = 0.03f
-            )
-        )
-    } else {
-        Modifier.background(WtmColors.BgDark.copy(alpha = 0.96f))
-    }
-
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(bgModifier)
             .statusBarsPadding()
     ) {
         Row(
@@ -809,10 +794,6 @@ private fun LiquidTopBar(
                 }
             }
         }
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = WtmColors.BorderSubtle
-        )
     }
 }
 

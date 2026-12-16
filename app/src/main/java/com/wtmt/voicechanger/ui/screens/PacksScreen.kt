@@ -1691,28 +1691,9 @@ private fun HeroPrecisionDotLayer(
         ),
         label = "hero_sweep_phase"
     )
-    val dotColor = if (isLight) Color(0xFF111114).copy(alpha = 0.07f) else Color.White.copy(alpha = 0.08f)
-    val sweepColor = accentColor.copy(alpha = if (isLight) 0.12f else 0.18f)
+    val sweepColor = accentColor.copy(alpha = if (isLight) 0.11f else 0.16f)
 
     Canvas(modifier = modifier) {
-        val stepPx = 15.dp.toPx()
-        val dotRadiusPx = 1.dp.toPx()
-        val cols = (size.width / stepPx).toInt() + 1
-        val rows = (size.height / stepPx).toInt() + 1
-
-        for (r in 0 until rows) {
-            val y = r * stepPx + stepPx * 0.5f
-            val rowFade = (1f - (y / size.height) * 0.72f).coerceAtLeast(0.12f)
-            for (c in 0 until cols) {
-                val x = c * stepPx + stepPx * 0.5f
-                drawCircle(
-                    color = dotColor.copy(alpha = dotColor.alpha * rowFade),
-                    radius = dotRadiusPx,
-                    center = Offset(x, y)
-                )
-            }
-        }
-
         val sweepCenter = Offset(
             x = size.width * (0.55f + 0.30f * kotlin.math.cos(phase.toDouble()).toFloat()),
             y = size.height * 0.12f

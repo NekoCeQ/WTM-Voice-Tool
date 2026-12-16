@@ -196,8 +196,41 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
 }
 
 /**
- * Refined matte surface card with hairline borders (no fake plastic sheen).
- * Real Gaussian blur (Haze) is reserved for floating top/bottom chrome bars.
+ * Subtle top-lit rim brush for frosted glass: crisp whisper of light on the top edge that fades down the sides.
+ */
+fun frostedTopRimBrush(accent: Color? = null): Brush {
+    val isLight = WtmColors.IsLight
+    return if (accent != null) {
+        Brush.verticalGradient(
+            colors = listOf(
+                accent.copy(alpha = if (isLight) 0.45f else 0.52f),
+                accent.copy(alpha = if (isLight) 0.18f else 0.22f),
+                accent.copy(alpha = if (isLight) 0.12f else 0.14f)
+            )
+        )
+    } else if (isLight) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.92f),
+                Color(0x12000000),
+                Color(0x1C000000)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.07f),
+                Color.White.copy(alpha = 0.03f)
+            )
+        )
+    }
+}
+
+/**
+ * Refined card surface:
+ * - Liquid Glass ON: translucent frosted graphite/white fill with razor-thin 0.75dp top-lit rim (zero plastic face sheen).
+ * - Liquid Glass OFF: pure matte surface with clean 0.75dp hairline border.
  * Supports thicker solid accent borders (borderWidth > 1.dp) for selected state.
  */
 @Composable
@@ -209,15 +242,31 @@ fun GlassCard(
     shape: Shape = ObsidianShapes.CardLarge,
     content: @Composable () -> Unit
 ) {
+    val liquidEnabled = LocalLiquidGlassEnabled.current
     val isLight = WtmColors.IsLight
     val isCustomAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
-    val resolvedFill = when (containerColor) {
-        WtmColors.SurfaceGlass -> WtmColors.SurfaceDark
-        WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceElevated
-        else -> containerColor.copy(alpha = 1f)
+
+    val resolvedFill = if (liquidEnabled) {
+        when {
+            containerColor == WtmColors.SurfaceGlass -> WtmColors.SurfaceGlass
+            containerColor == WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceGlassElevated
+            isLight -> containerColor.copy(alpha = 0.88f)
+            else -> containerColor.copy(alpha = 0.76f)
+        }
+    } else {
+        when (containerColor) {
+            WtmColors.SurfaceGlass -> WtmColors.SurfaceDark
+            WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceElevated
+            else -> containerColor.copy(alpha = 1f)
+        }
     }
+
     val resolvedBorder = when {
         borderWidth > 1.dp -> BorderStroke(borderWidth, borderColor)
+        liquidEnabled -> BorderStroke(
+            0.75.dp,
+            frostedTopRimBrush(if (isCustomAccentBorder) borderColor else null)
+        )
         isCustomAccentBorder -> BorderStroke(0.75.dp, borderColor.copy(alpha = if (isLight) 0.36f else 0.45f))
         else -> BorderStroke(0.75.dp, WtmColors.BorderSubtle)
     }
@@ -227,7 +276,7 @@ fun GlassCard(
         shape = shape,
         color = resolvedFill,
         border = resolvedBorder,
-        shadowElevation = if (isLight) 1.dp else 0.dp
+        shadowElevation = if (isLight) (if (liquidEnabled) 2.dp else 1.dp) else 0.dp
     ) {
         content()
     }

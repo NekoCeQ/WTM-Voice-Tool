@@ -1348,8 +1348,8 @@ private fun LauncherHeroCard(
                 )
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(13.dp)
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Top telemetry strip (permission status already shown in top-right app bar)
                 val showTopPills = isActiveNow ||
@@ -1476,7 +1476,9 @@ private fun LauncherHeroCard(
                         )
                         Text(
                             text = primaryPack?.name ?: "尚未导入任何语音包",
-                            style = MaterialTheme.typography.headlineSmall,
+                            fontSize = 26.sp,
+                            lineHeight = 32.sp,
+                            letterSpacing = (-0.5).sp,
                             fontWeight = FontWeight.Bold,
                             color = WtmColors.TextPrimary,
                             maxLines = 1,

@@ -83,6 +83,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,11 +92,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -293,14 +302,37 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val density = LocalDensity.current
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                val topContentInset = statusBarTop + 4.dp
+                val topBarHeightDp = 58.dp
+                val topBarHeightPx = with(density) { topBarHeightDp.toPx() }
+                var topBarOffsetPx by remember { mutableFloatStateOf(0f) }
+
+                LaunchedEffect(selectedTab) {
+                    topBarOffsetPx = 0f
+                }
+
+                val topBarScrollConnection = remember(topBarHeightPx) {
+                    object : NestedScrollConnection {
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            val newOffset = (topBarOffsetPx + available.y).coerceIn(-topBarHeightPx, 0f)
+                            topBarOffsetPx = newOffset
+                            return Offset.Zero
+                        }
+                    }
+                }
+
+                val topContentInset = statusBarTop + topBarHeightDp + 4.dp
                 val bottomContentInset = navBarBottom + if (config.enableFloatingBottomBar) 96.dp else 72.dp
                 val screenInsets = PaddingValues(top = topContentInset, bottom = bottomContentInset)
 
                 CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(topBarScrollConnection)
+                    ) {
                         // Layer 1 (hazeSource): Living background + Edge-to-edge scrolling screens
                         Box(
                             modifier = Modifier
@@ -327,14 +359,6 @@ class MainActivity : ComponentActivity() {
                                         corruptedImportPack = corruptedImportPack,
                                         integrityReport = integrityReport,
                                         contentPadding = screenInsets,
-                                        headerContent = {
-                                            InlineTopBar(
-                                                title = "WTMVoiceTool",
-                                                storageOverview = storageOverview,
-                                                onHelpClick = { showGuideSheet = true },
-                                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) }
-                                            )
-                                        },
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                         onOpenGuide = { showGuideSheet = true },
                                         onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
@@ -381,13 +405,6 @@ class MainActivity : ComponentActivity() {
                                             .fillMaxSize()
                                             .padding(top = topContentInset, bottom = bottomContentInset)
                                     ) {
-                                        InlineTopBar(
-                                            title = "工坊",
-                                            storageOverview = storageOverview,
-                                            onHelpClick = { showGuideSheet = true },
-                                            onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
-                                            modifier = Modifier.padding(horizontal = 16.dp)
-                                        )
                                         ObsidianSegmentedBar(
                                             items = WorkshopSubTab.entries,
                                             selected = workshopSubTab,
@@ -450,14 +467,6 @@ class MainActivity : ComponentActivity() {
                                         gameFiles = gameFiles,
                                         isScanning = isScanning,
                                         contentPadding = screenInsets,
-                                        headerContent = {
-                                            InlineTopBar(
-                                                title = "游戏文件",
-                                                storageOverview = storageOverview,
-                                                onHelpClick = { showGuideSheet = true },
-                                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) }
-                                            )
-                                        },
                                         onRefresh = { viewModel.refreshStorageAndGameDir() },
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                         onOpenInStudio = { viewModel.openGameFileInStudio(it) },
@@ -474,14 +483,6 @@ class MainActivity : ComponentActivity() {
                                         logStats = logStats,
                                         logPreviewText = logPreviewText,
                                         contentPadding = screenInsets,
-                                        headerContent = {
-                                            InlineTopBar(
-                                                title = "设置",
-                                                storageOverview = storageOverview,
-                                                onHelpClick = { showGuideSheet = true },
-                                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) }
-                                            )
-                                        },
                                         onRefreshAll = { viewModel.refreshStorageAndGameDir() },
                                         onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
                                         onRequestRoot = { viewModel.requestRootAccess() },
@@ -539,6 +540,19 @@ class MainActivity : ComponentActivity() {
                                         )
                                     )
                                 )
+                        )
+
+                        // Layer 2.5: Single shared scroll-away TopBar (pixel-locked across tabs, slides away on scroll)
+                        val topBarAlpha = (1f + topBarOffsetPx / topBarHeightPx).coerceIn(0f, 1f)
+                        SharedScrollAwayTopBar(
+                            selectedTab = selectedTab,
+                            storageOverview = storageOverview,
+                            onHelpClick = { showGuideSheet = true },
+                            onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .offset { IntOffset(0, topBarOffsetPx.roundToInt()) }
+                                .graphicsLayer { alpha = topBarAlpha }
                         )
 
                         // Layer 3: Floating Liquid Glass Bottom Dock (or Classic Docked Bar)
@@ -738,13 +752,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun InlineTopBar(
-    title: String,
+private fun SharedScrollAwayTopBar(
+    selectedTab: AppTab,
     storageOverview: StorageOverview,
     onHelpClick: () -> Unit,
     onStatusClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val barTitle = when (selectedTab) {
+        AppTab.HOME -> "WTMVoiceTool"
+        AppTab.WORKSHOP -> "工坊"
+        AppTab.FILES -> "游戏文件"
+        AppTab.SETTINGS -> "设置"
+    }
     val statusColor = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
     val statusText = if (storageOverview.isReady) {
         storageOverview.selectedMode.shortLabel
@@ -755,18 +775,28 @@ private fun InlineTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp)
-            .padding(horizontal = 2.dp),
+            .statusBarsPadding()
+            .height(58.dp)
+            .padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.4).sp,
-            color = WtmColors.TextPrimary
-        )
+        AnimatedContent(
+            targetState = barTitle,
+            transitionSpec = {
+                (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
+            },
+            label = "shared_top_bar_title"
+        ) { title ->
+            Text(
+                text = title,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp,
+                color = WtmColors.TextPrimary
+            )
+        }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,

@@ -74,7 +74,6 @@ fun GameFilesScreen(
     gameFiles: List<GameSoundItem>,
     isScanning: Boolean,
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    headerContent: (@Composable () -> Unit)? = null,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInStudio: (GameFileEntry) -> Unit,
@@ -105,16 +104,11 @@ fun GameFilesScreen(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 4.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
             bottom = contentPadding.calculateBottomPadding() + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (headerContent != null) {
-            item(key = "screen_header") {
-                headerContent()
-            }
-        }
         item {
             GlassCard(containerColor = WtmColors.SurfaceElevated) {
                 Column(

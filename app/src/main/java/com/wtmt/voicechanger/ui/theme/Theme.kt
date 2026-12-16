@@ -76,8 +76,8 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
             ThemeAccent.SILVER_FROST -> ThemeAccentPalette(
                 accent = Color(0xFF0E3B2E),
                 gradientStart = Color(0xFF0E3B2E),
-                gradientEnd = Color(0xFF1C4D3E),
-                ambientGlow = Color(0x120E3B2E),
+                gradientEnd = Color(0xFF0E3B2E),
+                ambientGlow = Color(0x000E3B2E),
                 containerColor = Color(0xFFE4F5BE),
                 onContainerColor = Color(0xFF34500A),
                 onAccent = Color(0xFFC6F26A)
@@ -133,12 +133,12 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
         )
         ThemeAccent.SILVER_FROST -> ThemeAccentPalette(
             accent = Color(0xFFC6F26A),
-            gradientStart = Color(0xFF17503F),
-            gradientEnd = Color(0xFF226351),
-            ambientGlow = Color(0x18C6F26A),
+            gradientStart = Color(0xFFC6F26A),
+            gradientEnd = Color(0xFFC6F26A),
+            ambientGlow = Color(0x00C6F26A),
             containerColor = Color(0xFF17503F),
             onContainerColor = Color(0xFFC6F26A),
-            onAccent = Color(0xFFC6F26A)
+            onAccent = Color(0xFF0E3B2E)
         )
     }
 }
@@ -406,9 +406,9 @@ object ObsidianShapes {
     val RunwayCard = RoundedCornerShape(28.dp)
     val GlyphTile = RoundedCornerShape(14.dp)
     val CardLarge = RoundedCornerShape(28.dp)
-    val CardMedium = RoundedCornerShape(24.dp)
+    val CardMedium = RoundedCornerShape(22.dp)
     val ButtonPrimary = RoundedCornerShape(999.dp)
-    val ButtonCompact = RoundedCornerShape(999.dp)
+    val ButtonCompact = RoundedCornerShape(14.dp)
     val InputField = RoundedCornerShape(18.dp)
     val Pill = RoundedCornerShape(999.dp)
     val SheetTop = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)

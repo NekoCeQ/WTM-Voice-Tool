@@ -178,56 +178,37 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
         return
     }
 
-    val transition = rememberInfiniteTransition(label = "tactical_dot_ambient")
+    val transition = rememberInfiniteTransition(label = "horizon_glow_ambient")
     val phase by transition.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing),
+            animation = tween(durationMillis = 14000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "sweep_phase"
+        label = "horizon_phase"
     )
-    val dotColor = if (isLight) Color(0xFF111114).copy(alpha = 0.11f) else Color.White.copy(alpha = 0.13f)
-    val glowColor = WtmColors.TechYellow.copy(alpha = if (isLight) 0.16f else 0.24f)
+    val glowColor = WtmColors.TechYellow.copy(alpha = if (isLight) 0.16f else 0.22f)
 
+    // Clean neutral canvas with a wide, gently breathing top horizon glow (no dots)
     Canvas(
         modifier = modifier
             .fillMaxSize()
             .background(WtmColors.BgDark)
     ) {
-        val stepPx = 16.dp.toPx()
-        val dotRadiusPx = 1.15.dp.toPx()
-        val cols = (size.width / stepPx).toInt() + 1
-        val rows = (size.height / stepPx).toInt() + 1
-
-        // Precision dot matrix (Nothing OS / Teenage Engineering aesthetic)
-        for (r in 0 until rows) {
-            val y = r * stepPx + stepPx * 0.5f
-            for (c in 0 until cols) {
-                val x = c * stepPx + stepPx * 0.5f
-                drawCircle(
-                    color = dotColor,
-                    radius = dotRadiusPx,
-                    center = Offset(x, y)
-                )
-            }
-        }
-
-        // Slow, restrained top ambient sweep glow
-        val sweepCenter = Offset(
-            x = size.width * (0.50f + 0.24f * cos(phase)),
-            y = size.height * (0.06f + 0.03f * sin(phase))
+        val center = Offset(
+            x = size.width * (0.50f + 0.16f * cos(phase)),
+            y = size.height * (-0.04f + 0.02f * sin(phase))
         )
-        val glowRadius = size.width * 0.85f
+        val radius = size.width * (0.95f + 0.08f * sin(phase))
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(glowColor, Color.Transparent),
-                center = sweepCenter,
-                radius = glowRadius
+                center = center,
+                radius = radius
             ),
-            radius = glowRadius,
-            center = sweepCenter
+            radius = radius,
+            center = center
         )
     }
 }

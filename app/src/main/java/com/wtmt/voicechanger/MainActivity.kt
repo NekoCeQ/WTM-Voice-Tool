@@ -295,7 +295,7 @@ class MainActivity : ComponentActivity() {
 
                 val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                val topContentInset = statusBarTop + 68.dp
+                val topContentInset = statusBarTop + 4.dp
                 val bottomContentInset = navBarBottom + if (config.enableFloatingBottomBar) 96.dp else 72.dp
                 val screenInsets = PaddingValues(top = topContentInset, bottom = bottomContentInset)
 
@@ -327,6 +327,14 @@ class MainActivity : ComponentActivity() {
                                         corruptedImportPack = corruptedImportPack,
                                         integrityReport = integrityReport,
                                         contentPadding = screenInsets,
+                                        headerContent = {
+                                            InlineTopBar(
+                                                title = "WTMVoiceTool",
+                                                storageOverview = storageOverview,
+                                                onHelpClick = { showGuideSheet = true },
+                                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) }
+                                            )
+                                        },
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                         onOpenGuide = { showGuideSheet = true },
                                         onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
@@ -373,6 +381,13 @@ class MainActivity : ComponentActivity() {
                                             .fillMaxSize()
                                             .padding(top = topContentInset, bottom = bottomContentInset)
                                     ) {
+                                        InlineTopBar(
+                                            title = "工坊",
+                                            storageOverview = storageOverview,
+                                            onHelpClick = { showGuideSheet = true },
+                                            onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
                                         ObsidianSegmentedBar(
                                             items = WorkshopSubTab.entries,
                                             selected = workshopSubTab,
@@ -435,6 +450,14 @@ class MainActivity : ComponentActivity() {
                                         gameFiles = gameFiles,
                                         isScanning = isScanning,
                                         contentPadding = screenInsets,
+                                        headerContent = {
+                                            InlineTopBar(
+                                                title = "游戏文件",
+                                                storageOverview = storageOverview,
+                                                onHelpClick = { showGuideSheet = true },
+                                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) }
+                                            )
+                                        },
                                         onRefresh = { viewModel.refreshStorageAndGameDir() },
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                         onOpenInStudio = { viewModel.openGameFileInStudio(it) },
@@ -451,6 +474,14 @@ class MainActivity : ComponentActivity() {
                                         logStats = logStats,
                                         logPreviewText = logPreviewText,
                                         contentPadding = screenInsets,
+                                        headerContent = {
+                                            InlineTopBar(
+                                                title = "设置",
+                                                storageOverview = storageOverview,
+                                                onHelpClick = { showGuideSheet = true },
+                                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) }
+                                            )
+                                        },
                                         onRefreshAll = { viewModel.refreshStorageAndGameDir() },
                                         onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
                                         onRequestRoot = { viewModel.requestRootAccess() },
@@ -493,15 +524,21 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Layer 2: Floating Liquid Glass Top Bar
-                        LiquidTopBar(
-                            selectedTab = selectedTab,
-                            hazeState = hazeState,
-                            liquidEnabled = config.enableLiquidGlass,
-                            storageOverview = storageOverview,
-                            onHelpClick = { showGuideSheet = true },
-                            onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
-                            modifier = Modifier.align(Alignment.TopCenter)
+                        // Layer 2: Subtle status-bar-only top fade so scrolled cards dissolve cleanly below system icons
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(statusBarTop + 14.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            WtmColors.BgDark.copy(alpha = 0.90f),
+                                            WtmColors.BgDark.copy(alpha = 0.55f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
                         )
 
                         // Layer 3: Floating Liquid Glass Bottom Dock (or Classic Docked Bar)
@@ -701,21 +738,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LiquidTopBar(
-    selectedTab: AppTab,
-    hazeState: HazeState,
-    liquidEnabled: Boolean,
+private fun InlineTopBar(
+    title: String,
     storageOverview: StorageOverview,
     onHelpClick: () -> Unit,
     onStatusClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barTitle = when (selectedTab) {
-        AppTab.HOME -> "WTMVoiceTool"
-        AppTab.WORKSHOP -> "工坊"
-        AppTab.FILES -> "游戏文件"
-        AppTab.SETTINGS -> "设置"
-    }
     val statusColor = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
     val statusText = if (storageOverview.isReady) {
         storageOverview.selectedMode.shortLabel
@@ -723,75 +752,60 @@ private fun LiquidTopBar(
         "${storageOverview.selectedMode.shortLabel} 不可用"
     }
 
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
+            .height(54.dp)
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        Text(
+            text = title,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
+            color = WtmColors.TextPrimary
+        )
+
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp)
-                .padding(horizontal = 18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AnimatedContent(
-                targetState = barTitle,
-                transitionSpec = {
-                    (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
-                        (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
-                },
-                label = "top_bar_title"
-            ) { title ->
-                Text(
-                    text = title,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    color = WtmColors.TextPrimary
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(if (WtmColors.IsLight) Color.White.copy(alpha = 0.88f) else WtmColors.SurfaceElevated.copy(alpha = 0.72f))
+                    .border(0.75.dp, WtmColors.BorderSubtle, CircleShape)
+                    .clickable(onClick = onHelpClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.HelpOutline,
+                    contentDescription = "使用指引",
+                    tint = WtmColors.TextPrimary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(17.dp)
                 )
             }
 
             Row(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(ObsidianShapes.Pill)
+                    .background(statusColor.copy(alpha = if (WtmColors.IsLight) 0.12f else 0.16f))
+                    .clickable(onClick = onStatusClick)
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(if (WtmColors.IsLight) Color.White.copy(alpha = 0.88f) else WtmColors.SurfaceElevated.copy(alpha = 0.72f))
-                        .border(0.75.dp, WtmColors.BorderSubtle, CircleShape)
-                        .clickable(onClick = onHelpClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.HelpOutline,
-                        contentDescription = "使用指引",
-                        tint = WtmColors.TextPrimary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(ObsidianShapes.Pill)
-                        .background(statusColor.copy(alpha = if (WtmColors.IsLight) 0.12f else 0.16f))
-                        .clickable(onClick = onStatusClick)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PulsingStatusDot(color = statusColor, isPulsing = true)
-                    Text(
-                        text = statusText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = statusColor
-                    )
-                }
+                PulsingStatusDot(color = statusColor, isPulsing = true)
+                Text(
+                    text = statusText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor
+                )
             }
         }
     }

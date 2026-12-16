@@ -151,6 +151,7 @@ fun PacksScreen(
     corruptedImportPack: com.wtmt.voicechanger.data.VoicePack?,
     integrityReport: AppIntegrityReport,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    headerContent: (@Composable () -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onDismissOnboarding: () -> Unit,
@@ -288,11 +289,16 @@ fun PacksScreen(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 12.dp,
+            top = contentPadding.calculateTopPadding() + 4.dp,
             bottom = contentPadding.calculateBottomPadding() + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (headerContent != null) {
+            item(key = "screen_header") {
+                headerContent()
+            }
+        }
         // 0. Dismissible Unofficial / Repackaged Build Provenance Notice (only shown for unofficial Release builds)
         if (integrityReport.isUnofficialRelease &&
             !config.integrityBannerDismissed &&

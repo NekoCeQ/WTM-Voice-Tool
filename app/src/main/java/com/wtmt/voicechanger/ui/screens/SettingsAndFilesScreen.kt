@@ -117,6 +117,7 @@ fun SettingsScreen(
     logStats: DiagnosticLogStats,
     logPreviewText: String?,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    headerContent: (@Composable () -> Unit)? = null,
     onRefreshAll: () -> Unit,
     onSelectAccessMode: (AccessMode) -> Unit,
     onRequestRoot: () -> Unit,
@@ -162,11 +163,16 @@ fun SettingsScreen(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 12.dp,
+            top = contentPadding.calculateTopPadding() + 4.dp,
             bottom = contentPadding.calculateBottomPadding() + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (headerContent != null) {
+            item(key = "screen_header") {
+                headerContent()
+            }
+        }
         // 1. Permission Engine (explicit inline selection on each card, no auto-fallback)
         item {
             SectionHeader(

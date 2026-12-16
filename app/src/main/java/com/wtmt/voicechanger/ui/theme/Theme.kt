@@ -32,46 +32,46 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
     if (isLight) {
         return when (themeAccent) {
             ThemeAccent.AMBER_GOLD -> ThemeAccentPalette(
-                accent = Color(0xFFD97706),
-                gradientStart = Color(0xFFD97706),
-                gradientEnd = Color(0xFFF59E0B),
-                ambientGlow = Color(0x1AF59E0B),
+                accent = Color(0xFFE59424),
+                gradientStart = Color(0xFFE59424),
+                gradientEnd = Color(0xFFF3B04B),
+                ambientGlow = Color(0x18F3B04B),
                 containerColor = Color(0xFFFEF3C7),
                 onContainerColor = Color(0xFF78350F),
                 onAccent = Color.White
             )
             ThemeAccent.ELECTRIC_CYAN -> ThemeAccentPalette(
-                accent = Color(0xFF0284C7),
-                gradientStart = Color(0xFF0284C7),
-                gradientEnd = Color(0xFF0EA5E9),
-                ambientGlow = Color(0x180EA5E9),
+                accent = Color(0xFF3898EC),
+                gradientStart = Color(0xFF3898EC),
+                gradientEnd = Color(0xFF60B2F5),
+                ambientGlow = Color(0x1860B2F5),
                 containerColor = Color(0xFFE0F2FE),
                 onContainerColor = Color(0xFF0C4A6E),
                 onAccent = Color.White
             )
             ThemeAccent.EMERALD_SIGNAL -> ThemeAccentPalette(
-                accent = Color(0xFF059669),
-                gradientStart = Color(0xFF059669),
-                gradientEnd = Color(0xFF10B981),
-                ambientGlow = Color(0x1810B981),
+                accent = Color(0xFF24A97B),
+                gradientStart = Color(0xFF24A97B),
+                gradientEnd = Color(0xFF45C496),
+                ambientGlow = Color(0x1845C496),
                 containerColor = Color(0xFFD1FAE5),
                 onContainerColor = Color(0xFF064E3B),
                 onAccent = Color.White
             )
             ThemeAccent.NEBULA_VIOLET -> ThemeAccentPalette(
-                accent = Color(0xFF7C3AED),
-                gradientStart = Color(0xFF7C3AED),
-                gradientEnd = Color(0xFF9333EA),
-                ambientGlow = Color(0x188B5CF6),
+                accent = Color(0xFF9368F0),
+                gradientStart = Color(0xFF9368F0),
+                gradientEnd = Color(0xFFAB87F5),
+                ambientGlow = Color(0x18AB87F5),
                 containerColor = Color(0xFFEDE9FE),
                 onContainerColor = Color(0xFF4C1D95),
                 onAccent = Color.White
             )
             ThemeAccent.CRIMSON_FLARE -> ThemeAccentPalette(
-                accent = Color(0xFFE11D48),
-                gradientStart = Color(0xFFE11D48),
-                gradientEnd = Color(0xFFF43F5E),
-                ambientGlow = Color(0x18F43F5E),
+                accent = Color(0xFFEC5C75),
+                gradientStart = Color(0xFFEC5C75),
+                gradientEnd = Color(0xFFF47B90),
+                ambientGlow = Color(0x18F47B90),
                 containerColor = Color(0xFFFFE4E6),
                 onContainerColor = Color(0xFF881337),
                 onAccent = Color.White
@@ -90,49 +90,49 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
 
     return when (themeAccent) {
         ThemeAccent.AMBER_GOLD -> ThemeAccentPalette(
-            accent = Color(0xFFFACC15),
-            gradientStart = Color(0xFFF59E0B),
-            gradientEnd = Color(0xFFFDE047),
-            ambientGlow = Color(0x33FACC15),
+            accent = Color(0xFFFDE08D),
+            gradientStart = Color(0xFFFCD34D),
+            gradientEnd = Color(0xFFFEF08A),
+            ambientGlow = Color(0x28FDE08D),
             containerColor = Color(0xFF332908),
             onContainerColor = Color(0xFFFEF08A),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF0A0A0C)
         )
         ThemeAccent.ELECTRIC_CYAN -> ThemeAccentPalette(
-            accent = Color(0xFF38BDF8),
-            gradientStart = Color(0xFF0EA5E9),
-            gradientEnd = Color(0xFF7DD3FC),
-            ambientGlow = Color(0x3338BDF8),
+            accent = Color(0xFF7DD3FC),
+            gradientStart = Color(0xFF7DD3FC),
+            gradientEnd = Color(0xFFBAE6FD),
+            ambientGlow = Color(0x287DD3FC),
             containerColor = Color(0xFF0B293D),
             onContainerColor = Color(0xFFBAE6FD),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF0A0A0C)
         )
         ThemeAccent.EMERALD_SIGNAL -> ThemeAccentPalette(
-            accent = Color(0xFF34D399),
-            gradientStart = Color(0xFF10B981),
-            gradientEnd = Color(0xFF6EE7B7),
-            ambientGlow = Color(0x3034D399),
+            accent = Color(0xFF6EE7B7),
+            gradientStart = Color(0xFF6EE7B7),
+            gradientEnd = Color(0xFFA7F3D0),
+            ambientGlow = Color(0x286EE7B7),
             containerColor = Color(0xFF0A2E22),
             onContainerColor = Color(0xFFA7F3D0),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF0A0A0C)
         )
         ThemeAccent.NEBULA_VIOLET -> ThemeAccentPalette(
-            accent = Color(0xFFC084FC),
-            gradientStart = Color(0xFFA855F7),
-            gradientEnd = Color(0xFFD8B4FE),
-            ambientGlow = Color(0x33A855F7),
+            accent = Color(0xFFD8B4FE),
+            gradientStart = Color(0xFFD8B4FE),
+            gradientEnd = Color(0xFFE9D5FF),
+            ambientGlow = Color(0x28D8B4FE),
             containerColor = Color(0xFF28163D),
             onContainerColor = Color(0xFFE9D5FF),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF0A0A0C)
         )
         ThemeAccent.CRIMSON_FLARE -> ThemeAccentPalette(
-            accent = Color(0xFFFB7185),
-            gradientStart = Color(0xFFF43F5E),
-            gradientEnd = Color(0xFFFDA4AF),
-            ambientGlow = Color(0x30F43F5E),
+            accent = Color(0xFFFDA4AF),
+            gradientStart = Color(0xFFFDA4AF),
+            gradientEnd = Color(0xFFFECDD3),
+            ambientGlow = Color(0x28FDA4AF),
             containerColor = Color(0xFF3B111C),
             onContainerColor = Color(0xFFFECDD3),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF0A0A0C)
         )
         ThemeAccent.SILVER_FROST -> ThemeAccentPalette(
             accent = Color(0xFFF4F4F5),

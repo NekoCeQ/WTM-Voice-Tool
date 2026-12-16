@@ -1,12 +1,31 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,9 +107,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -1387,12 +1409,39 @@ private fun RunwayCapsuleButton(
     height: Dp = 54.dp,
     border: BorderStroke? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "capsule_press_scale"
+    )
+    val animatedContainer by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = tween(durationMillis = 280),
+        label = "capsule_bg"
+    )
+    val animatedContent by animateColorAsState(
+        targetValue = contentColor,
+        animationSpec = tween(durationMillis = 280),
+        label = "capsule_fg"
+    )
+
     Surface(
         onClick = onClick,
-        modifier = modifier.height(height),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .height(height)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
         shape = ObsidianShapes.Pill,
-        color = containerColor,
-        contentColor = contentColor,
+        color = animatedContainer,
+        contentColor = animatedContent,
         border = border,
         shadowElevation = 0.dp
     ) {
@@ -1407,7 +1456,7 @@ private fun RunwayCapsuleButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = contentColor,
+                    tint = animatedContent,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(7.dp))
@@ -1416,10 +1465,49 @@ private fun RunwayCapsuleButton(
                 text = text,
                 fontSize = if (height >= 50.dp) 15.5.sp else 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = contentColor,
+                color = animatedContent,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroGeometricAcousticArcs(
+    accentColor: Color,
+    isActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "hero_arcs")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (isActive) 2600 else 5200,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "hero_arc_pulse"
+    )
+
+    Canvas(modifier = modifier) {
+        val center = Offset(x = size.width * 0.94f, y = size.height * 0.14f)
+        val baseRadius = size.minDimension * 0.34f
+        val strokePx = 1.25.dp.toPx()
+
+        for (i in 0 until 3) {
+            val expand = (i * 0.28f + pulse * 0.09f)
+            val radius = baseRadius * (1f + expand)
+            val alpha = ((if (isActive) 0.11f else 0.065f) - i * 0.018f).coerceAtLeast(0.02f)
+            drawCircle(
+                color = accentColor.copy(alpha = alpha),
+                radius = radius,
+                center = center,
+                style = Stroke(width = strokePx)
             )
         }
     }
@@ -1464,15 +1552,40 @@ private fun LauncherHeroCard(
         it.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
     }
 
-    // Lime Runway signature: one deep pine hero card per screen (34dp radius, 22dp padding, no border/shadow)
+    val animatedHeroBg by animateColorAsState(
+        targetValue = LimeRunwayColors.Pine,
+        animationSpec = tween(durationMillis = 320),
+        label = "hero_bg_color"
+    )
+    val animatedArcColor by animateColorAsState(
+        targetValue = LimeRunwayColors.Lime,
+        animationSpec = tween(durationMillis = 320),
+        label = "hero_arc_color"
+    )
+
+    // Lime Runway signature: one deep hero card per screen (34dp radius, 22dp padding, no border/shadow)
     RunwayCard(
-        containerColor = LimeRunwayColors.Pine,
+        containerColor = animatedHeroBg,
         shape = ObsidianShapes.HeroCard
     ) {
-        Column(
-            modifier = Modifier.padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(15.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            HeroGeometricAcousticArcs(
+                accentColor = animatedArcColor,
+                isActive = isActiveNow,
+                modifier = Modifier.matchParentSize()
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(15.dp)
+            ) {
             // Top status pills (translucent white 12% fill inside pine)
             val showTopPills = isActiveNow ||
                 storageOverview.isReady ||
@@ -1605,16 +1718,25 @@ private fun LauncherHeroCard(
                         fontSize = 12.5.sp,
                         color = LimeRunwayColors.OnPineSecondary
                     )
-                    Text(
-                        text = primaryPack?.name ?: "尚未导入任何语音包",
-                        fontSize = 24.sp,
-                        lineHeight = 30.sp,
-                        letterSpacing = (-0.4).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = LimeRunwayColors.OnPine,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    AnimatedContent(
+                        targetState = primaryPack?.name ?: "尚未导入任何语音包",
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 4 }) togetherWith
+                                (fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 4 })
+                        },
+                        label = "hero_pack_title"
+                    ) { packTitle ->
+                        Text(
+                            text = packTitle,
+                            fontSize = 24.sp,
+                            lineHeight = 30.sp,
+                            letterSpacing = (-0.4).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LimeRunwayColors.OnPine,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
                         text = when {
                             primaryPack == null -> "导入 ZIP 或 .bank 语音包后，即可一键安全启动并在大厅热替换"
@@ -1773,6 +1895,7 @@ private fun LauncherHeroCard(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -1865,9 +1988,29 @@ private fun SelectableVoicePackRow(
     }
     val needsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
 
+    val rowInteraction = remember { MutableInteractionSource() }
+    val isRowPressed by rowInteraction.collectIsPressedAsState()
+    val rowScale by animateFloatAsState(
+        targetValue = if (isRowPressed) 0.985f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "pack_row_scale"
+    )
+
     // Borderless white/dark surface card separated by canvas gutter
     RunwayCard(
-        modifier = Modifier.clickable(onClick = onSelect)
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = rowScale
+                scaleY = rowScale
+            }
+            .clickable(
+                interactionSource = rowInteraction,
+                indication = null,
+                onClick = onSelect
+            )
     ) {
         Row(
             modifier = Modifier

@@ -31,8 +31,8 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
             ThemeAccent.AMBER_GOLD -> ThemeAccentPalette(
                 accent = Color(0xFFD97706),
                 gradientStart = Color(0xFFD97706),
-                gradientEnd = Color(0xFFF59E0B),
-                ambientGlow = Color(0x1AF59E0B),
+                gradientEnd = Color(0xFFD97706),
+                ambientGlow = Color.Transparent,
                 containerColor = Color(0xFFFEF3C7),
                 onContainerColor = Color(0xFF78350F),
                 onAccent = Color.White
@@ -40,8 +40,8 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
             ThemeAccent.ELECTRIC_CYAN -> ThemeAccentPalette(
                 accent = Color(0xFF0284C7),
                 gradientStart = Color(0xFF0284C7),
-                gradientEnd = Color(0xFF0EA5E9),
-                ambientGlow = Color(0x180EA5E9),
+                gradientEnd = Color(0xFF0284C7),
+                ambientGlow = Color.Transparent,
                 containerColor = Color(0xFFE0F2FE),
                 onContainerColor = Color(0xFF0C4A6E),
                 onAccent = Color.White
@@ -49,8 +49,8 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
             ThemeAccent.EMERALD_SIGNAL -> ThemeAccentPalette(
                 accent = Color(0xFF059669),
                 gradientStart = Color(0xFF059669),
-                gradientEnd = Color(0xFF10B981),
-                ambientGlow = Color(0x1810B981),
+                gradientEnd = Color(0xFF059669),
+                ambientGlow = Color.Transparent,
                 containerColor = Color(0xFFD1FAE5),
                 onContainerColor = Color(0xFF064E3B),
                 onAccent = Color.White
@@ -58,8 +58,8 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
             ThemeAccent.NEBULA_VIOLET -> ThemeAccentPalette(
                 accent = Color(0xFF7C3AED),
                 gradientStart = Color(0xFF7C3AED),
-                gradientEnd = Color(0xFF9333EA),
-                ambientGlow = Color(0x188B5CF6),
+                gradientEnd = Color(0xFF7C3AED),
+                ambientGlow = Color.Transparent,
                 containerColor = Color(0xFFEDE9FE),
                 onContainerColor = Color(0xFF4C1D95),
                 onAccent = Color.White
@@ -67,8 +67,8 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
             ThemeAccent.CRIMSON_FLARE -> ThemeAccentPalette(
                 accent = Color(0xFFE11D48),
                 gradientStart = Color(0xFFE11D48),
-                gradientEnd = Color(0xFFF43F5E),
-                ambientGlow = Color(0x18F43F5E),
+                gradientEnd = Color(0xFFE11D48),
+                ambientGlow = Color.Transparent,
                 containerColor = Color(0xFFFFE4E6),
                 onContainerColor = Color(0xFF881337),
                 onAccent = Color.White
@@ -77,7 +77,7 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
                 accent = Color(0xFF0E3B2E),
                 gradientStart = Color(0xFF0E3B2E),
                 gradientEnd = Color(0xFF0E3B2E),
-                ambientGlow = Color(0x000E3B2E),
+                ambientGlow = Color.Transparent,
                 containerColor = Color(0xFFE4F5BE),
                 onContainerColor = Color(0xFF34500A),
                 onAccent = Color(0xFFC6F26A)
@@ -87,55 +87,55 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
 
     return when (themeAccent) {
         ThemeAccent.AMBER_GOLD -> ThemeAccentPalette(
-            accent = Color(0xFFFACC15),
-            gradientStart = Color(0xFFF59E0B),
+            accent = Color(0xFFFDE047),
+            gradientStart = Color(0xFFFDE047),
             gradientEnd = Color(0xFFFDE047),
-            ambientGlow = Color(0x33FACC15),
-            containerColor = Color(0xFF332908),
+            ambientGlow = Color.Transparent,
+            containerColor = Color(0xFF3D2E0B),
             onContainerColor = Color(0xFFFEF08A),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF3B270B)
         )
         ThemeAccent.ELECTRIC_CYAN -> ThemeAccentPalette(
-            accent = Color(0xFF38BDF8),
-            gradientStart = Color(0xFF0EA5E9),
+            accent = Color(0xFF7DD3FC),
+            gradientStart = Color(0xFF7DD3FC),
             gradientEnd = Color(0xFF7DD3FC),
-            ambientGlow = Color(0x3338BDF8),
-            containerColor = Color(0xFF0B293D),
+            ambientGlow = Color.Transparent,
+            containerColor = Color(0xFF0E2F47),
             onContainerColor = Color(0xFFBAE6FD),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF0D324D)
         )
         ThemeAccent.EMERALD_SIGNAL -> ThemeAccentPalette(
-            accent = Color(0xFF34D399),
-            gradientStart = Color(0xFF10B981),
+            accent = Color(0xFF6EE7B7),
+            gradientStart = Color(0xFF6EE7B7),
             gradientEnd = Color(0xFF6EE7B7),
-            ambientGlow = Color(0x3034D399),
-            containerColor = Color(0xFF0A2E22),
+            ambientGlow = Color.Transparent,
+            containerColor = Color(0xFF0B3326),
             onContainerColor = Color(0xFFA7F3D0),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF0B3D2E)
         )
         ThemeAccent.NEBULA_VIOLET -> ThemeAccentPalette(
-            accent = Color(0xFFC084FC),
-            gradientStart = Color(0xFFA855F7),
+            accent = Color(0xFFD8B4FE),
+            gradientStart = Color(0xFFD8B4FE),
             gradientEnd = Color(0xFFD8B4FE),
-            ambientGlow = Color(0x33A855F7),
-            containerColor = Color(0xFF28163D),
+            ambientGlow = Color.Transparent,
+            containerColor = Color(0xFF2A1747),
             onContainerColor = Color(0xFFE9D5FF),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF2E1A4D)
         )
         ThemeAccent.CRIMSON_FLARE -> ThemeAccentPalette(
-            accent = Color(0xFFFB7185),
-            gradientStart = Color(0xFFF43F5E),
+            accent = Color(0xFFFDA4AF),
+            gradientStart = Color(0xFFFDA4AF),
             gradientEnd = Color(0xFFFDA4AF),
-            ambientGlow = Color(0x30F43F5E),
-            containerColor = Color(0xFF3B111C),
+            ambientGlow = Color.Transparent,
+            containerColor = Color(0xFF3D121F),
             onContainerColor = Color(0xFFFECDD3),
-            onAccent = Color(0xFF090A0E)
+            onAccent = Color(0xFF4A1424)
         )
         ThemeAccent.SILVER_FROST -> ThemeAccentPalette(
             accent = Color(0xFFC6F26A),
             gradientStart = Color(0xFFC6F26A),
             gradientEnd = Color(0xFFC6F26A),
-            ambientGlow = Color(0x00C6F26A),
+            ambientGlow = Color.Transparent,
             containerColor = Color(0xFF17503F),
             onContainerColor = Color(0xFFC6F26A),
             onAccent = Color(0xFF0E3B2E)
@@ -193,23 +193,19 @@ object LimeRunwayColors {
     var Tertiary by mutableStateOf(Color(0xFF6B7770))
         private set
 
-    // Fixed high-contrast ink for text placed directly on Lime (#C6F26A) fills
-    val OnLime: Color = Color(0xFF0E3B2E)
-    // Fixed crisp white for primary text inside Pine hero cards
+    // Reactive high-contrast ink for text placed directly on Lime/accent fills
+    var OnLime by mutableStateOf(Color(0xFF0E3B2E))
+        private set
+    // Fixed crisp white for primary text inside dark Hero cards
     val OnPine: Color = Color(0xFFF7FAF5)
     val OnPineSecondary: Color = Color(0xB8F7FAF5)
 
-    internal fun applyTheme(isLight: Boolean) {
+    internal fun applyTheme(accent: ThemeAccent, isLight: Boolean) {
         if (isLight) {
             Canvas = Color(0xFFEEF0EA)
             Surface = Color(0xFFFFFFFF)
             Well = Color(0xFFE3E7DF)
             Hairline = Color(0xFFDADFD6)
-            Pine = Color(0xFF0E3B2E)
-            PineSoft = Color(0xFF1C4D3E)
-            Lime = Color(0xFFC6F26A)
-            LimeSoft = Color(0xFFE4F5BE)
-            LimeInk = Color(0xFF34500A)
             Peach = Color(0xFFFFB38A)
             PeachSoft = Color(0xFFFFE4D4)
             PeachInk = Color(0xFF8A3A10)
@@ -226,11 +222,6 @@ object LimeRunwayColors {
             Surface = Color(0xFF14211C)
             Well = Color(0xFF1D2C26)
             Hairline = Color(0xFF263730)
-            Pine = Color(0xFF17503F)
-            PineSoft = Color(0xFF226351)
-            Lime = Color(0xFFC6F26A)
-            LimeSoft = Color(0xFF2C3D12)
-            LimeInk = Color(0xFFD6F598)
             Peach = Color(0xFFFFB38A)
             PeachSoft = Color(0xFF46281A)
             PeachInk = Color(0xFFFFCDB0)
@@ -242,6 +233,57 @@ object LimeRunwayColors {
             Ink = Color(0xFFF1F4EE)
             Secondary = Color(0xFFA2ADA6)
             Tertiary = Color(0xFF6B7770)
+        }
+
+        when (accent) {
+            ThemeAccent.SILVER_FROST -> {
+                Pine = if (isLight) Color(0xFF0E3B2E) else Color(0xFF17503F)
+                PineSoft = if (isLight) Color(0xFF1C4D3E) else Color(0xFF226351)
+                Lime = Color(0xFFC6F26A)
+                LimeSoft = if (isLight) Color(0xFFE4F5BE) else Color(0xFF2C3D12)
+                LimeInk = if (isLight) Color(0xFF34500A) else Color(0xFFD6F598)
+                OnLime = Color(0xFF0E3B2E)
+            }
+            ThemeAccent.AMBER_GOLD -> {
+                Pine = if (isLight) Color(0xFF3B270B) else Color(0xFF4A310E)
+                PineSoft = if (isLight) Color(0xFF523712) else Color(0xFF614114)
+                Lime = Color(0xFFFDE047)
+                LimeSoft = if (isLight) Color(0xFFFEF3C7) else Color(0xFF3D2E0B)
+                LimeInk = if (isLight) Color(0xFF78350F) else Color(0xFFFEF08A)
+                OnLime = Color(0xFF3B270B)
+            }
+            ThemeAccent.ELECTRIC_CYAN -> {
+                Pine = if (isLight) Color(0xFF0D324D) else Color(0xFF124366)
+                PineSoft = if (isLight) Color(0xFF174669) else Color(0xFF1B5782)
+                Lime = Color(0xFF7DD3FC)
+                LimeSoft = if (isLight) Color(0xFFE0F2FE) else Color(0xFF0E2F47)
+                LimeInk = if (isLight) Color(0xFF0C4A6E) else Color(0xFFBAE6FD)
+                OnLime = Color(0xFF0D324D)
+            }
+            ThemeAccent.EMERALD_SIGNAL -> {
+                Pine = if (isLight) Color(0xFF0B3D2E) else Color(0xFF10523E)
+                PineSoft = if (isLight) Color(0xFF145440) else Color(0xFF186B52)
+                Lime = Color(0xFF6EE7B7)
+                LimeSoft = if (isLight) Color(0xFFD1FAE5) else Color(0xFF0B3326)
+                LimeInk = if (isLight) Color(0xFF065F46) else Color(0xFFA7F3D0)
+                OnLime = Color(0xFF0B3D2E)
+            }
+            ThemeAccent.NEBULA_VIOLET -> {
+                Pine = if (isLight) Color(0xFF2E1A4D) else Color(0xFF3C2266)
+                PineSoft = if (isLight) Color(0xFF42276B) else Color(0xFF513085)
+                Lime = Color(0xFFD8B4FE)
+                LimeSoft = if (isLight) Color(0xFFEDE9FE) else Color(0xFF2A1747)
+                LimeInk = if (isLight) Color(0xFF4C1D95) else Color(0xFFE9D5FF)
+                OnLime = Color(0xFF2E1A4D)
+            }
+            ThemeAccent.CRIMSON_FLARE -> {
+                Pine = if (isLight) Color(0xFF4A1424) else Color(0xFF5E1A2F)
+                PineSoft = if (isLight) Color(0xFF631E33) else Color(0xFF7A243F)
+                Lime = Color(0xFFFDA4AF)
+                LimeSoft = if (isLight) Color(0xFFFFE4E6) else Color(0xFF3D121F)
+                LimeInk = if (isLight) Color(0xFF881337) else Color(0xFFFECDD3)
+                OnLime = Color(0xFF4A1424)
+            }
         }
     }
 }
@@ -327,9 +369,9 @@ object WtmColors {
     var TextMuted by mutableStateOf(Color(0xFF64748B))
         private set
 
-    internal fun applyTheme(palette: ThemeAccentPalette, isLight: Boolean) {
+    internal fun applyTheme(palette: ThemeAccentPalette, accent: ThemeAccent, isLight: Boolean) {
         if (IsLight != isLight) IsLight = isLight
-        LimeRunwayColors.applyTheme(isLight)
+        LimeRunwayColors.applyTheme(accent, isLight)
 
         if (isLight) {
             BgDark = LimeRunwayColors.Canvas
@@ -436,7 +478,7 @@ fun WtmTheme(
 ) {
     val isLight = resolveIsLightTheme(themeMode)
     val palette = paletteForAccent(accent, isLight)
-    WtmColors.applyTheme(palette, isLight)
+    WtmColors.applyTheme(palette, accent, isLight)
 
     val colorScheme = if (isLight) {
         lightColorScheme(
@@ -460,7 +502,7 @@ fun WtmTheme(
             onSurface = LimeRunwayColors.Ink,
             surfaceVariant = LimeRunwayColors.Well,
             onSurfaceVariant = LimeRunwayColors.Secondary,
-            outline = LimeRunwayColors.Hairline
+            outline = Color(0xFF6B7871)
         )
     } else {
         darkColorScheme(
@@ -484,7 +526,7 @@ fun WtmTheme(
             onSurface = LimeRunwayColors.Ink,
             surfaceVariant = LimeRunwayColors.Well,
             onSurfaceVariant = LimeRunwayColors.Secondary,
-            outline = LimeRunwayColors.Hairline
+            outline = Color(0xFF8A9991)
         )
     }
 

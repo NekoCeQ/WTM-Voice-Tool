@@ -1,5 +1,8 @@
 package com.wtmt.voicechanger.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -224,84 +227,76 @@ object WtmColors {
     var TextMuted by mutableStateOf(Color(0xFF64748B))
         private set
 
-    internal fun applyTheme(palette: ThemeAccentPalette, isLight: Boolean) {
+    internal fun applyAnimated(
+        isLight: Boolean,
+        bgDark: Color,
+        ambientIndigo: Color,
+        ambientViolet: Color,
+        surfaceDark: Color,
+        surfaceElevated: Color,
+        surfaceGlass: Color,
+        surfaceGlassElevated: Color,
+        surfaceHighlight: Color,
+        borderSubtle: Color,
+        borderGlass: Color,
+        borderBright: Color,
+        topBarHazeTint: Color,
+        topBarOverlayTint: Color,
+        bottomBarHazeTint: Color,
+        dockedBarHazeTint: Color,
+        glassHighlightStrong: Color,
+        glassHighlightSoft: Color,
+        electricCyan: Color,
+        signalGreen: Color,
+        alertCrimson: Color,
+        purpleTag: Color,
+        textPrimary: Color,
+        textSecondary: Color,
+        textMuted: Color,
+        accent: Color,
+        goldStart: Color,
+        goldEnd: Color,
+        ambientGold: Color,
+        onAccent: Color
+    ) {
         if (IsLight != isLight) IsLight = isLight
-
-        if (isLight) {
-            BgDark = Color(0xFFF3F3F5)
-            AmbientIndigo = Color(0x1018181B)
-            AmbientViolet = Color(0x0A18181B)
-
-            SurfaceDark = Color(0xFFFFFFFF)
-            SurfaceElevated = Color(0xFFFFFFFF)
-            SurfaceGlass = Color(0xE8FFFFFF)
-            SurfaceGlassElevated = Color(0xF2FFFFFF)
-            SurfaceHighlight = Color(0xFFE8E8EC)
-
-            BorderSubtle = Color(0x14000000)
-            BorderGlass = Color(0x1F000000)
-            BorderBright = Color(0x33000000)
-
-            TopBarHazeTint = Color(0xC2F3F3F5)
-            TopBarOverlayTint = Color(0xDCF3F3F5)
-            BottomBarHazeTint = Color(0xE0FFFFFF)
-            DockedBarHazeTint = Color(0xECFFFFFF)
-            GlassHighlightStrong = Color(0x1A000000)
-            GlassHighlightSoft = Color(0x0A000000)
-
-            ElectricCyan = Color(0xFF0284C7)
-            SignalGreen = Color(0xFF059669)
-            AlertCrimson = Color(0xFFDC2626)
-            PurpleTag = Color(0xFF7C3AED)
-
-            TextPrimary = Color(0xFF111114)
-            TextSecondary = Color(0xFF5A5A63)
-            TextMuted = Color(0xFF8E8E98)
-        } else {
-            BgDark = Color(0xFF0A0A0C)
-            AmbientIndigo = Color(0x1AFFFFFF)
-            AmbientViolet = Color(0x12A1A1AA)
-
-            SurfaceDark = Color(0xFF141418)
-            SurfaceElevated = Color(0xFF1B1B20)
-            SurfaceGlass = Color(0xB817171C)
-            SurfaceGlassElevated = Color(0xCC1E1E24)
-            SurfaceHighlight = Color(0xFF25252C)
-
-            BorderSubtle = Color(0x14FFFFFF)
-            BorderGlass = Color(0x21FFFFFF)
-            BorderBright = Color(0x38FFFFFF)
-
-            TopBarHazeTint = Color(0x660A0A0C)
-            TopBarOverlayTint = Color(0x880A0A0C)
-            BottomBarHazeTint = Color(0x99141418)
-            DockedBarHazeTint = Color(0xB8141418)
-            GlassHighlightStrong = Color(0x2EFFFFFF)
-            GlassHighlightSoft = Color(0x12FFFFFF)
-
-            ElectricCyan = Color(0xFF38BDF8)
-            SignalGreen = Color(0xFF34D399)
-            AlertCrimson = Color(0xFFFF4D6A)
-            PurpleTag = Color(0xFFC084FC)
-
-            TextPrimary = Color(0xFFF5F5F7)
-            TextSecondary = Color(0xFF9898A2)
-            TextMuted = Color(0xFF63636D)
-        }
-
-        if (TechYellow != palette.accent) TechYellow = palette.accent
-        if (GoldStart != palette.gradientStart) GoldStart = palette.gradientStart
-        if (GoldEnd != palette.gradientEnd) GoldEnd = palette.gradientEnd
-        if (AmbientGold != palette.ambientGlow) AmbientGold = palette.ambientGlow
-        if (OnAccent != palette.onAccent) OnAccent = palette.onAccent
+        if (BgDark != bgDark) BgDark = bgDark
+        if (AmbientIndigo != ambientIndigo) AmbientIndigo = ambientIndigo
+        if (AmbientViolet != ambientViolet) AmbientViolet = ambientViolet
+        if (SurfaceDark != surfaceDark) SurfaceDark = surfaceDark
+        if (SurfaceElevated != surfaceElevated) SurfaceElevated = surfaceElevated
+        if (SurfaceGlass != surfaceGlass) SurfaceGlass = surfaceGlass
+        if (SurfaceGlassElevated != surfaceGlassElevated) SurfaceGlassElevated = surfaceGlassElevated
+        if (SurfaceHighlight != surfaceHighlight) SurfaceHighlight = surfaceHighlight
+        if (BorderSubtle != borderSubtle) BorderSubtle = borderSubtle
+        if (BorderGlass != borderGlass) BorderGlass = borderGlass
+        if (BorderBright != borderBright) BorderBright = borderBright
+        if (TopBarHazeTint != topBarHazeTint) TopBarHazeTint = topBarHazeTint
+        if (TopBarOverlayTint != topBarOverlayTint) TopBarOverlayTint = topBarOverlayTint
+        if (BottomBarHazeTint != bottomBarHazeTint) BottomBarHazeTint = bottomBarHazeTint
+        if (DockedBarHazeTint != dockedBarHazeTint) DockedBarHazeTint = dockedBarHazeTint
+        if (GlassHighlightStrong != glassHighlightStrong) GlassHighlightStrong = glassHighlightStrong
+        if (GlassHighlightSoft != glassHighlightSoft) GlassHighlightSoft = glassHighlightSoft
+        if (ElectricCyan != electricCyan) ElectricCyan = electricCyan
+        if (SignalGreen != signalGreen) SignalGreen = signalGreen
+        if (AlertCrimson != alertCrimson) AlertCrimson = alertCrimson
+        if (PurpleTag != purpleTag) PurpleTag = purpleTag
+        if (TextPrimary != textPrimary) TextPrimary = textPrimary
+        if (TextSecondary != textSecondary) TextSecondary = textSecondary
+        if (TextMuted != textMuted) TextMuted = textMuted
+        if (TechYellow != accent) TechYellow = accent
+        if (GoldStart != goldStart) GoldStart = goldStart
+        if (GoldEnd != goldEnd) GoldEnd = goldEnd
+        if (AmbientGold != ambientGold) AmbientGold = ambientGold
+        if (OnAccent != onAccent) OnAccent = onAccent
     }
 }
 
 object ObsidianShapes {
-    val CardLarge = RoundedCornerShape(20.dp)
-    val CardMedium = RoundedCornerShape(16.dp)
+    val CardLarge = RoundedCornerShape(22.dp)
+    val CardMedium = RoundedCornerShape(18.dp)
     val ButtonPrimary = RoundedCornerShape(14.dp)
-    val ButtonCompact = RoundedCornerShape(11.dp)
+    val ButtonCompact = RoundedCornerShape(12.dp)
     val InputField = RoundedCornerShape(14.dp)
     val Pill = RoundedCornerShape(999.dp)
     val SheetTop = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -322,6 +317,16 @@ fun resolveIsLightTheme(themeMode: ThemeMode): Boolean = when (themeMode) {
 }
 
 @Composable
+private fun animThemeColor(target: Color, label: String): Color {
+    val animated by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = label
+    )
+    return animated
+}
+
+@Composable
 fun WtmTheme(
     accent: ThemeAccent = ThemeAccent.SILVER_FROST,
     themeMode: ThemeMode = ThemeMode.DARK,
@@ -329,55 +334,119 @@ fun WtmTheme(
 ) {
     val isLight = resolveIsLightTheme(themeMode)
     val palette = paletteForAccent(accent, isLight)
-    WtmColors.applyTheme(palette, isLight)
+
+    val bgDark = animThemeColor(if (isLight) Color(0xFFF3F3F5) else Color(0xFF0A0A0C), "bgDark")
+    val ambientIndigo = animThemeColor(if (isLight) Color(0x1018181B) else Color(0x1AFFFFFF), "ambientIndigo")
+    val ambientViolet = animThemeColor(if (isLight) Color(0x0A18181B) else Color(0x12A1A1AA), "ambientViolet")
+    val surfaceDark = animThemeColor(if (isLight) Color(0xFFFFFFFF) else Color(0xFF141418), "surfaceDark")
+    val surfaceElevated = animThemeColor(if (isLight) Color(0xFFFFFFFF) else Color(0xFF1B1B20), "surfaceElevated")
+    val surfaceGlass = animThemeColor(if (isLight) Color(0xD4FFFFFF) else Color(0xA817171C), "surfaceGlass")
+    val surfaceGlassElevated = animThemeColor(if (isLight) Color(0xE0FFFFFF) else Color(0xBA1E1E24), "surfaceGlassElevated")
+    val surfaceHighlight = animThemeColor(if (isLight) Color(0xFFE8E8EC) else Color(0xFF25252C), "surfaceHighlight")
+    val borderSubtle = animThemeColor(if (isLight) Color(0x14000000) else Color(0x14FFFFFF), "borderSubtle")
+    val borderGlass = animThemeColor(if (isLight) Color(0x1F000000) else Color(0x21FFFFFF), "borderGlass")
+    val borderBright = animThemeColor(if (isLight) Color(0x33000000) else Color(0x38FFFFFF), "borderBright")
+    val topBarHazeTint = animThemeColor(if (isLight) Color(0xC2F3F3F5) else Color(0x660A0A0C), "topBarHaze")
+    val topBarOverlayTint = animThemeColor(if (isLight) Color(0xDCF3F3F5) else Color(0x880A0A0C), "topBarOverlay")
+    val bottomBarHazeTint = animThemeColor(if (isLight) Color(0xE0FFFFFF) else Color(0x99141418), "bottomBarHaze")
+    val dockedBarHazeTint = animThemeColor(if (isLight) Color(0xECFFFFFF) else Color(0xB8141418), "dockedBarHaze")
+    val glassHighlightStrong = animThemeColor(if (isLight) Color(0x1A000000) else Color(0x2EFFFFFF), "glassStrong")
+    val glassHighlightSoft = animThemeColor(if (isLight) Color(0x0A000000) else Color(0x12FFFFFF), "glassSoft")
+    val electricCyan = animThemeColor(if (isLight) Color(0xFF0284C7) else Color(0xFF38BDF8), "cyan")
+    val signalGreen = animThemeColor(if (isLight) Color(0xFF059669) else Color(0xFF34D399), "green")
+    val alertCrimson = animThemeColor(if (isLight) Color(0xFFDC2626) else Color(0xFFFF4D6A), "crimson")
+    val purpleTag = animThemeColor(if (isLight) Color(0xFF7C3AED) else Color(0xFFC084FC), "purple")
+    val textPrimary = animThemeColor(if (isLight) Color(0xFF111114) else Color(0xFFF5F5F7), "textPrimary")
+    val textSecondary = animThemeColor(if (isLight) Color(0xFF5A5A63) else Color(0xFF9898A2), "textSecondary")
+    val textMuted = animThemeColor(if (isLight) Color(0xFF8E8E98) else Color(0xFF63636D), "textMuted")
+    val animAccent = animThemeColor(palette.accent, "accent")
+    val animGoldStart = animThemeColor(palette.gradientStart, "goldStart")
+    val animGoldEnd = animThemeColor(palette.gradientEnd, "goldEnd")
+    val animAmbientGold = animThemeColor(palette.ambientGlow, "ambientGold")
+    val animOnAccent = animThemeColor(palette.onAccent, "onAccent")
+    val animPrimaryContainer = animThemeColor(palette.containerColor, "primaryContainer")
+    val animOnPrimaryContainer = animThemeColor(palette.onContainerColor, "onPrimaryContainer")
+
+    WtmColors.applyAnimated(
+        isLight = isLight,
+        bgDark = bgDark,
+        ambientIndigo = ambientIndigo,
+        ambientViolet = ambientViolet,
+        surfaceDark = surfaceDark,
+        surfaceElevated = surfaceElevated,
+        surfaceGlass = surfaceGlass,
+        surfaceGlassElevated = surfaceGlassElevated,
+        surfaceHighlight = surfaceHighlight,
+        borderSubtle = borderSubtle,
+        borderGlass = borderGlass,
+        borderBright = borderBright,
+        topBarHazeTint = topBarHazeTint,
+        topBarOverlayTint = topBarOverlayTint,
+        bottomBarHazeTint = bottomBarHazeTint,
+        dockedBarHazeTint = dockedBarHazeTint,
+        glassHighlightStrong = glassHighlightStrong,
+        glassHighlightSoft = glassHighlightSoft,
+        electricCyan = electricCyan,
+        signalGreen = signalGreen,
+        alertCrimson = alertCrimson,
+        purpleTag = purpleTag,
+        textPrimary = textPrimary,
+        textSecondary = textSecondary,
+        textMuted = textMuted,
+        accent = animAccent,
+        goldStart = animGoldStart,
+        goldEnd = animGoldEnd,
+        ambientGold = animAmbientGold,
+        onAccent = animOnAccent
+    )
 
     val colorScheme = if (isLight) {
         lightColorScheme(
-            primary = palette.accent,
-            onPrimary = palette.onAccent,
-            primaryContainer = palette.containerColor,
-            onPrimaryContainer = palette.onContainerColor,
-            secondary = WtmColors.ElectricCyan,
+            primary = animAccent,
+            onPrimary = animOnAccent,
+            primaryContainer = animPrimaryContainer,
+            onPrimaryContainer = animOnPrimaryContainer,
+            secondary = electricCyan,
             onSecondary = Color.White,
             secondaryContainer = Color(0xFFE0F2FE),
             onSecondaryContainer = Color(0xFF0C4A6E),
-            tertiary = WtmColors.SignalGreen,
+            tertiary = signalGreen,
             onTertiary = Color.White,
-            error = WtmColors.AlertCrimson,
+            error = alertCrimson,
             onError = Color.White,
             errorContainer = Color(0xFFFEE2E2),
             onErrorContainer = Color(0xFF991B1B),
-            background = WtmColors.BgDark,
-            onBackground = WtmColors.TextPrimary,
-            surface = WtmColors.SurfaceDark,
-            onSurface = WtmColors.TextPrimary,
-            surfaceVariant = WtmColors.SurfaceHighlight,
-            onSurfaceVariant = WtmColors.TextSecondary,
-            outline = WtmColors.BorderGlass
+            background = bgDark,
+            onBackground = textPrimary,
+            surface = surfaceDark,
+            onSurface = textPrimary,
+            surfaceVariant = surfaceHighlight,
+            onSurfaceVariant = textSecondary,
+            outline = borderGlass
         )
     } else {
         darkColorScheme(
-            primary = palette.accent,
-            onPrimary = palette.onAccent,
-            primaryContainer = palette.containerColor,
-            onPrimaryContainer = palette.onContainerColor,
-            secondary = WtmColors.ElectricCyan,
+            primary = animAccent,
+            onPrimary = animOnAccent,
+            primaryContainer = animPrimaryContainer,
+            onPrimaryContainer = animOnPrimaryContainer,
+            secondary = electricCyan,
             onSecondary = Color(0xFF082F49),
             secondaryContainer = Color(0xFF102A3D),
             onSecondaryContainer = Color(0xFFBAE6FD),
-            tertiary = WtmColors.SignalGreen,
+            tertiary = signalGreen,
             onTertiary = Color(0xFF052E16),
-            error = WtmColors.AlertCrimson,
+            error = alertCrimson,
             onError = Color.White,
             errorContainer = Color(0xFF3B0D18),
             onErrorContainer = Color(0xFFFECDD3),
-            background = WtmColors.BgDark,
-            onBackground = WtmColors.TextPrimary,
-            surface = WtmColors.SurfaceDark,
-            onSurface = WtmColors.TextPrimary,
-            surfaceVariant = WtmColors.SurfaceElevated,
-            onSurfaceVariant = WtmColors.TextSecondary,
-            outline = WtmColors.BorderGlass
+            background = bgDark,
+            onBackground = textPrimary,
+            surface = surfaceDark,
+            onSurface = textPrimary,
+            surfaceVariant = surfaceElevated,
+            onSurfaceVariant = textSecondary,
+            outline = borderGlass
         )
     }
 

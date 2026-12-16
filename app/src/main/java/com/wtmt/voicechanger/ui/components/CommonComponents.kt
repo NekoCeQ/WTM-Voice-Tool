@@ -188,16 +188,16 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
         ),
         label = "sweep_phase"
     )
-    val dotColor = if (isLight) Color(0xFF111114).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.075f)
-    val glowColor = WtmColors.TechYellow.copy(alpha = if (isLight) 0.11f else 0.16f)
+    val dotColor = if (isLight) Color(0xFF111114).copy(alpha = 0.11f) else Color.White.copy(alpha = 0.13f)
+    val glowColor = WtmColors.TechYellow.copy(alpha = if (isLight) 0.16f else 0.24f)
 
     Canvas(
         modifier = modifier
             .fillMaxSize()
             .background(WtmColors.BgDark)
     ) {
-        val stepPx = 18.dp.toPx()
-        val dotRadiusPx = 1.dp.toPx()
+        val stepPx = 16.dp.toPx()
+        val dotRadiusPx = 1.15.dp.toPx()
         val cols = (size.width / stepPx).toInt() + 1
         val rows = (size.height / stepPx).toInt() + 1
 
@@ -285,10 +285,10 @@ fun GlassCard(
 
     val resolvedFill = if (liquidEnabled) {
         when {
-            isLight -> Color.White
+            isLight -> containerColor.copy(alpha = 0.82f)
             containerColor == WtmColors.SurfaceGlass -> WtmColors.SurfaceGlass
             containerColor == WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceGlassElevated
-            else -> containerColor.copy(alpha = 0.78f)
+            else -> containerColor.copy(alpha = 0.66f)
         }
     } else {
         when (containerColor) {

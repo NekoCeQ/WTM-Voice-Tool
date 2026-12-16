@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -26,7 +27,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -491,6 +495,7 @@ class MainActivity : ComponentActivity() {
 
                         // Layer 2: Floating Liquid Glass Top Bar
                         LiquidTopBar(
+                            selectedTab = selectedTab,
                             hazeState = hazeState,
                             liquidEnabled = config.enableLiquidGlass,
                             storageOverview = storageOverview,
@@ -697,6 +702,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun LiquidTopBar(
+    selectedTab: AppTab,
     hazeState: HazeState,
     liquidEnabled: Boolean,
     storageOverview: StorageOverview,
@@ -704,6 +710,12 @@ private fun LiquidTopBar(
     onStatusClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val barTitle = when (selectedTab) {
+        AppTab.HOME -> "WTMVoiceTool"
+        AppTab.WORKSHOP -> "工坊"
+        AppTab.FILES -> "游戏文件"
+        AppTab.SETTINGS -> "设置"
+    }
     val statusColor = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
     val statusText = if (storageOverview.isReady) {
         storageOverview.selectedMode.shortLabel
@@ -712,34 +724,17 @@ private fun LiquidTopBar(
     }
 
     val bgModifier = if (liquidEnabled) {
-        Modifier
-            .hazeEffect(
-                state = hazeState,
-                style = HazeStyle(
-                    backgroundColor = WtmColors.BgDark,
-                    tint = HazeTint(WtmColors.TopBarHazeTint),
-                    blurRadius = 24.dp,
-                    noiseFactor = 0.04f
-                )
-            )
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        WtmColors.TopBarOverlayTint,
-                        WtmColors.GlassHighlightSoft,
-                        Color.Transparent
-                    )
-                )
-            )
-    } else {
-        Modifier.background(
-            Brush.verticalGradient(
-                listOf(
-                    WtmColors.BgDark.copy(alpha = 0.94f),
-                    WtmColors.BgDark.copy(alpha = 0.84f)
-                )
+        Modifier.hazeEffect(
+            state = hazeState,
+            style = HazeStyle(
+                backgroundColor = WtmColors.BgDark,
+                tint = HazeTint(WtmColors.TopBarHazeTint),
+                blurRadius = 24.dp,
+                noiseFactor = 0.03f
             )
         )
+    } else {
+        Modifier.background(WtmColors.BgDark.copy(alpha = 0.96f))
     }
 
     Column(
@@ -751,18 +746,27 @@ private fun LiquidTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(58.dp)
                 .padding(horizontal = 18.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "WTMVoiceTool",
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp,
-                color = WtmColors.TextPrimary
-            )
+            AnimatedContent(
+                targetState = barTitle,
+                transitionSpec = {
+                    (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
+                        (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
+                },
+                label = "top_bar_title"
+            ) { title ->
+                Text(
+                    text = title,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    color = WtmColors.TextPrimary
+                )
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -772,14 +776,8 @@ private fun LiquidTopBar(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(if (WtmColors.IsLight) Color.White.copy(alpha = 0.86f) else WtmColors.GlassHighlightSoft)
-                        .border(
-                            width = 0.75.dp,
-                            brush = if (liquidEnabled) liquidGlassRimBrush() else Brush.linearGradient(
-                                listOf(WtmColors.BorderGlass, WtmColors.BorderSubtle)
-                            ),
-                            shape = CircleShape
-                        )
+                        .background(if (WtmColors.IsLight) Color.White.copy(alpha = 0.88f) else WtmColors.SurfaceElevated.copy(alpha = 0.72f))
+                        .border(0.75.dp, WtmColors.BorderSubtle, CircleShape)
                         .clickable(onClick = onHelpClick),
                     contentAlignment = Alignment.Center
                 ) {
@@ -795,8 +793,7 @@ private fun LiquidTopBar(
                     modifier = Modifier
                         .height(32.dp)
                         .clip(ObsidianShapes.Pill)
-                        .background(statusColor.copy(alpha = 0.16f))
-                        .border(0.75.dp, statusColor.copy(alpha = 0.40f), ObsidianShapes.Pill)
+                        .background(statusColor.copy(alpha = if (WtmColors.IsLight) 0.12f else 0.16f))
                         .clickable(onClick = onStatusClick)
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -812,31 +809,9 @@ private fun LiquidTopBar(
                 }
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.8.dp)
-                .background(
-                    if (WtmColors.IsLight) {
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color.Transparent,
-                                WtmColors.BorderGlass,
-                                WtmColors.BorderSubtle,
-                                Color.Transparent
-                            )
-                        )
-                    } else {
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color.Transparent,
-                                WtmColors.TechYellow.copy(alpha = if (liquidEnabled) 0.26f else 0.14f),
-                                WtmColors.GlassHighlightSoft,
-                                Color.Transparent
-                            )
-                        )
-                    }
-                )
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = WtmColors.BorderSubtle
         )
     }
 }

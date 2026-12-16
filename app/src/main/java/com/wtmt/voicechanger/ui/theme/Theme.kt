@@ -74,13 +74,13 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
                 onAccent = Color.White
             )
             ThemeAccent.SILVER_FROST -> ThemeAccentPalette(
-                accent = Color(0xFF1E293B),
-                gradientStart = Color(0xFF0F172A),
-                gradientEnd = Color(0xFF334155),
-                ambientGlow = Color(0x1464748B),
-                containerColor = Color(0xFFE2E8F0),
-                onContainerColor = Color(0xFF0F172A),
-                onAccent = Color.White
+                accent = Color(0xFF0E3B2E),
+                gradientStart = Color(0xFF0E3B2E),
+                gradientEnd = Color(0xFF1C4D3E),
+                ambientGlow = Color(0x120E3B2E),
+                containerColor = Color(0xFFE4F5BE),
+                onContainerColor = Color(0xFF34500A),
+                onAccent = Color(0xFFC6F26A)
             )
         }
     }
@@ -132,14 +132,117 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
             onAccent = Color(0xFF090A0E)
         )
         ThemeAccent.SILVER_FROST -> ThemeAccentPalette(
-            accent = Color(0xFFE2E8F0),
-            gradientStart = Color(0xFFCBD5E1),
-            gradientEnd = Color(0xFFF8FAFC),
-            ambientGlow = Color(0x28E2E8F0),
-            containerColor = Color(0xFF232938),
-            onContainerColor = Color(0xFFF1F5F9),
-            onAccent = Color(0xFF090A0E)
+            accent = Color(0xFFC6F26A),
+            gradientStart = Color(0xFF17503F),
+            gradientEnd = Color(0xFF226351),
+            ambientGlow = Color(0x18C6F26A),
+            containerColor = Color(0xFF17503F),
+            onContainerColor = Color(0xFFC6F26A),
+            onAccent = Color(0xFFC6F26A)
         )
+    }
+}
+
+/**
+ * Lime Runway semantic design tokens (adaptive Light / Dark).
+ */
+object LimeRunwayColors {
+    var Canvas by mutableStateOf(Color(0xFF0B1512))
+        private set
+    var Surface by mutableStateOf(Color(0xFF14211C))
+        private set
+    var Well by mutableStateOf(Color(0xFF1D2C26))
+        private set
+    var Hairline by mutableStateOf(Color(0xFF263730))
+        private set
+
+    var Pine by mutableStateOf(Color(0xFF17503F))
+        private set
+    var PineSoft by mutableStateOf(Color(0xFF226351))
+        private set
+
+    var Lime by mutableStateOf(Color(0xFFC6F26A))
+        private set
+    var LimeSoft by mutableStateOf(Color(0xFF2C3D12))
+        private set
+    var LimeInk by mutableStateOf(Color(0xFFD6F598))
+        private set
+
+    var Peach by mutableStateOf(Color(0xFFFFB38A))
+        private set
+    var PeachSoft by mutableStateOf(Color(0xFF46281A))
+        private set
+    var PeachInk by mutableStateOf(Color(0xFFFFCDB0))
+        private set
+
+    var Mist by mutableStateOf(Color(0xFF1F2D38))
+        private set
+    var MistInk by mutableStateOf(Color(0xFFB5CBDD))
+        private set
+    var Sand by mutableStateOf(Color(0xFF332C1A))
+        private set
+    var SandInk by mutableStateOf(Color(0xFFE2D2A4))
+        private set
+    var Sage by mutableStateOf(Color(0xFF7FAE98))
+        private set
+
+    var Ink by mutableStateOf(Color(0xFFF1F4EE))
+        private set
+    var Secondary by mutableStateOf(Color(0xFFA2ADA6))
+        private set
+    var Tertiary by mutableStateOf(Color(0xFF6B7770))
+        private set
+
+    // Fixed high-contrast ink for text placed directly on Lime (#C6F26A) fills
+    val OnLime: Color = Color(0xFF0E3B2E)
+    // Fixed crisp white for primary text inside Pine hero cards
+    val OnPine: Color = Color(0xFFF7FAF5)
+    val OnPineSecondary: Color = Color(0xB8F7FAF5)
+
+    internal fun applyTheme(isLight: Boolean) {
+        if (isLight) {
+            Canvas = Color(0xFFEEF0EA)
+            Surface = Color(0xFFFFFFFF)
+            Well = Color(0xFFE3E7DF)
+            Hairline = Color(0xFFDADFD6)
+            Pine = Color(0xFF0E3B2E)
+            PineSoft = Color(0xFF1C4D3E)
+            Lime = Color(0xFFC6F26A)
+            LimeSoft = Color(0xFFE4F5BE)
+            LimeInk = Color(0xFF34500A)
+            Peach = Color(0xFFFFB38A)
+            PeachSoft = Color(0xFFFFE4D4)
+            PeachInk = Color(0xFF8A3A10)
+            Mist = Color(0xFFDCE6EE)
+            MistInk = Color(0xFF33506B)
+            Sand = Color(0xFFF0E8D3)
+            SandInk = Color(0xFF6B5320)
+            Sage = Color(0xFF6F9A86)
+            Ink = Color(0xFF10201A)
+            Secondary = Color(0xFF5C6962)
+            Tertiary = Color(0xFF97A19B)
+        } else {
+            Canvas = Color(0xFF0B1512)
+            Surface = Color(0xFF14211C)
+            Well = Color(0xFF1D2C26)
+            Hairline = Color(0xFF263730)
+            Pine = Color(0xFF17503F)
+            PineSoft = Color(0xFF226351)
+            Lime = Color(0xFFC6F26A)
+            LimeSoft = Color(0xFF2C3D12)
+            LimeInk = Color(0xFFD6F598)
+            Peach = Color(0xFFFFB38A)
+            PeachSoft = Color(0xFF46281A)
+            PeachInk = Color(0xFFFFCDB0)
+            Mist = Color(0xFF1F2D38)
+            MistInk = Color(0xFFB5CBDD)
+            Sand = Color(0xFF332C1A)
+            SandInk = Color(0xFFE2D2A4)
+            Sage = Color(0xFF7FAE98)
+            Ink = Color(0xFFF1F4EE)
+            Secondary = Color(0xFFA2ADA6)
+            Tertiary = Color(0xFF6B7770)
+        }
     }
 }
 
@@ -226,67 +329,68 @@ object WtmColors {
 
     internal fun applyTheme(palette: ThemeAccentPalette, isLight: Boolean) {
         if (IsLight != isLight) IsLight = isLight
+        LimeRunwayColors.applyTheme(isLight)
 
         if (isLight) {
-            BgDark = Color(0xFFEAF0F6)
-            AmbientIndigo = Color(0x140EA5E9)
-            AmbientViolet = Color(0x12818CF8)
+            BgDark = LimeRunwayColors.Canvas
+            AmbientIndigo = Color(0x0D6F9A86)
+            AmbientViolet = Color(0x0A0E3B2E)
 
-            SurfaceDark = Color(0xFFFFFFFF)
-            SurfaceElevated = Color(0xFFFFFFFF)
-            SurfaceGlass = Color(0xEDFFFFFF)
-            SurfaceGlassElevated = Color(0xF5FFFFFF)
-            SurfaceHighlight = Color(0xFFDDE5F0)
+            SurfaceDark = LimeRunwayColors.Surface
+            SurfaceElevated = LimeRunwayColors.Surface
+            SurfaceGlass = Color(0xF5FFFFFF)
+            SurfaceGlassElevated = Color(0xFAFFFFFF)
+            SurfaceHighlight = LimeRunwayColors.Well
 
-            BorderSubtle = Color(0x140F172A)
-            BorderGlass = Color(0x1F0F172A)
-            BorderBright = Color(0x330F172A)
+            BorderSubtle = LimeRunwayColors.Hairline
+            BorderGlass = LimeRunwayColors.Hairline
+            BorderBright = Color(0xFFC5CEC0)
 
-            TopBarHazeTint = Color(0xBAEEF2F8)
-            TopBarOverlayTint = Color(0xCCF0F4F9)
-            BottomBarHazeTint = Color(0xE0FFFFFF)
-            DockedBarHazeTint = Color(0xEBFFFFFF)
-            GlassHighlightStrong = Color(0x1F0F172A)
-            GlassHighlightSoft = Color(0x0A0F172A)
+            TopBarHazeTint = Color(0xCCEEF0EA)
+            TopBarOverlayTint = Color(0xE0EEF0EA)
+            BottomBarHazeTint = Color(0xEBFFFFFF)
+            DockedBarHazeTint = Color(0xF2FFFFFF)
+            GlassHighlightStrong = Color(0x1810201A)
+            GlassHighlightSoft = Color(0x0A10201A)
 
-            ElectricCyan = Color(0xFF0284C7)
-            SignalGreen = Color(0xFF059669)
-            AlertCrimson = Color(0xFFDC2626)
-            PurpleTag = Color(0xFF7C3AED)
+            ElectricCyan = LimeRunwayColors.MistInk
+            SignalGreen = LimeRunwayColors.LimeInk
+            AlertCrimson = LimeRunwayColors.PeachInk
+            PurpleTag = LimeRunwayColors.SandInk
 
-            TextPrimary = Color(0xFF0F172A)
-            TextSecondary = Color(0xFF475569)
-            TextMuted = Color(0xFF64748B)
+            TextPrimary = LimeRunwayColors.Ink
+            TextSecondary = LimeRunwayColors.Secondary
+            TextMuted = LimeRunwayColors.Tertiary
         } else {
-            BgDark = Color(0xFF07080D)
-            AmbientIndigo = Color(0x2838BDF8)
-            AmbientViolet = Color(0x22818CF8)
+            BgDark = LimeRunwayColors.Canvas
+            AmbientIndigo = Color(0x1417503F)
+            AmbientViolet = Color(0x10C6F26A)
 
-            SurfaceDark = Color(0xFF10131D)
-            SurfaceElevated = Color(0xFF161A28)
-            SurfaceGlass = Color(0x99141825)
-            SurfaceGlassElevated = Color(0xB81A2030)
-            SurfaceHighlight = Color(0xFF23293D)
+            SurfaceDark = LimeRunwayColors.Surface
+            SurfaceElevated = LimeRunwayColors.Well
+            SurfaceGlass = Color(0xD914211C)
+            SurfaceGlassElevated = Color(0xE61D2C26)
+            SurfaceHighlight = LimeRunwayColors.Hairline
 
-            BorderSubtle = Color(0x18FFFFFF)
-            BorderGlass = Color(0x2EFFFFFF)
-            BorderBright = Color(0x4DFFFFFF)
+            BorderSubtle = LimeRunwayColors.Hairline
+            BorderGlass = Color(0xFF2E433A)
+            BorderBright = Color(0xFF3D574C)
 
-            TopBarHazeTint = Color(0x470C101B)
-            TopBarOverlayTint = Color(0x6B0B0E17)
-            BottomBarHazeTint = Color(0x70131724)
-            DockedBarHazeTint = Color(0x9E0E111B)
-            GlassHighlightStrong = Color(0x38FFFFFF)
-            GlassHighlightSoft = Color(0x14FFFFFF)
+            TopBarHazeTint = Color(0x700B1512)
+            TopBarOverlayTint = Color(0x8C0B1512)
+            BottomBarHazeTint = Color(0xB814211C)
+            DockedBarHazeTint = Color(0xCC14211C)
+            GlassHighlightStrong = Color(0x24F1F4EE)
+            GlassHighlightSoft = Color(0x10F1F4EE)
 
-            ElectricCyan = Color(0xFF38BDF8)
-            SignalGreen = Color(0xFF34D399)
-            AlertCrimson = Color(0xFFFF4D6A)
-            PurpleTag = Color(0xFFC084FC)
+            ElectricCyan = LimeRunwayColors.MistInk
+            SignalGreen = LimeRunwayColors.LimeInk
+            AlertCrimson = LimeRunwayColors.Peach
+            PurpleTag = LimeRunwayColors.SandInk
 
-            TextPrimary = Color(0xFFF8FAFC)
-            TextSecondary = Color(0xFF9CA3AF)
-            TextMuted = Color(0xFF64748B)
+            TextPrimary = LimeRunwayColors.Ink
+            TextSecondary = LimeRunwayColors.Secondary
+            TextMuted = LimeRunwayColors.Tertiary
         }
 
         if (TechYellow != palette.accent) TechYellow = palette.accent
@@ -298,13 +402,16 @@ object WtmColors {
 }
 
 object ObsidianShapes {
-    val CardLarge = RoundedCornerShape(20.dp)
-    val CardMedium = RoundedCornerShape(16.dp)
-    val ButtonPrimary = RoundedCornerShape(14.dp)
-    val ButtonCompact = RoundedCornerShape(11.dp)
-    val InputField = RoundedCornerShape(14.dp)
+    val HeroCard = RoundedCornerShape(34.dp)
+    val RunwayCard = RoundedCornerShape(28.dp)
+    val GlyphTile = RoundedCornerShape(14.dp)
+    val CardLarge = RoundedCornerShape(28.dp)
+    val CardMedium = RoundedCornerShape(24.dp)
+    val ButtonPrimary = RoundedCornerShape(999.dp)
+    val ButtonCompact = RoundedCornerShape(999.dp)
+    val InputField = RoundedCornerShape(18.dp)
     val Pill = RoundedCornerShape(999.dp)
-    val SheetTop = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val SheetTop = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 }
 
 private val WtmObsidianShapes = Shapes(
@@ -337,23 +444,23 @@ fun WtmTheme(
             onPrimary = palette.onAccent,
             primaryContainer = palette.containerColor,
             onPrimaryContainer = palette.onContainerColor,
-            secondary = WtmColors.ElectricCyan,
+            secondary = LimeRunwayColors.MistInk,
             onSecondary = Color.White,
-            secondaryContainer = Color(0xFFE0F2FE),
-            onSecondaryContainer = Color(0xFF0C4A6E),
-            tertiary = WtmColors.SignalGreen,
+            secondaryContainer = LimeRunwayColors.Mist,
+            onSecondaryContainer = LimeRunwayColors.MistInk,
+            tertiary = LimeRunwayColors.LimeInk,
             onTertiary = Color.White,
-            error = WtmColors.AlertCrimson,
+            error = LimeRunwayColors.PeachInk,
             onError = Color.White,
-            errorContainer = Color(0xFFFEE2E2),
-            onErrorContainer = Color(0xFF991B1B),
-            background = WtmColors.BgDark,
-            onBackground = WtmColors.TextPrimary,
-            surface = WtmColors.SurfaceDark,
-            onSurface = WtmColors.TextPrimary,
-            surfaceVariant = WtmColors.SurfaceHighlight,
-            onSurfaceVariant = WtmColors.TextSecondary,
-            outline = WtmColors.BorderGlass
+            errorContainer = LimeRunwayColors.PeachSoft,
+            onErrorContainer = LimeRunwayColors.PeachInk,
+            background = LimeRunwayColors.Canvas,
+            onBackground = LimeRunwayColors.Ink,
+            surface = LimeRunwayColors.Surface,
+            onSurface = LimeRunwayColors.Ink,
+            surfaceVariant = LimeRunwayColors.Well,
+            onSurfaceVariant = LimeRunwayColors.Secondary,
+            outline = LimeRunwayColors.Hairline
         )
     } else {
         darkColorScheme(
@@ -361,23 +468,23 @@ fun WtmTheme(
             onPrimary = palette.onAccent,
             primaryContainer = palette.containerColor,
             onPrimaryContainer = palette.onContainerColor,
-            secondary = WtmColors.ElectricCyan,
-            onSecondary = Color(0xFF082F49),
-            secondaryContainer = Color(0xFF102A3D),
-            onSecondaryContainer = Color(0xFFBAE6FD),
-            tertiary = WtmColors.SignalGreen,
-            onTertiary = Color(0xFF052E16),
-            error = WtmColors.AlertCrimson,
-            onError = Color.White,
-            errorContainer = Color(0xFF3B0D18),
-            onErrorContainer = Color(0xFFFECDD3),
-            background = WtmColors.BgDark,
-            onBackground = WtmColors.TextPrimary,
-            surface = WtmColors.SurfaceDark,
-            onSurface = WtmColors.TextPrimary,
-            surfaceVariant = WtmColors.SurfaceElevated,
-            onSurfaceVariant = WtmColors.TextSecondary,
-            outline = WtmColors.BorderGlass
+            secondary = LimeRunwayColors.MistInk,
+            onSecondary = LimeRunwayColors.Canvas,
+            secondaryContainer = LimeRunwayColors.Mist,
+            onSecondaryContainer = LimeRunwayColors.MistInk,
+            tertiary = LimeRunwayColors.LimeInk,
+            onTertiary = LimeRunwayColors.OnLime,
+            error = LimeRunwayColors.Peach,
+            onError = LimeRunwayColors.OnLime,
+            errorContainer = LimeRunwayColors.PeachSoft,
+            onErrorContainer = LimeRunwayColors.PeachInk,
+            background = LimeRunwayColors.Canvas,
+            onBackground = LimeRunwayColors.Ink,
+            surface = LimeRunwayColors.Surface,
+            onSurface = LimeRunwayColors.Ink,
+            surfaceVariant = LimeRunwayColors.Well,
+            onSurfaceVariant = LimeRunwayColors.Secondary,
+            outline = LimeRunwayColors.Hairline
         )
     }
 

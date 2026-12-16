@@ -1664,7 +1664,8 @@ private fun HeroStackedSlotRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(ObsidianShapes.CardMedium)
-            .background(WtmColors.SurfaceHighlight.copy(alpha = if (WtmColors.IsLight) 0.55f else 0.50f))
+            .background(if (WtmColors.IsLight) WtmColors.BgDark.copy(alpha = 0.75f) else WtmColors.SurfaceElevated)
+            .border(1.dp, slotColor.copy(alpha = if (WtmColors.IsLight) 0.35f else 0.45f), ObsidianShapes.CardMedium)
             .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)

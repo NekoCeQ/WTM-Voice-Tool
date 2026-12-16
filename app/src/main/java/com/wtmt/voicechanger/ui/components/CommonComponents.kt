@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -142,17 +144,17 @@ fun liquidGlassRimBrush(accent: Color? = null): Brush {
 fun liquidGlassSheenBrush(): Brush = if (WtmColors.IsLight) {
     Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.52f),
+            Color.White.copy(alpha = 0.22f),
             Color.Transparent,
-            Color.White.copy(alpha = 0.14f)
+            Color.White.copy(alpha = 0.06f)
         )
     )
 } else {
     Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.12f),
-            Color.White.copy(alpha = 0.03f),
-            Color.White.copy(alpha = 0.06f)
+            Color.White.copy(alpha = 0.07f),
+            Color.Transparent,
+            Color.White.copy(alpha = 0.02f)
         )
     )
 }
@@ -194,8 +196,9 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
 }
 
 /**
- * Multi-layer Liquid Glass card with translucent smoked tint, internal vertical glass sheen,
- * and directional diagonal specular rim lighting. Supports thicker solid accent borders for selection.
+ * Refined matte surface card with hairline borders (no fake plastic sheen).
+ * Real Gaussian blur (Haze) is reserved for floating top/bottom chrome bars.
+ * Supports thicker solid accent borders (borderWidth > 1.dp) for selected state.
  */
 @Composable
 fun GlassCard(
@@ -206,53 +209,32 @@ fun GlassCard(
     shape: Shape = ObsidianShapes.CardLarge,
     content: @Composable () -> Unit
 ) {
-    val liquidEnabled = LocalLiquidGlassEnabled.current
     val isLight = WtmColors.IsLight
-    if (!liquidEnabled) {
-        Surface(
-            modifier = modifier.fillMaxWidth(),
-            shape = shape,
-            color = if (containerColor == WtmColors.SurfaceGlass) WtmColors.SurfaceDark else containerColor.copy(alpha = 1f),
-            border = BorderStroke(borderWidth, borderColor),
-            shadowElevation = if (isLight) 1.5.dp else 0.dp
-        ) {
-            content()
-        }
-        return
-    }
-
     val isCustomAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
-    val borderStroke = if (borderWidth > 1.dp) {
-        BorderStroke(borderWidth, borderColor)
-    } else {
-        val rimBrush = if (isCustomAccentBorder) liquidGlassRimBrush(borderColor) else liquidGlassRimBrush(null)
-        BorderStroke(borderWidth, rimBrush)
+    val resolvedFill = when (containerColor) {
+        WtmColors.SurfaceGlass -> WtmColors.SurfaceDark
+        WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceElevated
+        else -> containerColor.copy(alpha = 1f)
     }
-    val glassFill = when {
-        isLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.94f)
-        !isLight && containerColor.alpha > 0.92f -> containerColor.copy(alpha = 0.72f)
-        else -> containerColor
+    val resolvedBorder = when {
+        borderWidth > 1.dp -> BorderStroke(borderWidth, borderColor)
+        isCustomAccentBorder -> BorderStroke(0.75.dp, borderColor.copy(alpha = if (isLight) 0.36f else 0.45f))
+        else -> BorderStroke(0.75.dp, WtmColors.BorderSubtle)
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
-        color = glassFill,
-        border = borderStroke,
-        shadowElevation = if (isLight) 2.dp else 0.dp
+        color = resolvedFill,
+        border = resolvedBorder,
+        shadowElevation = if (isLight) 1.dp else 0.dp
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(liquidGlassSheenBrush())
-        ) {
-            content()
-        }
+        content()
     }
 }
 
 /**
- * Signature warm-gold liquid gradient CTA button with crisp top specular glint.
+ * Clean primary CTA button without fake plastic top-edge glint.
  */
 @Composable
 fun ObsidianGradientButton(
@@ -273,10 +255,10 @@ fun ObsidianGradientButton(
     val isLight = WtmColors.IsLight
     val shadowMod = if (isLight && enabled) {
         Modifier.shadow(
-            elevation = 6.dp,
+            elevation = 3.dp,
             shape = ObsidianShapes.ButtonPrimary,
-            ambientColor = WtmColors.TechYellow.copy(alpha = 0.22f),
-            spotColor = WtmColors.TechYellow.copy(alpha = 0.28f)
+            ambientColor = WtmColors.TechYellow.copy(alpha = 0.16f),
+            spotColor = WtmColors.TechYellow.copy(alpha = 0.20f)
         )
     } else {
         Modifier
@@ -288,16 +270,6 @@ fun ObsidianGradientButton(
             .then(shadowMod)
             .clip(ObsidianShapes.ButtonPrimary)
             .background(bgBrush)
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = if (enabled) (if (isLight) 0.28f else 0.55f) else 0.12f),
-                        Color.Transparent
-                    )
-                ),
-                shape = ObsidianShapes.ButtonPrimary
-            )
             .alpha(if (enabled) 1f else 0.65f)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -328,7 +300,7 @@ fun ObsidianGradientButton(
 }
 
 /**
- * Liquid Glass pill segmented switcher with spring-animated sliding glass indicator.
+ * Clean matte pill segmented switcher with spring-animated sliding capsule and no click ripple mask.
  */
 @Composable
 fun <T> ObsidianSegmentedBar(
@@ -344,32 +316,23 @@ fun <T> ObsidianSegmentedBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .height(44.dp)
             .clip(ObsidianShapes.Pill)
-            .background(if (isLight) Color(0xFFDCE4EF).copy(alpha = 0.85f) else WtmColors.SurfaceGlass)
-            .then(if (isLight) Modifier else Modifier.background(liquidGlassSheenBrush()))
-            .border(
-                width = 1.dp,
-                brush = if (isLight) {
-                    Brush.linearGradient(listOf(Color(0x160F172A), Color(0x0D0F172A)))
-                } else {
-                    liquidGlassRimBrush()
-                },
-                shape = ObsidianShapes.Pill
-            )
+            .background(if (isLight) WtmColors.SurfaceHighlight.copy(alpha = 0.85f) else WtmColors.SurfaceDark)
+            .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.Pill)
             .padding(4.dp)
     ) {
         val segmentWidth = maxWidth / items.size.coerceAtLeast(1)
         val indicatorOffset by animateDpAsState(
             targetValue = segmentWidth * selectedIndex,
             animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMediumLow
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
             ),
             label = "seg_offset"
         )
 
-        // Sliding liquid glass capsule
+        // Clean matte sliding pill
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
@@ -378,53 +341,35 @@ fun <T> ObsidianSegmentedBar(
                 .then(
                     if (isLight) {
                         Modifier.shadow(
-                            elevation = 3.dp,
+                            elevation = 1.5.dp,
                             shape = ObsidianShapes.Pill,
-                            ambientColor = Color(0x1A0F172A),
-                            spotColor = Color(0x220F172A)
+                            ambientColor = Color(0x140F172A),
+                            spotColor = Color(0x1A0F172A)
                         )
                     } else {
                         Modifier
                     }
                 )
                 .clip(ObsidianShapes.Pill)
-                .background(
-                    if (isLight) {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White,
-                                Color(0xFFFAFCFF)
-                            )
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.20f),
-                                Color.White.copy(alpha = 0.08f)
-                            )
-                        )
-                    }
-                )
-                .border(
-                    width = if (isLight) 0.75.dp else 1.dp,
-                    brush = if (isLight) {
-                        Brush.linearGradient(listOf(Color(0x140F172A), Color(0x0A0F172A)))
-                    } else {
-                        liquidGlassRimBrush(WtmColors.TechYellow)
-                    },
-                    shape = ObsidianShapes.Pill
+                .background(if (isLight) Color.White else WtmColors.SurfaceHighlight)
+                .then(
+                    if (isLight) Modifier else Modifier.border(0.75.dp, WtmColors.BorderGlass, ObsidianShapes.Pill)
                 )
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
             items.forEach { item ->
                 val isSelected = item == selected
+                val interactionSource = remember(item) { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(ObsidianShapes.Pill)
-                        .clickable { onSelect(item) },
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null
+                        ) { onSelect(item) },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

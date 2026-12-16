@@ -168,6 +168,7 @@ val LocalLiquidGlassEnabled = compositionLocalOf { true }
 @Composable
 fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
     val liquidEnabled = LocalLiquidGlassEnabled.current
+    val isLight = WtmColors.IsLight
     if (!liquidEnabled) {
         Box(
             modifier = modifier
@@ -177,22 +178,58 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
         return
     }
 
-    // Restrained single monochrome top ambient glow (no noisy multi-color drifting blobs)
-    Box(
+    val transition = rememberInfiniteTransition(label = "tactical_dot_ambient")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sweep_phase"
+    )
+    val dotColor = if (isLight) Color(0xFF111114).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.075f)
+    val glowColor = WtmColors.TechYellow.copy(alpha = if (isLight) 0.11f else 0.16f)
+
+    Canvas(
         modifier = modifier
             .fillMaxSize()
             .background(WtmColors.BgDark)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        WtmColors.AmbientGold.copy(alpha = if (WtmColors.IsLight) 0.14f else 0.16f),
-                        Color.Transparent
-                    ),
-                    center = Offset(540f, -80f),
-                    radius = 960f
+    ) {
+        val stepPx = 18.dp.toPx()
+        val dotRadiusPx = 1.dp.toPx()
+        val cols = (size.width / stepPx).toInt() + 1
+        val rows = (size.height / stepPx).toInt() + 1
+
+        // Precision dot matrix (Nothing OS / Teenage Engineering aesthetic)
+        for (r in 0 until rows) {
+            val y = r * stepPx + stepPx * 0.5f
+            for (c in 0 until cols) {
+                val x = c * stepPx + stepPx * 0.5f
+                drawCircle(
+                    color = dotColor,
+                    radius = dotRadiusPx,
+                    center = Offset(x, y)
                 )
-            )
-    )
+            }
+        }
+
+        // Slow, restrained top ambient sweep glow
+        val sweepCenter = Offset(
+            x = size.width * (0.50f + 0.24f * cos(phase)),
+            y = size.height * (0.06f + 0.03f * sin(phase))
+        )
+        val glowRadius = size.width * 0.85f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(glowColor, Color.Transparent),
+                center = sweepCenter,
+                radius = glowRadius
+            ),
+            radius = glowRadius,
+            center = sweepCenter
+        )
+    }
 }
 
 /**
@@ -248,10 +285,10 @@ fun GlassCard(
 
     val resolvedFill = if (liquidEnabled) {
         when {
+            isLight -> Color.White
             containerColor == WtmColors.SurfaceGlass -> WtmColors.SurfaceGlass
             containerColor == WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceGlassElevated
-            isLight -> containerColor.copy(alpha = 0.88f)
-            else -> containerColor.copy(alpha = 0.76f)
+            else -> containerColor.copy(alpha = 0.78f)
         }
     } else {
         when (containerColor) {
@@ -276,7 +313,7 @@ fun GlassCard(
         shape = shape,
         color = resolvedFill,
         border = resolvedBorder,
-        shadowElevation = if (isLight) (if (liquidEnabled) 2.dp else 1.dp) else 0.dp
+        shadowElevation = 0.dp
     ) {
         content()
     }

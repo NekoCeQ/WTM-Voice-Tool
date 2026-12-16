@@ -1,11 +1,17 @@
 package com.wtmt.voicechanger.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,6 +93,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -1749,16 +1756,42 @@ private fun SelectableVoicePackRow(
         }.joinToString(" · ")
     }
 
-    GlassCard(
-        borderColor = when {
+    val rowInteraction = remember { MutableInteractionSource() }
+    val isRowPressed by rowInteraction.collectIsPressedAsState()
+    val rowScale by animateFloatAsState(
+        targetValue = if (isRowPressed) 0.985f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "pack_row_press_scale"
+    )
+    val animatedBorderColor by animateColorAsState(
+        targetValue = when {
             isSelected -> selectedAccent.copy(alpha = if (WtmColors.IsLight) 0.90f else 0.95f)
             isActiveOnDisk -> WtmColors.SignalGreen.copy(alpha = 0.45f)
             else -> WtmColors.BorderSubtle
         },
+        animationSpec = tween(durationMillis = 200),
+        label = "pack_row_border"
+    )
+
+    GlassCard(
+        borderColor = animatedBorderColor,
         borderWidth = if (isSelected) 2.5.dp else 1.dp,
         containerColor = if (isSelected) WtmColors.SurfaceElevated else WtmColors.SurfaceDark,
         shape = ObsidianShapes.CardMedium,
-        modifier = Modifier.clickable(onClick = onSelect)
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = rowScale
+                scaleY = rowScale
+            }
+            .clip(ObsidianShapes.CardMedium)
+            .clickable(
+                interactionSource = rowInteraction,
+                indication = null,
+                onClick = onSelect
+            )
     ) {
         Row(
             modifier = Modifier

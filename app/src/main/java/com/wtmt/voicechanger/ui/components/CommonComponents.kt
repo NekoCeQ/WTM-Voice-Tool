@@ -534,13 +534,12 @@ fun StatusPill(
         modifier = modifier
             .clip(ObsidianShapes.Pill)
             .background(color.copy(alpha = if (isLight) 0.11f else 0.14f))
-            .padding(horizontal = 9.dp, vertical = 3.5.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Text(
             text = text,
             color = color,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             softWrap = false
         )
@@ -595,13 +594,13 @@ fun SheetActionRow(
             .fillMaxWidth()
             .clip(ObsidianShapes.ButtonPrimary)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(40.dp)
                 .clip(CircleShape)
                 .background(tint.copy(alpha = 0.14f))
                 .border(0.75.dp, tint.copy(alpha = 0.25f), CircleShape),
@@ -609,17 +608,19 @@ fun SheetActionRow(
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(
                 text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleSmall,
                 color = if (tint == WtmColors.AlertCrimson) WtmColors.AlertCrimson else WtmColors.TextPrimary
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = WtmColors.TextSecondary
                 )
             }
@@ -798,7 +799,7 @@ fun PackCategoryIndicatorRow(
                 modifier = Modifier
                     .clip(ObsidianShapes.Pill)
                     .background(bgColor)
-                    .padding(horizontal = if (lit) 7.dp else 4.dp, vertical = 2.5.dp),
+                    .padding(horizontal = if (lit) 8.dp else 4.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -810,7 +811,7 @@ fun PackCategoryIndicatorRow(
                 )
                 Text(
                     text = cat.label,
-                    fontSize = 10.5.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal,
                     color = textColor,
                     maxLines = 1,

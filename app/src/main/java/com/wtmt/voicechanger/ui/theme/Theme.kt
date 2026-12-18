@@ -7,6 +7,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -14,7 +15,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.data.ThemeAccent
 import com.wtmt.voicechanger.data.ThemeMode
 
@@ -302,6 +306,88 @@ object ObsidianShapes {
     val SheetTop = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 }
 
+/**
+ * 4dp-stepped spacing rhythm shared across cards, sections and sheets.
+ */
+object WtmSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 20.dp
+    val xxl = 24.dp
+}
+
+/**
+ * Unified 6-level type scale with tabular numerals (`tnum`) for crisp alignment
+ * of file sizes, track counts and durations.
+ */
+val WtmTypography = Typography(
+    headlineSmall = TextStyle(
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleLarge = TextStyle(
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.2).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleMedium = TextStyle(
+        fontSize = 17.sp,
+        lineHeight = 23.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.1).sp,
+        fontFeatureSettings = "tnum"
+    ),
+    titleSmall = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = "tnum"
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.Normal,
+        fontFeatureSettings = "tnum"
+    ),
+    bodyMedium = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.Normal,
+        fontFeatureSettings = "tnum"
+    ),
+    bodySmall = TextStyle(
+        fontSize = 12.5.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Normal,
+        fontFeatureSettings = "tnum"
+    ),
+    labelLarge = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = "tnum"
+    ),
+    labelMedium = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum"
+    ),
+    labelSmall = TextStyle(
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = "tnum"
+    )
+)
+
 private val WtmObsidianShapes = Shapes(
     extraSmall = ObsidianShapes.Pill,
     small = ObsidianShapes.ButtonCompact,
@@ -452,6 +538,7 @@ fun WtmTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
+        typography = WtmTypography,
         shapes = WtmObsidianShapes,
         content = content
     )

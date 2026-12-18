@@ -165,7 +165,7 @@ fun SettingsScreen(
             top = contentPadding.calculateTopPadding() + 8.dp,
             bottom = contentPadding.calculateBottomPadding() + 24.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Permission Engine (explicit inline selection on each card, no auto-fallback)
         item {

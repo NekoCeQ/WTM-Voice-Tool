@@ -174,9 +174,14 @@ class VoicePackRepository(
             val stagingDir = File(context.cacheDir, "bank_import_${System.nanoTime()}").apply { mkdirs() }
             try {
                 val stagedMap = linkedMapOf<String, File>()
+                var skippedNonAudio = 0
                 uris.forEachIndexed { idx, uri ->
                     onProgress(0.5f * idx / uris.size, "正在读取文件 ${idx + 1}/${uris.size}...")
                     val fileName = queryDisplayName(uri) ?: "voice_${idx + 1}.bank"
+                    if (!PathSafetyGuard.isVoicePackAudioFile(fileName)) {
+                        skippedNonAudio++
+                        return@forEachIndexed
+                    }
                     val outFile = File(stagingDir, fileName)
                     val ins = context.contentResolver.openInputStream(uri)
                         ?: error("无法读取文件: $fileName")
@@ -188,10 +193,18 @@ class VoicePackRepository(
                     stagedMap[fileName] = outFile
                 }
 
+                require(stagedMap.isNotEmpty()) {
+                    "仅支持 .bank / .fsb 音频文件，压缩包请改用「导入 ZIP 压缩包」或解压后「导入文件夹」"
+                }
+
+                val desc = buildString {
+                    append("直接导入 ${stagedMap.size} 个音频 Bank 文件")
+                    if (skippedNonAudio > 0) append(" · 已忽略 $skippedNonAudio 个非音频文件")
+                }
                 createPackFromStagedFiles(
                     name = packName.trim().ifEmpty { "自定义 Bank 语音包" },
                     author = "本地导入",
-                    description = "直接导入 ${stagedMap.size} 个音频 Bank 文件",
+                    description = desc,
                     sourceType = PackSourceType.MOBILE_IMPORT,
                     stagedMap = stagedMap,
                     onProgress = { p, msg -> onProgress(0.5f + p * 0.5f, msg) }

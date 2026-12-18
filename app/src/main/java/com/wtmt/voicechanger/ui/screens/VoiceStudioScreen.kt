@@ -104,12 +104,12 @@ fun VoiceStudioScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             GlassCard(containerColor = WtmColors.SurfaceElevated) {
                 Column(
                     modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -348,7 +348,8 @@ fun VoiceStudioScreen(
                             onPlayToggle = { onPlayOrStopSlot(sample) },
                             onReplace = { onReplaceSlotRequest(sample.index) },
                             onUndo = { onRemoveSlotReplacement(sample.index) },
-                            onExportWav = { onExportSlotWav(sample) }
+                            onExportWav = { onExportSlotWav(sample) },
+                            modifier = Modifier.animateItem()
                         )
                     }
                 } else {
@@ -561,7 +562,8 @@ private fun StudioSampleRow(
     onPlayToggle: () -> Unit,
     onReplace: () -> Unit,
     onUndo: () -> Unit,
-    onExportWav: () -> Unit
+    onExportWav: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isReplaced = replacement != null
 
@@ -571,12 +573,13 @@ private fun StudioSampleRow(
             isReplaced -> WtmColors.SignalGreen.copy(alpha = 0.6f)
             else -> WtmColors.BorderSubtle
         },
-        shape = ObsidianShapes.CardMedium
+        shape = ObsidianShapes.CardMedium,
+        modifier = modifier
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(

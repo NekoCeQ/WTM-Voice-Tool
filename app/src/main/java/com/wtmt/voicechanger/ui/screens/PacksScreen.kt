@@ -291,7 +291,7 @@ fun PacksScreen(
             top = contentPadding.calculateTopPadding() + 8.dp,
             bottom = contentPadding.calculateBottomPadding() + 24.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 0. Dismissible Unofficial / Repackaged Build Provenance Notice (only shown for unofficial Release builds)
         if (integrityReport.isUnofficialRelease &&
@@ -527,7 +527,8 @@ fun PacksScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectPack(pack.id)
                         },
-                        onMoreClick = { menuPack = pack }
+                        onMoreClick = { menuPack = pack },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
@@ -1044,10 +1045,11 @@ fun PacksScreen(
                         .heightIn(min = 180.dp, max = 480.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(pack.files) { pf ->
+                    items(pack.files, key = { it.relativePath }) { pf ->
                         GlassCard(
                             containerColor = WtmColors.SurfaceDark,
-                            shape = ObsidianShapes.CardMedium
+                            shape = ObsidianShapes.CardMedium,
+                            modifier = Modifier.animateItem()
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -1055,13 +1057,13 @@ fun PacksScreen(
                             ) {
                                 Text(
                                     text = pf.relativePath,
-                                    fontSize = 13.sp,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = WtmColors.TextPrimary
                                 )
                                 Text(
                                     text = "${formatFileSize(pf.size)} · ${pf.fmodSummary}",
-                                    fontSize = 11.5.sp,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = if (pf.fmodSummary.contains("损坏")) WtmColors.AlertCrimson else WtmColors.TextSecondary
                                 )
                                 if (pf.isFmodValid) {
@@ -1370,7 +1372,7 @@ private fun LauncherHeroCard(
             }
             Column(
                 modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // Top telemetry strip (permission status already shown in top-right app bar)
                 val showTopPills = isActiveNow ||
@@ -1773,7 +1775,8 @@ private fun SelectableVoicePackRow(
     isActiveOnDisk: Boolean,
     isDualSlotActive: Boolean,
     onSelect: () -> Unit,
-    onMoreClick: () -> Unit
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val sourceColor = when (pack.sourceType) {
         PackSourceType.MOBILE_IMPORT -> WtmColors.ElectricCyan
@@ -1830,7 +1833,7 @@ private fun SelectableVoicePackRow(
         borderWidth = if (isSelected) 2.5.dp else 1.dp,
         containerColor = if (isSelected) WtmColors.SurfaceElevated else WtmColors.SurfaceDark,
         shape = ObsidianShapes.CardMedium,
-        modifier = Modifier
+        modifier = modifier
             .graphicsLayer {
                 scaleX = rowScale
                 scaleY = rowScale
@@ -1845,7 +1848,7 @@ private fun SelectableVoicePackRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -1857,7 +1860,7 @@ private fun SelectableVoicePackRow(
             Spacer(Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1865,7 +1868,7 @@ private fun SelectableVoicePackRow(
                 ) {
                     Text(
                         text = pack.name,
-                        fontSize = 15.5.sp,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = WtmColors.TextPrimary,
                         maxLines = 1,
@@ -1889,8 +1892,7 @@ private fun SelectableVoicePackRow(
                 PackCategoryIndicatorRow(categories = packCategories)
                 Text(
                     text = metaLine,
-                    fontSize = 12.sp,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.bodySmall,
                     color = WtmColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

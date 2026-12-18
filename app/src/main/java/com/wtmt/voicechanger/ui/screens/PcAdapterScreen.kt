@@ -100,12 +100,12 @@ fun PcAdapterScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             GlassCard(containerColor = WtmColors.SurfaceElevated) {
                 Column(
                     modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -524,7 +524,8 @@ fun PcAdapterScreen(
                 BankMappingCard(
                     item = item,
                     onToggle = { onToggleEnabled(item.id, it) },
-                    onEditTarget = { editingMappingItem = item }
+                    onEditTarget = { editingMappingItem = item },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
@@ -752,7 +753,8 @@ fun PcAdapterScreen(
 private fun BankMappingCard(
     item: BankMappingItem,
     onToggle: (Boolean) -> Unit,
-    onEditTarget: () -> Unit
+    onEditTarget: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val confColor = when (item.confidence) {
         MatchConfidence.EXACT -> WtmColors.SignalGreen
@@ -763,12 +765,13 @@ private fun BankMappingCard(
 
     GlassCard(
         borderColor = if (item.enabled) WtmColors.BorderGlass else WtmColors.BorderSubtle,
-        shape = ObsidianShapes.CardMedium
+        shape = ObsidianShapes.CardMedium,
+        modifier = modifier
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.Top
         ) {
             Checkbox(checked = item.enabled, onCheckedChange = onToggle)

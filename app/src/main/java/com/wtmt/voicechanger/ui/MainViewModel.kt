@@ -285,7 +285,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun isBankOrFsbName(name: String): Boolean {
+        val low = name.lowercase()
+        return low.endsWith(".bank") || low.endsWith(".fsb")
+    }
+
+    private fun isUnsupportedArchiveName(name: String): Boolean {
+        val low = name.lowercase()
+        return low.endsWith(".rar") || low.endsWith(".7z")
+    }
+
     fun smartImportZip(uri: Uri) {
+        val displayName = queryDisplayName(uri).orEmpty()
+        if (displayName.isNotBlank()) {
+            if (isBankOrFsbName(displayName)) {
+                toast("检测到所选为 .bank/.fsb 音频文件，已自动转入「导入 .bank 文件」流程")
+                importBankFiles(listOf(uri), displayName.substringBeforeLast('.').ifBlank { "导入 Bank 语音包" })
+                return
+            }
+            if (isUnsupportedArchiveName(displayName)) {
+                toast("当前选择的是 RAR/7z 压缩包，暂不支持直接解压；请先用解压软件解压后改用「导入文件夹」")
+                return
+            }
+        }
         viewModelScope.launch {
             _busyTask.value = BusyTask("检测压缩包结构", "正在识别语音包格式...")
             val hint = repository.detectPcPackSignature(uri, currentPreloadedReferenceSizes())
@@ -765,14 +787,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBankFiles(uris: List<Uri>, packName: String) {
         if (uris.isEmpty()) return
+        val namedUris = uris.map { it to (queryDisplayName(it).orEmpty()) }
+        if (namedUris.size == 1 && namedUris.first().second.lowercase().endsWith(".zip")) {
+            toast("检测到所选为 ZIP 压缩包，已自动转入「导入 ZIP 压缩包」流程")
+            smartImportZip(namedUris.first().first)
+            return
+        }
+        val validUris = namedUris
+            .filter { (_, name) -> name.isBlank() || isBankOrFsbName(name) }
+            .map { it.first }
+        if (validUris.isEmpty()) {
+            val hasArchive = namedUris.any { (_, name) ->
+                val low = name.lowercase()
+                low.endsWith(".zip") || isUnsupportedArchiveName(low)
+            }
+            if (hasArchive) {
+                toast("仅支持 .bank / .fsb 音频文件，压缩包请改用「导入 ZIP 压缩包」或解压后「导入文件夹」")
+            } else {
+                toast("未找到有效的 .bank / .fsb 音频文件，请重新选择")
+            }
+            return
+        }
+        val skippedCount = uris.size - validUris.size
+        if (skippedCount > 0) {
+            toast("已自动过滤 $skippedCount 个非 .bank/.fsb 文件")
+        }
         viewModelScope.launch {
             _busyTask.value = BusyTask("检测音频文件", "正在识别语音包格式...")
-            val hint = repository.detectPcPackSignatureFromUris(uris, packName, currentPreloadedReferenceSizes())
+            val hint = repository.detectPcPackSignatureFromUris(validUris, packName, currentPreloadedReferenceSizes())
             _busyTask.value = null
             if (hint.isLikelyPcPack) {
-                _pendingSmartZip.value = SmartZipPrompt(bankUris = uris, packName = packName, hint = hint)
+                _pendingSmartZip.value = SmartZipPrompt(bankUris = validUris, packName = packName, hint = hint)
             } else {
-                performImportBankFiles(uris, packName)
+                performImportBankFiles(validUris, packName)
             }
         }
     }
@@ -982,6 +1029,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ==================== PC Adapter ====================
 
     fun inspectPcZip(uri: Uri) {
+        val displayName = queryDisplayName(uri).orEmpty()
+        if (displayName.isNotBlank()) {
+            if (isBankOrFsbName(displayName)) {
+                toast("检测到所选为 .bank 音频文件，已自动载入 PC 适配")
+                inspectPcBankUris(listOf(uri), displayName.substringBeforeLast('.').ifBlank { "PC 适配 Bank" })
+                return
+            }
+            if (isUnsupportedArchiveName(displayName)) {
+                toast("暂不支持直接解析 RAR/7z 压缩包，请先用解压软件解压后改用「选择文件夹」")
+                return
+            }
+        }
         viewModelScope.launch {
             _busyTask.value = BusyTask("分析 PC 语音包", "正在解压并解析 FMOD Bank 结构...")
             pcAdapter.disposeSession(_pcSession.value)
@@ -1178,6 +1237,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openLocalBankUriInStudio(uri: Uri) {
+        val previewName = queryDisplayName(uri).orEmpty()
+        if (previewName.isNotBlank() && !isBankOrFsbName(previewName)) {
+            val low = previewName.lowercase()
+            if (low.endsWith(".zip") || isUnsupportedArchiveName(low)) {
+                toast("自制工坊仅支持打开单个 .bank / .fsb 文件，压缩包请先解压")
+            } else {
+                toast("所选文件不是 .bank / .fsb 音频容器，请重新选择")
+            }
+            return
+        }
         viewModelScope.launch {
             _busyTask.value = BusyTask("解析本地 Bank", "正在复制并读取 FMOD 结构...")
             val copyRes = withContext(Dispatchers.IO) {
@@ -1265,6 +1334,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun replaceStudioSlot(slotIndex: Int, audioUri: Uri) {
+        val previewName = queryDisplayName(audioUri).orEmpty()
+        if (previewName.isNotBlank()) {
+            val low = previewName.lowercase()
+            if (isBankOrFsbName(low) || low.endsWith(".zip") || isUnsupportedArchiveName(low)) {
+                toast("请选择 WAV / MP3 / OGG / FLAC / M4A 等常见音频文件，不支持用压缩包或 .bank 替换单条音轨")
+                return
+            }
+        }
         viewModelScope.launch {
             _busyTask.value = BusyTask("解码音频", "正在将自定义音频解码为 PCM...")
             val name = queryDisplayName(audioUri) ?: "custom_audio"

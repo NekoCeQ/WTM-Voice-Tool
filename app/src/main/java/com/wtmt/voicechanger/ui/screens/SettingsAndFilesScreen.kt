@@ -102,6 +102,8 @@ import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import com.wtmt.voicechanger.ui.theme.WtmSpacing
+import com.wtmt.voicechanger.ui.theme.WtmTextStyles
 import com.wtmt.voicechanger.ui.theme.paletteForAccent
 import com.wtmt.voicechanger.util.DiagnosticLogStats
 
@@ -160,12 +162,12 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 24.dp
+            start = WtmSpacing.lg,
+            end = WtmSpacing.lg,
+            top = contentPadding.calculateTopPadding() + WtmSpacing.sm,
+            bottom = contentPadding.calculateBottomPadding() + WtmSpacing.xxl
         ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(WtmSpacing.lg)
     ) {
         // 1. Permission Engine (explicit inline selection on each card, no auto-fallback)
         item {
@@ -274,16 +276,16 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = if (hasOverlayPermission) "已授予，将在屏幕边缘显示悬浮按钮" else "未授予，仅通过通知栏快捷按钮替换",
-                                fontSize = 11.5.sp,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = if (hasOverlayPermission) WtmColors.SignalGreen else WtmColors.TechYellow
                             )
                         }
                         OutlinedButton(
                             onClick = onRequestOverlayPermission,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
-                            Text(if (hasOverlayPermission) "管理" else "去开启", fontSize = 12.sp)
+                            Text(if (hasOverlayPermission) "管理" else "去开启", style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
@@ -424,7 +426,7 @@ fun SettingsScreen(
                                     }
                                     Text(
                                         text = preset.label,
-                                        fontSize = 10.5.sp,
+                                        style = WtmTextStyles.CompactLabel,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                         color = if (selected) WtmColors.TextPrimary else WtmColors.TextSecondary
                                     )
@@ -481,17 +483,17 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = "默认无需修改，仅测试服或特殊包名时自定义",
-                                fontSize = 11.5.sp,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = WtmColors.TextSecondary
                             )
                         }
                         TextButton(
                             onClick = { showPathEditor = !showPathEditor },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.sm, vertical = 2.dp)
                         ) {
                             Text(
                                 text = if (showPathEditor) "收起" else "修改路径",
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.TechYellow
                             )
@@ -509,12 +511,11 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clip(ObsidianShapes.ButtonCompact)
                             .background(WtmColors.BgDark)
-                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                            .padding(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm)
                     ) {
                         Text(
                             text = config.resolvedSoundDir,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
+                            style = WtmTextStyles.PathMono,
                             color = WtmColors.ElectricCyan
                         )
                     }
@@ -588,8 +589,8 @@ fun SettingsScreen(
                             shape = ObsidianShapes.ButtonCompact
                         ) {
                             Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("清空原版备份库", fontSize = 12.sp)
+                            Spacer(Modifier.width(WtmSpacing.sm))
+                            Text("清空原版备份库", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -642,33 +643,33 @@ fun SettingsScreen(
                         OutlinedButton(
                             onClick = onOpenLogPreview,
                             shape = ObsidianShapes.ButtonCompact,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("查看", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.width(WtmSpacing.xs))
+                            Text("查看", style = MaterialTheme.typography.labelMedium)
                         }
                         OutlinedButton(
                             onClick = onExportDiagnosticLogs,
                             shape = ObsidianShapes.ButtonCompact,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("导出", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.width(WtmSpacing.xs))
+                            Text("导出", style = MaterialTheme.typography.labelMedium)
                         }
                         OutlinedButton(
                             onClick = onClearDiagnosticLogs,
                             enabled = logStats.hasAnyLogs,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson),
                             shape = ObsidianShapes.ButtonCompact,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm)
                         ) {
                             Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("清空", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.width(WtmSpacing.xs))
+                            Text("清空", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -728,7 +729,7 @@ fun SettingsScreen(
                             } else {
                                 "WTMVoiceTool v${BuildConfig.VERSION_NAME} · 更新、GitHub 与制作人员"
                             },
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = if (updateState.availableRelease != null) {
                                 WtmColors.TechYellow
                             } else {
@@ -867,7 +868,7 @@ private fun DiagnosticLogPreviewSheet(
                             } else {
                                 "暂无日志文件"
                             },
-                            fontSize = 11.5.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary
                         )
                     }
@@ -885,20 +886,18 @@ private fun DiagnosticLogPreviewSheet(
                     .background(WtmColors.BgDark)
                     .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.CardMedium)
                     .verticalScroll(rememberScrollState())
-                    .padding(12.dp)
+                    .padding(WtmSpacing.md)
             ) {
                 Text(
                     text = logText,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
+                    style = WtmTextStyles.PathMono,
                     color = WtmColors.TextSecondary
                 )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ObsidianGradientButton(
@@ -916,12 +915,12 @@ private fun DiagnosticLogPreviewSheet(
                     shape = ObsidianShapes.ButtonCompact
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (copiedHint) "已复制" else "复制", fontSize = 12.sp)
+                    Spacer(Modifier.width(WtmSpacing.xs))
+                    Text(if (copiedHint) "已复制" else "复制", style = MaterialTheme.typography.labelMedium)
                 }
                 if (logStats.hasAnyLogs) {
                     TextButton(onClick = onClear) {
-                        Text("清空", fontSize = 12.sp, color = WtmColors.AlertCrimson)
+                        Text("清空", style = MaterialTheme.typography.labelMedium, color = WtmColors.AlertCrimson)
                     }
                 }
             }
@@ -1010,7 +1009,7 @@ private fun WirelessAdbProviderCard(
                     ) {
                         Text(
                             text = "使用此权限",
-                            fontSize = 11.sp,
+                            style = WtmTextStyles.CompactLabel,
                             fontWeight = FontWeight.SemiBold,
                             color = WtmColors.TechYellow
                         )
@@ -1025,8 +1024,7 @@ private fun WirelessAdbProviderCard(
             } else {
                 Text(
                     text = status?.message ?: "免装 Shizuku：配对激活一次后断 Wi-Fi 切流量也可用（部分机型请保持无线调试开关开启，避免被系统连带停掉）",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (isReady) WtmColors.SignalGreen else WtmColors.TextSecondary
                 )
             }
@@ -1037,27 +1035,25 @@ private fun WirelessAdbProviderCard(
                         .fillMaxWidth()
                         .clip(ObsidianShapes.ButtonCompact)
                         .background(WtmColors.BgDark)
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .padding(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm)
                 ) {
                     Text(
                         text = pairingState.statusMessage.ifBlank { "正在监听无线调试配对服务..." },
-                        fontSize = 11.5.sp,
-                        color = WtmColors.ElectricCyan,
-                        lineHeight = 16.sp
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.ElectricCyan
                     )
                 }
             } else if (!isReady) {
                 Text(
-                    text = "激活后将在后台运行独立守护进程，随后可立即关闭「无线调试」与 Wi-Fi；仅手机重启后需再点一次「一键激活」。",
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
+                    text = "激活后将在后台运行独立守护进程，断 Wi-Fi 切流量通常不受影响（部分机型请保持无线调试开关开启）；仅手机重启后需再点一次「一键激活」。",
+                    style = MaterialTheme.typography.bodySmall,
                     color = WtmColors.TextMuted
                 )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when {
@@ -1065,40 +1061,40 @@ private fun WirelessAdbProviderCard(
                         OutlinedButton(
                             onClick = onStopDaemon,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
                             Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("停止守护", fontSize = 12.sp)
+                            Spacer(Modifier.width(WtmSpacing.xs))
+                            Text("停止守护", style = MaterialTheme.typography.labelMedium)
                         }
                         Spacer(Modifier.weight(1f))
                         OutlinedButton(
                             onClick = onOpenManualSheet,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
-                            Text("重新配对", fontSize = 12.sp)
+                            Text("重新配对", style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
                     pairingState.isSearching -> {
                         OutlinedButton(
                             onClick = onOpenDeveloperOptions,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.DeveloperMode, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("打开开发者选项", fontSize = 12.sp)
+                            Spacer(Modifier.width(WtmSpacing.xs))
+                            Text("打开开发者选项", style = MaterialTheme.typography.labelMedium)
                         }
                         OutlinedButton(
                             onClick = onStopNotificationPairing,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
-                            Text("停止监听", fontSize = 12.sp)
+                            Text("停止监听", style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
@@ -1111,17 +1107,17 @@ private fun WirelessAdbProviderCard(
                         )
                         OutlinedButton(
                             onClick = onStartNotificationPairing,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.sm, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
-                            Text("重配对", fontSize = 11.5.sp)
+                            Text("重配对", style = WtmTextStyles.CompactLabel)
                         }
                         OutlinedButton(
                             onClick = onOpenManualSheet,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.sm, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
-                            Text("手动", fontSize = 11.5.sp)
+                            Text("手动", style = WtmTextStyles.CompactLabel)
                         }
                     }
 
@@ -1134,10 +1130,10 @@ private fun WirelessAdbProviderCard(
                         )
                         OutlinedButton(
                             onClick = onOpenManualSheet,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
-                            Text("手动配对/激活", fontSize = 11.5.sp)
+                            Text("手动配对/激活", style = WtmTextStyles.CompactLabel)
                         }
                     }
                 }
@@ -1187,30 +1183,29 @@ private fun ManualWirelessAdbSheet(
                     color = WtmColors.TextPrimary
                 )
                 TextButton(onClick = onOpenDeveloperOptions) {
-                    Text("开开发者选项", fontSize = 12.sp, color = WtmColors.TechYellow)
+                    Text("开开发者选项", style = MaterialTheme.typography.labelMedium, color = WtmColors.TechYellow)
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)) {
                 FilterChip(
                     selected = modeIndex == 0,
                     onClick = { modeIndex = 0 },
                     shape = ObsidianShapes.Pill,
-                    label = { Text("手动配对（首次）", fontSize = 12.sp) }
+                    label = { Text("手动配对（首次）", style = MaterialTheme.typography.labelMedium) }
                 )
                 FilterChip(
                     selected = modeIndex == 1,
                     onClick = { modeIndex = 1 },
                     shape = ObsidianShapes.Pill,
-                    label = { Text("指定端口激活", fontSize = 12.sp) }
+                    label = { Text("指定端口激活", style = MaterialTheme.typography.labelMedium) }
                 )
             }
 
             if (modeIndex == 0) {
                 Text(
                     text = "适合分屏场景：在系统「无线调试 -> 使用配对码配对设备」查看端口号与 6 位配对码填入下方，配对成功后将自动激活离线保活。",
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = WtmColors.TextSecondary
                 )
                 OutlinedTextField(
@@ -1243,8 +1238,7 @@ private fun ManualWirelessAdbSheet(
             } else {
                 Text(
                     text = "若手机自动发现端口失败，可填写系统「无线调试」主界面显示的「IP 地址和端口」冒号后面的端口号（留空则自动搜索）。",
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = WtmColors.TextSecondary
                 )
                 OutlinedTextField(
@@ -1412,7 +1406,7 @@ private fun ProviderStatusCard(
                         ) {
                             Text(
                                 text = "使用此权限",
-                                fontSize = 11.sp,
+                                style = WtmTextStyles.CompactLabel,
                                 fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.TechYellow
                             )
@@ -1424,8 +1418,7 @@ private fun ProviderStatusCard(
             if (locked) {
                 Text(
                     text = lockedMessage ?: status?.message ?: "当前系统版本不支持此权限引擎",
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = WtmColors.TextSecondary
                 )
             } else if (isSelectedUnavailable) {
@@ -1435,7 +1428,7 @@ private fun ProviderStatusCard(
             } else {
                 Text(
                     text = status?.message ?: "等待检测...",
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (isReady) WtmColors.SignalGreen else WtmColors.TextSecondary
                 )
             }
@@ -1443,8 +1436,7 @@ private fun ProviderStatusCard(
             if (!locked && !hint.isNullOrBlank()) {
                 Text(
                     text = hint,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     color = WtmColors.TechYellow
                 )
             }
@@ -1453,10 +1445,10 @@ private fun ProviderStatusCard(
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = onAction,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.xs),
                         shape = ObsidianShapes.Pill
                     ) {
-                        Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(actionLabel, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -1472,9 +1464,9 @@ private fun UnavailableReasonBanner(reason: String) {
             .clip(ObsidianShapes.ButtonCompact)
             .background(WtmColors.AlertCrimson.copy(alpha = 0.12f))
             .border(0.75.dp, WtmColors.AlertCrimson.copy(alpha = 0.38f), ObsidianShapes.ButtonCompact)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
     ) {
         Icon(
             imageVector = Icons.Rounded.Warning,
@@ -1484,8 +1476,7 @@ private fun UnavailableReasonBanner(reason: String) {
         )
         Text(
             text = "权限不可用：$reason",
-            fontSize = 11.5.sp,
-            lineHeight = 17.sp,
+            style = MaterialTheme.typography.bodySmall,
             color = WtmColors.AlertCrimson
         )
     }

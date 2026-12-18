@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -386,6 +387,17 @@ object WtmTextStyles {
         lineHeight = 18.sp,
         fontWeight = FontWeight.Normal,
         fontFeatureSettings = "tnum"
+    )
+    val CompactLabel = TextStyle(
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum"
+    )
+    val PathMono = TextStyle(
+        fontSize = 11.5.sp,
+        lineHeight = 16.sp,
+        fontFamily = FontFamily.Monospace
     )
 }
 

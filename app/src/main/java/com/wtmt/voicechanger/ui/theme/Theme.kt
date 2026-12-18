@@ -319,60 +319,52 @@ object WtmSpacing {
 }
 
 /**
- * Unified 6-level type scale with tabular numerals (`tnum`) for crisp alignment
- * of file sizes, track counts and durations.
+ * Unified 6-level type scale. Tabular numerals (`tnum`) are scoped only to compact labels
+ * and numeric metadata so Chinese body paragraphs keep natural character spacing.
  */
 val WtmTypography = Typography(
     headlineSmall = TextStyle(
         fontSize = 24.sp,
         lineHeight = 30.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp,
-        fontFeatureSettings = "tnum"
+        letterSpacing = (-0.3).sp
     ),
     titleLarge = TextStyle(
         fontSize = 20.sp,
         lineHeight = 26.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.2).sp,
-        fontFeatureSettings = "tnum"
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontSize = 17.sp,
         lineHeight = 23.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.1).sp,
-        fontFeatureSettings = "tnum"
+        letterSpacing = (-0.1).sp
     ),
     titleSmall = TextStyle(
         fontSize = 15.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.SemiBold,
-        fontFeatureSettings = "tnum"
+        fontWeight = FontWeight.SemiBold
     ),
     bodyLarge = TextStyle(
         fontSize = 15.sp,
         lineHeight = 22.sp,
-        fontWeight = FontWeight.Normal,
-        fontFeatureSettings = "tnum"
+        fontWeight = FontWeight.Normal
     ),
     bodyMedium = TextStyle(
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal,
-        fontFeatureSettings = "tnum"
+        fontWeight = FontWeight.Normal
     ),
     bodySmall = TextStyle(
         fontSize = 12.5.sp,
         lineHeight = 18.sp,
-        fontWeight = FontWeight.Normal,
-        fontFeatureSettings = "tnum"
+        fontWeight = FontWeight.Normal
     ),
     labelLarge = TextStyle(
         fontSize = 14.sp,
         lineHeight = 18.sp,
-        fontWeight = FontWeight.SemiBold,
-        fontFeatureSettings = "tnum"
+        fontWeight = FontWeight.SemiBold
     ),
     labelMedium = TextStyle(
         fontSize = 12.sp,
@@ -387,6 +379,15 @@ val WtmTypography = Typography(
         fontFeatureSettings = "tnum"
     )
 )
+
+object WtmTextStyles {
+    val TabularMeta = TextStyle(
+        fontSize = 12.5.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Normal,
+        fontFeatureSettings = "tnum"
+    )
+}
 
 private val WtmObsidianShapes = Shapes(
     extraSmall = ObsidianShapes.Pill,

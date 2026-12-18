@@ -1288,7 +1288,12 @@ private fun SettingsSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
@@ -1297,7 +1302,7 @@ private fun SettingsSwitchRow(
             )
             Text(
                 text = subtitle,
-                fontSize = 11.5.sp,
+                style = MaterialTheme.typography.bodySmall,
                 color = WtmColors.TextSecondary
             )
         }

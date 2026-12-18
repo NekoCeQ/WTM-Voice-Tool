@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -836,6 +837,7 @@ fun EmptyStateCard(
     titleColor: Color = WtmColors.TextPrimary,
     actionLabel: String? = null,
     actionIcon: ImageVector? = null,
+    primaryAction: Boolean = false,
     onActionClick: (() -> Unit)? = null
 ) {
     GlassCard(modifier = modifier) {
@@ -871,19 +873,29 @@ fun EmptyStateCard(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = WtmColors.TextSecondary,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 280.dp)
             )
             if (actionLabel != null && onActionClick != null) {
                 Spacer(Modifier.height(4.dp))
-                androidx.compose.material3.OutlinedButton(
-                    onClick = onActionClick,
-                    shape = ObsidianShapes.ButtonPrimary
-                ) {
-                    if (actionIcon != null) {
-                        Icon(actionIcon, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
+                if (primaryAction) {
+                    ObsidianGradientButton(
+                        text = actionLabel,
+                        icon = actionIcon,
+                        onClick = onActionClick,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedButton(
+                        onClick = onActionClick,
+                        shape = ObsidianShapes.ButtonPrimary
+                    ) {
+                        if (actionIcon != null) {
+                            Icon(actionIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(actionLabel, style = MaterialTheme.typography.labelLarge)
                     }
-                    Text(actionLabel, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

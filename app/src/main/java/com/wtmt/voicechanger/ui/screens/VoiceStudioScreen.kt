@@ -136,10 +136,10 @@ fun VoiceStudioScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusPill(text = "FADPCM 4:1", color = WtmColors.TechYellow)
-                        StatusPill(text = "PCM16 无损", color = WtmColors.ElectricCyan)
-                        StatusPill(text = "批量匹配", color = WtmColors.SignalGreen)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusPill(text = "FADPCM 4:1", color = WtmColors.TextSecondary)
+                        StatusPill(text = "PCM16 无损", color = WtmColors.TextSecondary)
+                        StatusPill(text = "批量匹配", color = WtmColors.TextSecondary)
                     }
 
                     Text(

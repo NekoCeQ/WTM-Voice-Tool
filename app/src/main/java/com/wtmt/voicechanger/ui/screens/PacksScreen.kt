@@ -124,6 +124,7 @@ import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.SmartZipPrompt
 import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
+import com.wtmt.voicechanger.ui.components.EmptyStateCard
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
@@ -135,6 +136,7 @@ import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import com.wtmt.voicechanger.ui.theme.WtmTextStyles
 import com.wtmt.voicechanger.util.AppIntegrityReport
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1892,7 +1894,7 @@ private fun SelectableVoicePackRow(
                 PackCategoryIndicatorRow(categories = packCategories)
                 Text(
                     text = metaLine,
-                    style = com.wtmt.voicechanger.ui.theme.WtmTextStyles.TabularMeta,
+                    style = WtmTextStyles.TabularMeta,
                     color = WtmColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1911,12 +1913,13 @@ private fun SelectableVoicePackRow(
 
 @Composable
 private fun EmptyLibraryCard(onOpenImport: () -> Unit) {
-    com.wtmt.voicechanger.ui.components.EmptyStateCard(
+    EmptyStateCard(
         icon = Icons.Rounded.GraphicEq,
         title = "语音包库为空",
         subtitle = "支持导入手游包、自动识别 PC 端游语音包，或前往「工坊」自制专属语音。",
         actionLabel = "选择本地文件导入",
         actionIcon = Icons.Rounded.Add,
+        primaryAction = true,
         onActionClick = onOpenImport
     )
 }

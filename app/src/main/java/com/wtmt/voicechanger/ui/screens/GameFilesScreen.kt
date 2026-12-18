@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -51,6 +52,7 @@ import com.wtmt.voicechanger.data.GameFileStatus
 import com.wtmt.voicechanger.data.GameSoundItem
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.StorageOverview
+import com.wtmt.voicechanger.ui.components.EmptyStateCard
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.SheetActionRow
@@ -58,6 +60,7 @@ import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import com.wtmt.voicechanger.ui.theme.WtmTextStyles
 
 private enum class FileFilter(val label: String) {
     ALL("全部"),
@@ -139,8 +142,7 @@ fun GameFilesScreen(
 
                     Text(
                         text = config.resolvedSoundDir,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
+                        style = WtmTextStyles.PathMono,
                         color = WtmColors.ElectricCyan
                     )
 
@@ -160,10 +162,9 @@ fun GameFilesScreen(
 
         if (!storageOverview.isReady) {
             item {
-                com.wtmt.voicechanger.ui.components.EmptyStateCard(
-                    icon = Icons.Rounded.FolderOpen,
+                EmptyStateCard(
+                    icon = Icons.Rounded.Lock,
                     iconTint = WtmColors.AlertCrimson,
-                    titleColor = WtmColors.AlertCrimson,
                     title = "当前权限「${storageOverview.selectedMode.shortLabel}」不可用",
                     subtitle = storageOverview.selectedStatus?.message
                         ?: "请前往「设置」处理当前权限或选择其他可用权限后再浏览游戏音频目录。",
@@ -211,12 +212,12 @@ fun GameFilesScreen(
 
             if (filtered.isEmpty()) {
                 item {
-                    com.wtmt.voicechanger.ui.components.EmptyStateCard(
+                    EmptyStateCard(
                         icon = Icons.Rounded.FolderOpen,
                         iconTint = WtmColors.TextSecondary,
                         title = if (gameFiles.isEmpty()) "目录内暂无音频文件" else "没有匹配的文件",
                         subtitle = if (gameFiles.isEmpty()) {
-                            "请确认已进入过游戏并下载语音资源，然后点击右上角刷新。"
+                            "请确认已进入过游戏并下载语音资源。"
                         } else {
                             "尝试清空关键词或切换其他筛选条件。"
                         },

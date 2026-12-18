@@ -1892,7 +1892,7 @@ private fun SelectableVoicePackRow(
                 PackCategoryIndicatorRow(categories = packCategories)
                 Text(
                     text = metaLine,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = com.wtmt.voicechanger.ui.theme.WtmTextStyles.TabularMeta,
                     color = WtmColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1911,50 +1911,14 @@ private fun SelectableVoicePackRow(
 
 @Composable
 private fun EmptyLibraryCard(onOpenImport: () -> Unit) {
-    GlassCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(CircleShape)
-                    .background(WtmColors.TechYellow.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Rounded.GraphicEq,
-                    contentDescription = null,
-                    tint = WtmColors.TechYellow,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            Text(
-                text = "语音包库为空",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = WtmColors.TextPrimary
-            )
-            Text(
-                text = "支持导入手游包、自动识别 PC 端游语音包，或前往「工坊」自制专属语音。",
-                style = MaterialTheme.typography.bodySmall,
-                color = WtmColors.TextSecondary
-            )
-            Spacer(Modifier.height(4.dp))
-            OutlinedButton(
-                onClick = onOpenImport,
-                shape = ObsidianShapes.ButtonPrimary
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("选择本地文件导入", fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
+    com.wtmt.voicechanger.ui.components.EmptyStateCard(
+        icon = Icons.Rounded.GraphicEq,
+        title = "语音包库为空",
+        subtitle = "支持导入手游包、自动识别 PC 端游语音包，或前往「工坊」自制专属语音。",
+        actionLabel = "选择本地文件导入",
+        actionIcon = Icons.Rounded.Add,
+        onActionClick = onOpenImport
+    )
 }
 
 @Composable

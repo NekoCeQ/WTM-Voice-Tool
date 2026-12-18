@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -817,6 +818,73 @@ fun PackCategoryIndicatorRow(
                     maxLines = 1,
                     softWrap = false
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Reusable centered empty/blocked state card with icon, title, description, and optional CTA button.
+ */
+@Composable
+fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    iconTint: Color = WtmColors.TechYellow,
+    titleColor: Color = WtmColors.TextPrimary,
+    actionLabel: String? = null,
+    actionIcon: ImageVector? = null,
+    onActionClick: (() -> Unit)? = null
+) {
+    GlassCard(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(iconTint.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = WtmColors.TextSecondary,
+                textAlign = TextAlign.Center
+            )
+            if (actionLabel != null && onActionClick != null) {
+                Spacer(Modifier.height(4.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onActionClick,
+                    shape = ObsidianShapes.ButtonPrimary
+                ) {
+                    if (actionIcon != null) {
+                        Icon(actionIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(actionLabel, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }

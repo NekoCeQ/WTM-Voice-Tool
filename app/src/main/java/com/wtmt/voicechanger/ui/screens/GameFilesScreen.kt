@@ -160,27 +160,16 @@ fun GameFilesScreen(
 
         if (!storageOverview.isReady) {
             item {
-                GlassCard {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "当前权限「${storageOverview.selectedMode.shortLabel}」不可用",
-                            fontWeight = FontWeight.Bold,
-                            color = WtmColors.AlertCrimson
-                        )
-                        Text(
-                            text = storageOverview.selectedStatus?.message
-                                ?: "请前往「设置」处理当前权限或选择其他可用权限后再浏览游戏音频目录。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WtmColors.TextSecondary
-                        )
-                        OutlinedButton(onClick = onOpenSettings, shape = ObsidianShapes.ButtonCompact) {
-                            Text("前往设置授权")
-                        }
-                    }
-                }
+                com.wtmt.voicechanger.ui.components.EmptyStateCard(
+                    icon = Icons.Rounded.FolderOpen,
+                    iconTint = WtmColors.AlertCrimson,
+                    titleColor = WtmColors.AlertCrimson,
+                    title = "当前权限「${storageOverview.selectedMode.shortLabel}」不可用",
+                    subtitle = storageOverview.selectedStatus?.message
+                        ?: "请前往「设置」处理当前权限或选择其他可用权限后再浏览游戏音频目录。",
+                    actionLabel = "前往设置授权",
+                    onActionClick = onOpenSettings
+                )
             }
         } else {
             item {
@@ -222,18 +211,25 @@ fun GameFilesScreen(
 
             if (filtered.isEmpty()) {
                 item {
-                    GlassCard {
-                        Text(
-                            text = if (gameFiles.isEmpty()) {
-                                "目录内暂无文件，请确认已进入过游戏并下载语音资源。"
+                    com.wtmt.voicechanger.ui.components.EmptyStateCard(
+                        icon = Icons.Rounded.FolderOpen,
+                        iconTint = WtmColors.TextSecondary,
+                        title = if (gameFiles.isEmpty()) "目录内暂无音频文件" else "没有匹配的文件",
+                        subtitle = if (gameFiles.isEmpty()) {
+                            "请确认已进入过游戏并下载语音资源，然后点击右上角刷新。"
+                        } else {
+                            "尝试清空关键词或切换其他筛选条件。"
+                        },
+                        actionLabel = if (gameFiles.isEmpty()) "重新扫描" else if (query.isNotBlank() || filter != FileFilter.ALL) "重置筛选" else null,
+                        onActionClick = {
+                            if (gameFiles.isEmpty()) {
+                                onRefresh()
                             } else {
-                                "没有匹配当前筛选条件的文件。"
-                            },
-                            modifier = Modifier.padding(18.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WtmColors.TextSecondary
-                        )
-                    }
+                                query = ""
+                                filter = FileFilter.ALL
+                            }
+                        }
+                    )
                 }
             } else {
                 item {

@@ -47,6 +47,9 @@ import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.SafStorageProvider
 import com.wtmt.voicechanger.storage.StorageOverview
+import com.wtmt.voicechanger.studio.ReplacedSlotAudio
+import com.wtmt.voicechanger.studio.StudioDraftStore
+import com.wtmt.voicechanger.studio.StudioDraftSummary
 import com.wtmt.voicechanger.update.AppReleaseInfo
 import com.wtmt.voicechanger.update.UpdateCheckOutcome
 import com.wtmt.voicechanger.update.UpdateChecker
@@ -102,24 +105,36 @@ data class UpdateUiState(
     val isError: Boolean = false
 )
 
-data class ReplacedSlotAudio(
-    val sourceFileName: String,
-    val audio: DecodedAudio
-)
-
 data class StudioState(
     val sourceFile: File? = null,
+    val sourceFileName: String = "",
     val targetBankRelativePath: String = "",
     val bankInfo: FmodBankInfo? = null,
     val selectedBlockIndex: Int = 0,
-    val replacements: Map<Int, ReplacedSlotAudio> = emptyMap(),
+    val replacementsByBlock: Map<Int, Map<Int, ReplacedSlotAudio>> = emptyMap(),
     val outputMode: Fsb5Mode = Fsb5Mode.FADPCM,
     val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
     val playingSlotIndex: Int? = null,
-    val searchQuery: String = ""
+    val searchQuery: String = "",
+    val draftSummary: StudioDraftSummary? = null
 ) {
     val activeBlock: Fsb5ContainerInfo?
         get() = bankInfo?.fsb5Blocks?.getOrNull(selectedBlockIndex)
+
+    val replacements: Map<Int, ReplacedSlotAudio>
+        get() = replacementsByBlock[selectedBlockIndex].orEmpty()
+
+    val totalReplacedAcrossBlocks: Int
+        get() = replacementsByBlock.values.sumOf { it.size }
+
+    val isPreloadedBank: Boolean
+        get() {
+            val targetName = targetBankRelativePath.replace('\\', '/').substringAfterLast('/').lowercase()
+            val srcName = sourceFileName.ifBlank { sourceFile?.name.orEmpty() }
+                .replace('\\', '/').substringAfterLast('/').lowercase()
+            return targetName in PreloadedBankGuard.PRELOADED_BANK_NAMES ||
+                srcName in PreloadedBankGuard.PRELOADED_BANK_NAMES
+        }
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -130,6 +145,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = app.voicePackRepository
     private val pcAdapter = app.pcVoicePackAdapter
     private val previewPlayer = AudioPreviewPlayer()
+    private val studioDraftStore = StudioDraftStore(app)
 
     val config: StateFlow<AppConfig> = configStore.config
     val storageOverview: StateFlow<StorageOverview> = storageManager.overview
@@ -198,6 +214,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.reloadAll()
             refreshStorageAndGameDir()
             refreshLogStats()
+            refreshStudioDraftSummary()
         }
         if (configStore.current.autoCheckUpdates) {
             checkForUpdates(manual = false)
@@ -1272,29 +1289,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun refreshStudioDraftSummary() {
+        viewModelScope.launch {
+            val summary = withContext(Dispatchers.IO) { studioDraftStore.loadSummary() }
+            _studioState.value = _studioState.value.copy(draftSummary = summary)
+        }
+    }
+
+    private fun isPreloadedBankName(targetRelPath: String, fileName: String): Boolean {
+        val targetName = targetRelPath.replace('\\', '/').substringAfterLast('/').lowercase()
+        val srcName = fileName.replace('\\', '/').substringAfterLast('/').lowercase()
+        return targetName in PreloadedBankGuard.PRELOADED_BANK_NAMES ||
+            srcName in PreloadedBankGuard.PRELOADED_BANK_NAMES
+    }
+
     private fun loadBankIntoStudio(file: File, targetRelPath: String) {
         previewPlayer.stop()
         viewModelScope.launch {
             _busyTask.value = BusyTask("解析 FMOD Bank", "正在解析 ${file.name}...")
-            val parsed = withContext(Dispatchers.IO) {
-                FsbVorbisRebuilder.ensureLoaded(app)
-                FmodBankParser.parse(file)
+            val loadRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    FsbVorbisRebuilder.ensureLoaded(app)
+                    val info = FmodBankParser.parse(file).getOrThrow()
+                    if (!info.isValidFmodFile || info.fsb5Blocks.isEmpty()) {
+                        return@runCatching Triple(info, null as File?, null as Pair<Fsb5Mode, StudioDraftSummary?>?)
+                    }
+                    val preloaded = isPreloadedBankName(targetRelPath, file.name)
+                    val defaultOutMode = if (preloaded) {
+                        Fsb5Mode.FADPCM
+                    } else if (info.primaryMode == Fsb5Mode.PCM16) {
+                        Fsb5Mode.PCM16
+                    } else {
+                        Fsb5Mode.FADPCM
+                    }
+                    val draftFile = studioDraftStore.startNewDraft(
+                        sourceFile = file,
+                        sourceFileName = file.name,
+                        targetBankRelativePath = targetRelPath,
+                        selectedBlockIndex = 0,
+                        outputMode = defaultOutMode,
+                        volumeBoost = VolumeBoostPreset.ORIGINAL
+                    )
+                    val summary = studioDraftStore.loadSummary()
+                    Triple(info, draftFile, defaultOutMode to summary)
+                }
             }
             _busyTask.value = null
-            parsed.onSuccess { info ->
-                if (!info.isValidFmodFile || info.fsb5Blocks.isEmpty()) {
+            loadRes.onSuccess { (info, draftFile, modeAndSummary) ->
+                if (draftFile == null || modeAndSummary == null) {
                     toast("「${file.name}」不包含可编辑的 FSB5 音频数据（可能是纯事件路由 Bank）")
+                    return@onSuccess
                 }
-                val defaultOutMode = if (info.primaryMode == Fsb5Mode.PCM16) Fsb5Mode.PCM16 else Fsb5Mode.FADPCM
+                val (defaultOutMode, summary) = modeAndSummary
                 _studioState.value = StudioState(
-                    sourceFile = file,
+                    sourceFile = draftFile,
+                    sourceFileName = file.name,
                     targetBankRelativePath = targetRelPath,
                     bankInfo = info,
                     selectedBlockIndex = 0,
-                    replacements = emptyMap(),
+                    replacementsByBlock = emptyMap(),
                     outputMode = defaultOutMode,
                     playingSlotIndex = null,
-                    searchQuery = ""
+                    searchQuery = "",
+                    draftSummary = summary
                 )
             }.onFailure { e ->
                 toast("解析失败: ${e.message}")
@@ -1302,21 +1359,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun resumeStudioDraft() {
+        previewPlayer.stop()
+        viewModelScope.launch {
+            _busyTask.value = BusyTask("恢复工坊草稿", "正在读取本地草稿与 Bank 结构...")
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val draft = studioDraftStore.loadDraft() ?: error("未找到可恢复的草稿")
+                    FsbVorbisRebuilder.ensureLoaded(app)
+                    val info = FmodBankParser.parse(draft.sourceFile).getOrThrow()
+                    val summary = studioDraftStore.loadSummary()
+                    Triple(draft, info, summary)
+                }
+            }
+            _busyTask.value = null
+            res.onSuccess { (draft, info, summary) ->
+                val safeBlockIdx = draft.selectedBlockIndex.coerceIn(0, (info.fsb5Blocks.size - 1).coerceAtLeast(0))
+                val preloaded = isPreloadedBankName(draft.targetBankRelativePath, draft.sourceFileName)
+                val safeMode = if (preloaded) Fsb5Mode.FADPCM else draft.outputMode
+                _studioState.value = StudioState(
+                    sourceFile = draft.sourceFile,
+                    sourceFileName = draft.sourceFileName,
+                    targetBankRelativePath = draft.targetBankRelativePath,
+                    bankInfo = info,
+                    selectedBlockIndex = safeBlockIdx,
+                    replacementsByBlock = draft.replacementsByBlock,
+                    outputMode = safeMode,
+                    volumeBoost = draft.volumeBoost,
+                    playingSlotIndex = null,
+                    searchQuery = "",
+                    draftSummary = summary
+                )
+                toast("已恢复草稿「${draft.sourceFileName}」（共 ${draft.replacementsByBlock.values.sumOf { it.size }} 条替换记录）")
+            }.onFailure { e ->
+                toast("恢复草稿失败: ${e.message}")
+            }
+        }
+    }
+
+    fun discardStudioDraft() {
+        previewPlayer.stop()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { studioDraftStore.deleteDraft() }
+            _studioState.value = StudioState()
+            toast("已丢弃工坊草稿")
+        }
+    }
+
     fun selectStudioBlock(index: Int) {
         previewPlayer.stop()
         _studioState.value = _studioState.value.copy(
             selectedBlockIndex = index,
-            replacements = emptyMap(),
             playingSlotIndex = null
         )
+        viewModelScope.launch(Dispatchers.IO) {
+            studioDraftStore.updateMeta(selectedBlockIndex = index)
+        }
     }
 
     fun setStudioOutputMode(mode: Fsb5Mode) {
-        _studioState.value = _studioState.value.copy(outputMode = mode)
+        val curr = _studioState.value
+        if (curr.isPreloadedBank && mode != Fsb5Mode.FADPCM) {
+            toast("预加载 Bank 必须保持 FADPCM 格式以维持固定偏移")
+            return
+        }
+        _studioState.value = curr.copy(outputMode = mode)
+        viewModelScope.launch(Dispatchers.IO) {
+            studioDraftStore.updateMeta(outputMode = mode)
+        }
     }
 
     fun setStudioVolumeBoost(preset: VolumeBoostPreset) {
         _studioState.value = _studioState.value.copy(volumeBoost = preset)
+        viewModelScope.launch(Dispatchers.IO) {
+            studioDraftStore.updateMeta(volumeBoost = preset)
+        }
     }
 
     fun setStudioSearchQuery(q: String) {
@@ -1325,12 +1442,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearStudioReplacements() {
         previewPlayer.stop()
-        _studioState.value = _studioState.value.copy(replacements = emptyMap(), playingSlotIndex = null)
+        val curr = _studioState.value
+        val blockIdx = curr.selectedBlockIndex
+        val updatedByBlock = curr.replacementsByBlock - blockIdx
+        _studioState.value = curr.copy(replacementsByBlock = updatedByBlock, playingSlotIndex = null)
+        viewModelScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                studioDraftStore.clearBlockReplacements(blockIdx)
+                studioDraftStore.loadSummary()
+            }
+            _studioState.value = _studioState.value.copy(draftSummary = summary)
+        }
     }
 
     fun closeStudioBank() {
         previewPlayer.stop()
-        _studioState.value = StudioState()
+        val hadChanges = _studioState.value.totalReplacedAcrossBlocks > 0 || _studioState.value.volumeBoost.isActive
+        _studioState.value = StudioState(draftSummary = _studioState.value.draftSummary)
+        refreshStudioDraftSummary()
+        if (hadChanges) {
+            toast("草稿已自动保存，下次可继续编辑")
+        }
     }
 
     fun replaceStudioSlot(slotIndex: Int, audioUri: Uri) {
@@ -1342,17 +1474,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
         }
+        val blockIdx = _studioState.value.selectedBlockIndex
         viewModelScope.launch {
-            _busyTask.value = BusyTask("解码音频", "正在将自定义音频解码为 PCM...")
+            _busyTask.value = BusyTask("解码音频", "正在将自定义音频解码并保存草稿...")
             val name = queryDisplayName(audioUri) ?: "custom_audio"
-            val decoded = AudioDecoder.decodeUri(app, audioUri)
+            val saveRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val audio = AudioDecoder.decodeUri(app, audioUri).getOrThrow()
+                    val record = studioDraftStore.saveSlotReplacement(blockIdx, slotIndex, name, audio)
+                    val summary = studioDraftStore.loadSummary()
+                    record to summary
+                }
+            }
             _busyTask.value = null
-            decoded.onSuccess { audio ->
+            saveRes.onSuccess { (record, summary) ->
                 val curr = _studioState.value
+                val blockMap = curr.replacementsByBlock[blockIdx].orEmpty() + (slotIndex to record)
                 _studioState.value = curr.copy(
-                    replacements = curr.replacements + (slotIndex to ReplacedSlotAudio(name, audio))
+                    replacementsByBlock = curr.replacementsByBlock + (blockIdx to blockMap),
+                    draftSummary = summary
                 )
-                toast("已替换槽位 #${slotIndex + 1}（${name}，${"%.1f".format(audio.durationSec)}s）")
+                toast("已替换槽位 #${slotIndex + 1}（${name}，${"%.1f".format(record.durationSec)}s）")
             }.onFailure { e ->
                 toast("音频解码失败: ${e.message}")
             }
@@ -1360,7 +1502,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun batchReplaceStudioFromFolder(treeUri: Uri) {
-        val block = _studioState.value.activeBlock ?: return
+        val currState = _studioState.value
+        val block = currState.activeBlock ?: return
+        val blockIdx = currState.selectedBlockIndex
         viewModelScope.launch {
             _busyTask.value = BusyTask("批量匹配音频", "正在扫描文件夹...", 0f)
             val res = withContext(Dispatchers.IO) {
@@ -1381,7 +1525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.name.orEmpty().substringBeforeLast('.').lowercase()
                     }
 
-                    val newReplacements = _studioState.value.replacements.toMutableMap()
+                    val newReplacements = currState.replacements.toMutableMap()
                     var matchedCount = 0
 
                     block.samples.forEachIndexed { idx, sample ->
@@ -1403,17 +1547,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             )
                             val decoded = AudioDecoder.decodeUri(app, doc.uri).getOrNull()
                             if (decoded != null) {
-                                newReplacements[sample.index] = ReplacedSlotAudio(doc.name ?: sample.name, decoded)
+                                val record = studioDraftStore.saveSlotReplacement(
+                                    blockIndex = blockIdx,
+                                    slotIndex = sample.index,
+                                    sourceFileName = doc.name ?: sample.name,
+                                    audio = decoded
+                                )
+                                newReplacements[sample.index] = record
                                 matchedCount++
                             }
                         }
                     }
-                    newReplacements to matchedCount
+                    Triple(newReplacements, matchedCount, studioDraftStore.loadSummary())
                 }
             }
             _busyTask.value = null
-            res.onSuccess { (updatedMap, count) ->
-                _studioState.value = _studioState.value.copy(replacements = updatedMap)
+            res.onSuccess { (updatedMap, count, summary) ->
+                val curr = _studioState.value
+                _studioState.value = curr.copy(
+                    replacementsByBlock = curr.replacementsByBlock + (blockIdx to updatedMap),
+                    draftSummary = summary
+                )
                 toast("批量匹配完成：成功替换 $count / ${block.samples.size} 条语音槽位")
             }.onFailure { e ->
                 toast("批量匹配失败: ${e.message}")
@@ -1423,7 +1577,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeStudioSlotReplacement(slotIndex: Int) {
         val curr = _studioState.value
-        _studioState.value = curr.copy(replacements = curr.replacements - slotIndex)
+        val blockIdx = curr.selectedBlockIndex
+        val updatedBlockMap = curr.replacements - slotIndex
+        val updatedByBlock = if (updatedBlockMap.isEmpty()) {
+            curr.replacementsByBlock - blockIdx
+        } else {
+            curr.replacementsByBlock + (blockIdx to updatedBlockMap)
+        }
+        _studioState.value = curr.copy(replacementsByBlock = updatedByBlock)
+        viewModelScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                studioDraftStore.removeSlotReplacement(blockIdx, slotIndex)
+                studioDraftStore.loadSummary()
+            }
+            _studioState.value = _studioState.value.copy(draftSummary = summary)
+        }
     }
 
     fun togglePlayStudioSlot(sample: Fsb5SampleInfo) {
@@ -1437,12 +1605,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val replaced = state.replacements[sample.index]
         if (replaced != null) {
             _studioState.value = state.copy(playingSlotIndex = sample.index)
-            previewPlayer.playPcm(replaced.audio) {
-                viewModelScope.launch {
-                    if (_studioState.value.playingSlotIndex == sample.index) {
-                        _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+            runCatching {
+                previewPlayer.playFile(replaced.draftWavFile) {
+                    viewModelScope.launch {
+                        if (_studioState.value.playingSlotIndex == sample.index) {
+                            _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                        }
                     }
                 }
+            }.onFailure { e ->
+                if (_studioState.value.playingSlotIndex == sample.index) {
+                    _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                }
+                toast("试听失败: ${e.message ?: e.javaClass.simpleName}")
             }
             return
         }
@@ -1523,31 +1698,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val replaced = state.replacements[sample.index]
-                    val audio = if (replaced != null) {
-                        replaced.audio
-                    } else if (block.mode.canDecodeToPcm) {
-                        val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
-                        val pcm = FsbAudioCodec.decodeToPcm16(
-                            raw, block.mode, sample.channels, sample.numSamples.toInt()
-                        ).getOrThrow()
-                        DecodedAudio(pcm, sample.sampleRate, sample.channels)
-                    } else if (block.mode.canRebuildToOgg) {
-                        FsbVorbisRebuilder.ensureLoaded(app)
-                        val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
-                        val oggBytes = FsbVorbisRebuilder.rebuildOggVorbis(sample, raw).getOrThrow()
-                        val tmpOgg = File(app.cacheDir, "export_vorbis_${System.nanoTime()}.ogg")
-                        try {
-                            tmpOgg.writeBytes(oggBytes)
-                            AudioDecoder.decodeFile(tmpOgg).getOrThrow()
-                        } finally {
-                            tmpOgg.delete()
-                        }
-                    } else {
-                        error("该槽位为 ${block.mode.label} 格式，无法直接导出 WAV")
-                    }
                     val safeName = sample.name.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
                     val outFile = File(File(app.filesDir, "exports"), "${safeName}.wav")
-                    FsbAudioCodec.writeWavFile(audio.pcm, audio.sampleRate, audio.channels, outFile)
+                    outFile.parentFile?.mkdirs()
+                    if (replaced != null) {
+                        replaced.draftWavFile.copyTo(outFile, overwrite = true)
+                    } else {
+                        val audio = if (block.mode.canDecodeToPcm) {
+                            val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
+                            val pcm = FsbAudioCodec.decodeToPcm16(
+                                raw, block.mode, sample.channels, sample.numSamples.toInt()
+                            ).getOrThrow()
+                            DecodedAudio(pcm, sample.sampleRate, sample.channels)
+                        } else if (block.mode.canRebuildToOgg) {
+                            FsbVorbisRebuilder.ensureLoaded(app)
+                            val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
+                            val oggBytes = FsbVorbisRebuilder.rebuildOggVorbis(sample, raw).getOrThrow()
+                            val tmpOgg = File(app.cacheDir, "export_vorbis_${System.nanoTime()}.ogg")
+                            try {
+                                tmpOgg.writeBytes(oggBytes)
+                                AudioDecoder.decodeFile(tmpOgg).getOrThrow()
+                            } finally {
+                                tmpOgg.delete()
+                            }
+                        } else {
+                            error("该槽位为 ${block.mode.label} 格式，无法直接导出 WAV")
+                        }
+                        FsbAudioCodec.writeWavFile(audio.pcm, audio.sampleRate, audio.channels, outFile)
+                    }
                     outFile
                 }
             }
@@ -1574,14 +1752,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val cancelFlag = AtomicBoolean(false)
         activeCancelFlag = cancelFlag
+        val cleanTargetPreview = targetRelPath.trim().ifEmpty { state.sourceFileName.ifBlank { srcFile.name } }
+        val useFixedOffset = state.isPreloadedBank || isPreloadedBankName(cleanTargetPreview, state.sourceFileName)
+        val effectiveOutputMode = if (useFixedOffset) Fsb5Mode.FADPCM else state.outputMode
         activeCancellableJob = viewModelScope.launch {
             _busyTask.value = BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f, cancellable = true)
             val repackRes = withContext(Dispatchers.IO) {
                 val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
-                val replacementAudioMap = state.replacements.mapValues { it.value.audio }
+                val draftMap = state.replacements
                 val activeBlockMode = state.activeBlock?.mode
                 val vorbisDecoderFactory: (() -> SampleDecoderSession)? =
-                    if (activeBlockMode == Fsb5Mode.VORBIS) {
+                    if (!useFixedOffset && activeBlockMode == Fsb5Mode.VORBIS) {
                         FsbVorbisRebuilder.ensureLoaded(app)
                         val factory: () -> SampleDecoderSession = { FsbVorbisBatchDecoder() }
                         factory
@@ -1591,11 +1772,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sourceBankFile = srcFile,
                     bankInfo = bankInfo,
                     targetBlockIndex = state.selectedBlockIndex,
-                    replacements = replacementAudioMap,
-                    outputMode = state.outputMode,
+                    replacements = emptyMap(),
+                    replacementLoader = { slotIdx ->
+                        val replacement = draftMap[slotIdx]
+                        if (replacement == null) {
+                            null
+                        } else {
+                            val wavFile = replacement.draftWavFile
+                            if (!wavFile.exists() || wavFile.length() <= 0L) {
+                                error("草稿音频文件缺失：槽位 #${slotIdx + 1}（${replacement.sourceFileName}）")
+                            }
+                            AudioDecoder.decodeFile(wavFile).getOrThrow()
+                        }
+                    },
+                    outputMode = effectiveOutputMode,
                     outputFile = outTmp,
                     volumeBoost = state.volumeBoost,
                     externalSampleDecoderFactory = vorbisDecoderFactory,
+                    preserveFixedOffsets = useFixedOffset,
                     isCancelled = { cancelFlag.get() },
                     onProgress = { p, msg ->
                         if (!cancelFlag.get()) {
@@ -1618,12 +1812,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             repackRes.onSuccess { result ->
-                val cleanTarget = targetRelPath.trim().ifEmpty { srcFile.name }
+                val cleanTarget = cleanTargetPreview
                 val boostNote = if (state.volumeBoost.isActive) " · 音量增强: ${state.volumeBoost.shortLabel}" else ""
+                val inPlaceNote = if (useFixedOffset) " · 原位等长替换（保持偏移不变）" else ""
+                val displaySrcName = state.sourceFileName.ifBlank { srcFile.name }
                 val saveRes = repository.createPackFromStagedFiles(
                     name = packName.trim().ifEmpty { "自制_${cleanTarget.substringBeforeLast('.')}" },
                     author = "自制工坊",
-                    description = "基于 ${srcFile.name} 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条，保留 ${result.preservedCount} 条）$boostNote",
+                    description = "基于 $displaySrcName 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条，保留 ${result.preservedCount} 条）$boostNote$inPlaceNote",
                     sourceType = PackSourceType.CUSTOM_STUDIO,
                     stagedMap = mapOf(cleanTarget to result.outputFile),
                     onProgress = { p, msg ->
@@ -1640,11 +1836,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 saveRes.onSuccess { pack ->
                     selectPackAutoSlot(pack)
+                    refreshStudioDraftSummary()
                     _selectedTab.value = AppTab.HOME
                     val extra = if (result.silenceFallbackCount > 0) {
                         "（提示: ${result.silenceFallbackCount} 条未替换的 Vorbis 槽位已自动填充静音）"
                     } else ""
-                    toast("自制包「${pack.name}」已生成并设为当前语音包 $extra")
+                    toast("自制包「${pack.name}」已保存（工坊草稿已保留，可随时继续修改）$extra")
                 }.onFailure { e ->
                     toast("保存失败: ${e.message}")
                 }

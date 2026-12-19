@@ -454,6 +454,8 @@ class MainActivity : ComponentActivity() {
                                                         onBatchReplaceFolder = { studioBatchFolderLauncher.launch(null) },
                                                         onClearReplacements = { viewModel.clearStudioReplacements() },
                                                         onCloseBank = { viewModel.closeStudioBank() },
+                                                        onResumeDraft = { viewModel.resumeStudioDraft() },
+                                                        onDiscardDraft = { viewModel.discardStudioDraft() },
                                                         onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) }
                                                     )
                                                 }

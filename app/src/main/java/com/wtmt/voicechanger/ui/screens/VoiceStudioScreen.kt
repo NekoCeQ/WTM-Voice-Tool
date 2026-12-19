@@ -18,19 +18,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -60,8 +65,11 @@ import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.storage.GameFileEntry
-import com.wtmt.voicechanger.ui.ReplacedSlotAudio
+import com.wtmt.voicechanger.studio.ReplacedSlotAudio
 import com.wtmt.voicechanger.ui.StudioState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
@@ -90,6 +98,8 @@ fun VoiceStudioScreen(
     onBatchReplaceFolder: () -> Unit,
     onClearReplacements: () -> Unit,
     onCloseBank: () -> Unit,
+    onResumeDraft: () -> Unit,
+    onDiscardDraft: () -> Unit,
     onRepackAndSave: (String, String) -> Unit
 ) {
     var showGameBankSheet by remember { mutableStateOf(false) }
@@ -103,9 +113,84 @@ fun VoiceStudioScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val draftSummary = studioState.draftSummary
+            if (draftSummary != null) {
+                val timeText = remember(draftSummary.updatedAt) {
+                    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(draftSummary.updatedAt))
+                }
+                GlassCard(
+                    borderColor = WtmColors.TechYellow.copy(alpha = 0.55f),
+                    containerColor = WtmColors.SurfaceElevated
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Restore,
+                                contentDescription = null,
+                                tint = WtmColors.TechYellow,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "继续上次草稿",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = WtmColors.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatusPill(text = timeText, color = WtmColors.TextSecondary)
+                        }
+                        Text(
+                            text = draftSummary.sourceFileName,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = WtmColors.ElectricCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (draftSummary.replacedCount > 0) {
+                                "已替换 ${draftSummary.replacedCount} 条音轨（涉及 ${draftSummary.blockCountWithChanges} 个数据块）· 音量：${draftSummary.volumeBoost.shortLabel}"
+                            } else {
+                                "暂无音轨替换 · 音量：${draftSummary.volumeBoost.shortLabel}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ObsidianGradientButton(
+                                text = "继续编辑",
+                                icon = Icons.Rounded.Restore,
+                                onClick = onResumeDraft,
+                                height = 42.dp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = onDiscardDraft,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson),
+                                shape = ObsidianShapes.ButtonCompact
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("丢弃草稿", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
             GlassCard(containerColor = WtmColors.SurfaceElevated) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -214,7 +299,7 @@ fun VoiceStudioScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = bankInfo.fileName,
+                                        text = studioState.sourceFileName.ifBlank { bankInfo.fileName },
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -229,7 +314,7 @@ fun VoiceStudioScreen(
                                     )
                                 }
                                 IconButton(onClick = onCloseBank) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = WtmColors.TextSecondary)
+                                    Icon(Icons.Rounded.Close, contentDescription = "关闭并保留草稿", tint = WtmColors.TextSecondary)
                                 }
                             }
 
@@ -239,11 +324,50 @@ fun VoiceStudioScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     bankInfo.fsb5Blocks.forEachIndexed { idx, b ->
+                                        val blockModCount = studioState.replacementsByBlock[idx]?.size ?: 0
+                                        val chipLabel = if (blockModCount > 0) {
+                                            "FSB #${idx + 1} (${b.samples.size}条 · 已改$blockModCount)"
+                                        } else {
+                                            "FSB #${idx + 1} (${b.samples.size}条)"
+                                        }
                                         FilterChip(
                                             selected = idx == studioState.selectedBlockIndex,
                                             onClick = { onSelectBlock(idx) },
                                             shape = ObsidianShapes.Pill,
-                                            label = { Text("FSB #${idx + 1} (${b.samples.size}条)", fontSize = 11.sp) }
+                                            label = { Text(chipLabel, fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (studioState.isPreloadedBank) {
+                                val nonFadpcmMode = block?.takeIf { it.mode != Fsb5Mode.FADPCM }?.mode
+                                val accentColor = if (nonFadpcmMode != null) WtmColors.TechYellow else WtmColors.ElectricCyan
+                                GlassCard(
+                                    borderColor = accentColor.copy(alpha = 0.45f),
+                                    containerColor = WtmColors.BgDark,
+                                    shape = ObsidianShapes.ButtonCompact
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Icon(
+                                            imageVector = if (nonFadpcmMode != null) Icons.Rounded.Warning else Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (nonFadpcmMode != null) {
+                                                "该文件为游戏预加载音频，当前数据块为 ${nonFadpcmMode.label}；预加载 Bank 仅支持对 FADPCM 数据块原位替换，请切换至 FADPCM 数据块后再打包。"
+                                            } else {
+                                                "该文件为游戏预加载音频，重打包将自动启用原位等长替换（文件大小与全部偏移保持不变，输出锁定为 FADPCM；单条音频超长将自动裁剪并末尾淡出）。"
+                                            },
+                                            fontSize = 11.sp,
+                                            color = WtmColors.TextSecondary,
+                                            lineHeight = 16.sp
                                         )
                                     }
                                 }
@@ -392,9 +516,15 @@ fun VoiceStudioScreen(
                             )
                             FilterChip(
                                 selected = studioState.outputMode == Fsb5Mode.PCM16,
+                                enabled = !studioState.isPreloadedBank,
                                 onClick = { onSetOutputMode(Fsb5Mode.PCM16) },
                                 shape = ObsidianShapes.Pill,
-                                label = { Text("PCM16", fontSize = 11.5.sp) }
+                                label = {
+                                    Text(
+                                        text = if (studioState.isPreloadedBank) "PCM16 (已锁定)" else "PCM16",
+                                        fontSize = 11.5.sp
+                                    )
+                                }
                             )
                         }
                         ObsidianGradientButton(
@@ -469,11 +599,12 @@ fun VoiceStudioScreen(
     }
 
     if (showRepackSheet && studioState.bankInfo != null) {
-        var packName by remember(studioState.bankInfo.fileName) {
-            mutableStateOf("自制_${studioState.bankInfo.fileName.substringBeforeLast('.')}")
+        val displayBankName = studioState.sourceFileName.ifBlank { studioState.bankInfo.fileName }
+        var packName by remember(displayBankName) {
+            mutableStateOf("自制_${displayBankName.substringBeforeLast('.')}")
         }
         var targetRel by remember(studioState.targetBankRelativePath) {
-            mutableStateOf(studioState.targetBankRelativePath.ifBlank { studioState.bankInfo.fileName })
+            mutableStateOf(studioState.targetBankRelativePath.ifBlank { displayBankName })
         }
         ModalBottomSheet(
             onDismissRequest = { showRepackSheet = false },
@@ -496,10 +627,23 @@ fun VoiceStudioScreen(
                     color = WtmColors.TextPrimary
                 )
                 Text(
-                    text = "输出格式：${studioState.outputMode.label} · 替换 ${studioState.replacements.size} 条语音 · 音量：${studioState.volumeBoost.shortLabel}",
+                    text = buildString {
+                        if (studioState.bankInfo.fsb5Blocks.size > 1) {
+                            append("当前仅打包 FSB #${studioState.selectedBlockIndex + 1} · ")
+                        }
+                        append("输出格式：${studioState.outputMode.label} · 替换 ${studioState.replacements.size} 条语音 · 音量：${studioState.volumeBoost.shortLabel}")
+                        if (studioState.isPreloadedBank) append(" · 原位等长")
+                    },
                     fontSize = 12.sp,
                     color = WtmColors.ElectricCyan
                 )
+                if (studioState.isPreloadedBank) {
+                    Text(
+                        text = "提示：若开启音量增强，未替换的非大厅 UI 槽位也会原地应用增益并保持偏移不变；关闭音量增强则未替换槽位原样保留。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextSecondary
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "全局音量增益（可选，自带软限幅防破音）",
@@ -632,7 +776,7 @@ private fun StudioSampleRow(
                 }
                 Text(
                     text = if (replacement != null) {
-                        "新音频：${replacement.sourceFileName} (${formatDuration(replacement.audio.durationSec)})"
+                        "新音频：${replacement.sourceFileName} (${formatDuration(replacement.durationSec)})"
                     } else {
                         "${sample.sampleRate}Hz · ${sample.channels}ch · ${formatDuration(sample.durationSec)}"
                     },

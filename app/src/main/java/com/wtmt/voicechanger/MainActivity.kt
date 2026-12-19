@@ -318,9 +318,10 @@ class MainActivity : ComponentActivity() {
                     topBarOffsetPx = 0f
                 }
 
-                val topBarScrollConnection = remember(topBarHeightPx) {
+                val topBarScrollConnection = remember(topBarHeightPx, selectedTab) {
                     object : NestedScrollConnection {
                         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (selectedTab == AppTab.WORKSHOP) return Offset.Zero
                             val newOffset = (topBarOffsetPx + available.y).coerceIn(-topBarHeightPx, 0f)
                             topBarOffsetPx = newOffset
                             return Offset.Zero

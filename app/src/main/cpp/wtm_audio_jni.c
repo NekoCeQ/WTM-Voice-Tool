@@ -21,7 +21,7 @@ static const float TARGET_ACTIVE_RMS      = 0.211f;  // ~ -13.5 dBFS
 static const float SILENCE_GATE_AMPLITUDE = 0.0056f; // ~ -45 dBFS
 static const float MIN_MEANINGFUL_RMS     = 0.002f;  // ~ -54 dBFS
 static const float AUTO_MIN_GAIN_DB       = -3.0f;
-static const float AUTO_MAX_GAIN_DB       = 14.0f;
+static const float AUTO_MAX_GAIN_DB       = 18.0f;
 
 static const float LIMITER_THRESHOLD      = 0.80f;
 static const float LIMITER_CEILING        = 0.985f;

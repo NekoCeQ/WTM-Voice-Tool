@@ -1973,7 +1973,10 @@ private fun VolumeBoostBottomSheet(
             VolumeBoostPreset.BOOST_3DB,
             VolumeBoostPreset.BOOST_6DB,
             VolumeBoostPreset.BOOST_9DB,
-            VolumeBoostPreset.BOOST_12DB
+            VolumeBoostPreset.BOOST_12DB,
+            VolumeBoostPreset.BOOST_15DB,
+            VolumeBoostPreset.BOOST_18DB,
+            VolumeBoostPreset.BOOST_21DB
         )
     }
     fun isFileInSoundDir(pf: VoicePackFile): Boolean {

@@ -51,10 +51,31 @@ enum class VolumeBoostPreset(
         autoNormalize = false
     ),
     BOOST_12DB(
-        label = "+12 dB 极限放大",
+        label = "+12 dB 强效放大",
         shortLabel = "+12 dB",
-        description = "放大约 4.0 倍，极小音量语音包专用，全程软限幅保护防爆音",
+        description = "放大约 4.0 倍，小音量语音包常用，全程软限幅保护防爆音",
         gainDb = 12f,
+        autoNormalize = false
+    ),
+    BOOST_15DB(
+        label = "+15 dB 超强放大",
+        shortLabel = "+15 dB",
+        description = "放大约 5.6 倍，适合极小音量或容易被引擎/炮声盖过的语音包",
+        gainDb = 15f,
+        autoNormalize = false
+    ),
+    BOOST_18DB(
+        label = "+18 dB 极强放大",
+        shortLabel = "+18 dB",
+        description = "放大约 7.9 倍，适合特别轻声的语音包（可能轻微放大底噪）",
+        gainDb = 18f,
+        autoNormalize = false
+    ),
+    BOOST_21DB(
+        label = "+21 dB 满载放大",
+        shortLabel = "+21 dB",
+        description = "放大约 11.2 倍，仅建议极端微弱音轨使用（可能明显放大底噪或带来压缩感）",
+        gainDb = 21f,
         autoNormalize = false
     );
 
@@ -76,7 +97,7 @@ object AudioLoudnessProcessor {
     private const val SILENCE_GATE_AMPLITUDE = 0.0056f // ~ -45 dBFS
     private const val MIN_MEANINGFUL_RMS = 0.002f      // ~ -54 dBFS (skip pure silence)
     private const val AUTO_MIN_GAIN_DB = -3.0f
-    private const val AUTO_MAX_GAIN_DB = 14.0f
+    private const val AUTO_MAX_GAIN_DB = 18.0f
 
     private const val LIMITER_THRESHOLD = 0.80f        // -1.94 dBFS linear ceiling
     private const val LIMITER_CEILING = 0.985f         // -0.13 dBFS brickwall ceiling

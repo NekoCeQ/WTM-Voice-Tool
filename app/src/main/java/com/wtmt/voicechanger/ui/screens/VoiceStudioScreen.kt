@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -67,8 +66,6 @@ import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.studio.ReplacedSlotAudio
-import com.wtmt.voicechanger.studio.ai.AiVoiceConfig
-import com.wtmt.voicechanger.ui.AiVoiceUiState
 import com.wtmt.voicechanger.ui.StudioState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -86,7 +83,6 @@ import com.wtmt.voicechanger.ui.theme.WtmColors
 @Composable
 fun VoiceStudioScreen(
     studioState: StudioState,
-    aiVoiceState: AiVoiceUiState,
     gameFiles: List<GameSoundItem>,
     onOpenSettings: () -> Unit,
     onPickLocalBank: () -> Unit,
@@ -104,21 +100,10 @@ fun VoiceStudioScreen(
     onCloseBank: () -> Unit,
     onResumeDraft: () -> Unit,
     onDiscardDraft: () -> Unit,
-    onRepackAndSave: (String, String) -> Unit,
-    onAiSfxBlockedNotice: () -> Unit,
-    onAcceptAiCompliance: () -> Unit,
-    onSaveAiConfig: (AiVoiceConfig) -> Unit,
-    onAiPersonaChange: (String) -> Unit,
-    onUpdateAiSlotScript: (slotIndex: Int, slotName: String, triggerHint: String, lineText: String) -> Unit,
-    onGenerateAiAll: (onlyEmpty: Boolean) -> Unit,
-    onGenerateAiSingle: (Fsb5SampleInfo) -> Unit,
-    onTranscribeAiSlot: (Fsb5SampleInfo) -> Unit,
-    onImportAiScript: () -> Unit,
-    onExportAiScript: () -> Unit
+    onRepackAndSave: (String, String) -> Unit
 ) {
     var showGameBankSheet by remember { mutableStateOf(false) }
     var showRepackSheet by remember { mutableStateOf(false) }
-    var showAiWorkbenchSheet by remember { mutableStateOf(false) }
 
     val gameBankItems = remember(gameFiles) {
         gameFiles.filter { it.entry.name.lowercase().endsWith(".bank") }
@@ -454,31 +439,6 @@ fun VoiceStudioScreen(
                                     }
                                 }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    if (studioState.isSfxBank) {
-                                        onAiSfxBlockedNotice()
-                                    } else {
-                                        showAiWorkbenchSheet = true
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                shape = ObsidianShapes.ButtonCompact
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                val lineCount = aiVoiceState.script.totalLineCount()
-                                Text(
-                                    text = if (lineCount > 0) {
-                                        "AI 剧本与克隆（已写 $lineCount 条）"
-                                    } else {
-                                        "AI 剧本与克隆"
-                                    },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
                             Text(
                                 text = "提示：批量匹配按文件名匹配槽位名或三位编号（如 001.wav / track_001.mp3）。",
                                 fontSize = 11.sp,
@@ -739,24 +699,6 @@ fun VoiceStudioScreen(
                 )
             }
         }
-    }
-
-    if (showAiWorkbenchSheet && studioState.bankInfo != null) {
-        AiVoiceWorkbenchSheet(
-            studioState = studioState,
-            aiState = aiVoiceState,
-            onDismiss = { showAiWorkbenchSheet = false },
-            onAcceptCompliance = onAcceptAiCompliance,
-            onSaveConfig = onSaveAiConfig,
-            onPersonaChange = onAiPersonaChange,
-            onUpdateSlotScript = onUpdateAiSlotScript,
-            onGenerateAll = onGenerateAiAll,
-            onGenerateSingle = onGenerateAiSingle,
-            onTranscribeSlot = onTranscribeAiSlot,
-            onPlayOrStopSlot = onPlayOrStopSlot,
-            onImportScript = onImportAiScript,
-            onExportScript = onExportAiScript
-        )
     }
 }
 

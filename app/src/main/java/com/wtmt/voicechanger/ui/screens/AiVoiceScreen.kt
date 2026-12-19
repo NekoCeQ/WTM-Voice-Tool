@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,20 +16,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,32 +53,46 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wtmt.voicechanger.data.GameSoundItem
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
+import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.studio.ai.AiVoiceClient
 import com.wtmt.voicechanger.studio.ai.AiVoiceConfig
 import com.wtmt.voicechanger.studio.ai.ScriptSlotEntry
 import com.wtmt.voicechanger.ui.AiVoiceUiState
 import com.wtmt.voicechanger.ui.StudioState
+import com.wtmt.voicechanger.ui.components.EmptyStateCard
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatDuration
+import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmSpacing
 import com.wtmt.voicechanger.ui.theme.WtmTextStyles
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
-fun AiVoiceWorkbenchSheet(
+fun AiVoiceScreen(
     studioState: StudioState,
     aiState: AiVoiceUiState,
-    onDismiss: () -> Unit,
+    gameFiles: List<GameSoundItem>,
+    onPickLocalBank: () -> Unit,
+    onOpenGameBank: (GameFileEntry) -> Unit,
+    onSelectBlock: (Int) -> Unit,
+    onResumeDraft: () -> Unit,
+    onDiscardDraft: () -> Unit,
+    onOpenStudioForRepack: () -> Unit,
     onAcceptCompliance: () -> Unit,
     onSaveConfig: (AiVoiceConfig) -> Unit,
     onPersonaChange: (String) -> Unit,
@@ -82,49 +104,232 @@ fun AiVoiceWorkbenchSheet(
     onImportScript: () -> Unit,
     onExportScript: () -> Unit
 ) {
-    val block = studioState.activeBlock
-    val samples = block?.samples.orEmpty()
-    val blockEntries = aiState.script.blockEntries(studioState.selectedBlockIndex)
-    val config = aiState.config
+    var showCrewBankPicker by remember { mutableStateOf(false) }
 
-    NonDraggableBottomSheetDialog(
-        onDismissRequest = onDismiss,
-        heightFraction = 0.90f
-    ) {
-        if (!config.complianceAccepted) {
+    val crewGameBanks = remember(gameFiles) {
+        gameFiles.filter { item ->
+            val name = item.entry.name.lowercase()
+            name.endsWith(".bank") && !AiVoiceClient.isSfxBankName(item.entry.relativePath)
+        }
+    }
+
+    val draftSummary = studioState.draftSummary
+    val isCrewDraft = draftSummary != null &&
+        !AiVoiceClient.isSfxBankName(draftSummary.targetBankRelativePath.ifBlank { draftSummary.sourceFileName })
+
+    when {
+        studioState.sourceFile == null || studioState.bankInfo == null -> {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(WtmSpacing.xl),
-                verticalArrangement = Arrangement.spacedBy(WtmSpacing.md)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = WtmSpacing.lg, vertical = WtmSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(WtmSpacing.lg)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "AI 剧本与声音克隆合规提示",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭",
-                            tint = WtmColors.TextSecondary
-                        )
+                if (draftSummary != null && isCrewDraft) {
+                    val timeText = remember(draftSummary.updatedAt) {
+                        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(draftSummary.updatedAt))
+                    }
+                    GlassCard(
+                        borderColor = WtmColors.TechYellow.copy(alpha = 0.55f),
+                        containerColor = WtmColors.SurfaceElevated
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(WtmSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Restore,
+                                    contentDescription = null,
+                                    tint = WtmColors.TechYellow,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "继续上次草稿",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WtmColors.TextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StatusPill(text = timeText, color = WtmColors.TextSecondary)
+                            }
+                            Text(
+                                text = draftSummary.sourceFileName,
+                                style = WtmTextStyles.PathMono,
+                                color = WtmColors.ElectricCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    if (draftSummary.scriptLineCount > 0) {
+                                        append("已写 ${draftSummary.scriptLineCount} 条剧本")
+                                    } else {
+                                        append("暂无剧本台词")
+                                    }
+                                    if (draftSummary.replacedCount > 0) {
+                                        append(" · 已替换 ${draftSummary.replacedCount} 条音轨")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WtmColors.TextSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                            ) {
+                                ObsidianGradientButton(
+                                    text = "继续编辑",
+                                    icon = Icons.Rounded.Restore,
+                                    onClick = onResumeDraft,
+                                    height = 42.dp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = onDiscardDraft,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson),
+                                    shape = ObsidianShapes.ButtonCompact
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(WtmSpacing.xs))
+                                    Text("丢弃草稿", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                 }
-                GlassCard(
-                    containerColor = WtmColors.BgDark,
-                    shape = ObsidianShapes.CardMedium
+
+                GlassCard(containerColor = WtmColors.SurfaceElevated) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(WtmSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(WtmSpacing.md)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = WtmColors.TechYellow,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "AI 剧本与声音克隆制作",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = WtmColors.TextPrimary
+                            )
+                        }
+                        Text(
+                            text = "使用你自带的云端 API Key（默认支持硅基流动），根据角色人设为 War Thunder Mobile 车组语音 Bank 批量编写剧本、识别原版台词，并可与「自制工坊」共享同一份草稿直接重打包。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(WtmSpacing.xs),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            StatusPill(text = "自带 API Key", color = WtmColors.TextSecondary)
+                            StatusPill(text = "仅限车组语音", color = WtmColors.TextSecondary)
+                            StatusPill(text = "共享工坊草稿", color = WtmColors.TextSecondary)
+                        }
+                        ObsidianGradientButton(
+                            text = if (crewGameBanks.isNotEmpty()) {
+                                "选择游戏原版车组 Bank (${crewGameBanks.size})"
+                            } else {
+                                "选择游戏原版车组 Bank"
+                            },
+                            icon = Icons.Rounded.FolderOpen,
+                            enabled = crewGameBanks.isNotEmpty(),
+                            onClick = { showCrewBankPicker = true },
+                            height = 46.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = onPickLocalBank,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = ObsidianShapes.ButtonPrimary
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(WtmSpacing.sm))
+                            Text("从手机本地选择 .bank 文件", style = MaterialTheme.typography.labelLarge)
+                        }
+                        if (crewGameBanks.isEmpty()) {
+                            Text(
+                                text = "提示：未检测到游戏目录中的车组 Bank（请确认已授权读写权限），也可以直接从手机本地选择车组 .bank 文件。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WtmColors.TextMuted
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        studioState.isSfxBank -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = WtmSpacing.lg, vertical = WtmSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(WtmSpacing.md)
+            ) {
+                EmptyStateCard(
+                    icon = Icons.Rounded.Lock,
+                    iconTint = WtmColors.TechYellow,
+                    title = "AI 声音克隆仅适用于车组语音包",
+                    subtitle = "当前已打开的「${studioState.sourceFileName.ifBlank { studioState.bankInfo.fileName }}」属于音效或预加载 Bank，请切换为车组语音类 Bank（如 _crew_dialogs_*）。",
+                    actionLabel = "切换选择车组 Bank",
+                    actionIcon = Icons.Rounded.SwapHoriz,
+                    primaryAction = true,
+                    onActionClick = {
+                        if (crewGameBanks.isNotEmpty()) {
+                            showCrewBankPicker = true
+                        } else {
+                            onPickLocalBank()
+                        }
+                    }
+                )
+                OutlinedButton(
+                    onClick = onPickLocalBank,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ObsidianShapes.ButtonPrimary
                 ) {
+                    Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(WtmSpacing.sm))
+                    Text("从本地选择车组 .bank 文件", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+
+        !aiState.config.complianceAccepted -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = WtmSpacing.lg, vertical = WtmSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(WtmSpacing.lg)
+            ) {
+                GlassCard(containerColor = WtmColors.SurfaceElevated) {
                     Column(
                         modifier = Modifier.padding(WtmSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                        verticalArrangement = Arrangement.spacedBy(WtmSpacing.md)
                     ) {
+                        Text(
+                            text = "AI 剧本与声音克隆合规提示",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = WtmColors.TextPrimary
+                        )
                         Text(
                             text = "请仅使用本人声音或已获明确授权的音频作为参考素材，严禁用于冒充他人或侵权用途。",
                             style = MaterialTheme.typography.bodyMedium,
@@ -135,111 +340,148 @@ fun AiVoiceWorkbenchSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary
                         )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(WtmSpacing.md)
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f),
-                        shape = ObsidianShapes.ButtonPrimary
-                    ) {
-                        Text("取消", style = MaterialTheme.typography.labelLarge)
-                    }
-                    ObsidianGradientButton(
-                        text = "我已了解并同意",
-                        onClick = onAcceptCompliance,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-            return@NonDraggableBottomSheetDialog
-        }
-
-        var showConfigPanel by remember(config.hasLlmKey) { mutableStateOf(!config.hasLlmKey) }
-        var draftBaseUrl by remember(config.baseUrl) { mutableStateOf(config.baseUrl) }
-        var draftApiKey by remember(config.apiKey) { mutableStateOf(config.apiKey) }
-        var draftLlmModel by remember(config.llmModel) { mutableStateOf(config.llmModel) }
-        var draftAsrModel by remember(config.asrModel) { mutableStateOf(config.asrModel) }
-        var showApiKey by remember { mutableStateOf(false) }
-
-        var searchText by remember { mutableStateOf("") }
-        var onlyEmptyFilter by remember { mutableStateOf(false) }
-
-        val writtenCount = remember(samples, blockEntries) {
-            samples.count { blockEntries[it.index]?.lineText?.isNotBlank() == true }
-        }
-        val filteredSamples = remember(samples, blockEntries, searchText, onlyEmptyFilter) {
-            val q = searchText.trim().lowercase()
-            samples.filter { s ->
-                val entry = blockEntries[s.index]
-                val matchesFilter = !onlyEmptyFilter || entry?.lineText.isNullOrBlank()
-                val matchesQuery = q.isEmpty() ||
-                    s.name.lowercase().contains(q) ||
-                    (s.index + 1).toString().contains(q) ||
-                    entry?.triggerHint?.lowercase()?.contains(q) == true ||
-                    entry?.lineText?.lowercase()?.contains(q) == true
-                matchesFilter && matchesQuery
-            }
-        }
-
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Fixed sheet header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = WtmSpacing.lg, end = WtmSpacing.sm, top = WtmSpacing.md, bottom = WtmSpacing.xs),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
-                    ) {
-                        Text(
-                            text = "AI 剧本工作台",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = WtmColors.TextPrimary
-                        )
-                        StatusPill(
-                            text = "已写 $writtenCount/${samples.size}",
-                            color = if (writtenCount > 0) WtmColors.SignalGreen else WtmColors.TextSecondary
+                        ObsidianGradientButton(
+                            text = "我已了解并同意",
+                            onClick = onAcceptCompliance,
+                            height = 46.dp,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Text(
-                        text = "${studioState.sourceFileName.ifBlank { studioState.bankInfo?.fileName.orEmpty() }} · FSB #${studioState.selectedBlockIndex + 1}",
-                        style = WtmTextStyles.PathMono,
-                        color = WtmColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = WtmColors.TextSecondary
-                    )
                 }
             }
-            HorizontalDivider(color = WtmColors.BorderSubtle)
+        }
 
-            // Main scrollable content (top controls + slot items in one LazyColumn so everything scrolls smoothly)
+        else -> {
+            val bankInfo = studioState.bankInfo
+            val block = studioState.activeBlock
+            val samples = block?.samples.orEmpty()
+            val blockEntries = aiState.script.blockEntries(studioState.selectedBlockIndex)
+            val config = aiState.config
+
+            var showConfigPanel by remember(config.hasLlmKey) { mutableStateOf(!config.hasLlmKey) }
+            var draftBaseUrl by remember(config.baseUrl) { mutableStateOf(config.baseUrl) }
+            var draftApiKey by remember(config.apiKey) { mutableStateOf(config.apiKey) }
+            var draftLlmModel by remember(config.llmModel) { mutableStateOf(config.llmModel) }
+            var draftAsrModel by remember(config.asrModel) { mutableStateOf(config.asrModel) }
+            var showApiKey by remember { mutableStateOf(false) }
+
+            var searchText by remember { mutableStateOf("") }
+            var onlyEmptyFilter by remember { mutableStateOf(false) }
+
+            val writtenCount = remember(samples, blockEntries) {
+                samples.count { blockEntries[it.index]?.lineText?.isNotBlank() == true }
+            }
+            val filteredSamples = remember(samples, blockEntries, searchText, onlyEmptyFilter) {
+                val q = searchText.trim().lowercase()
+                samples.filter { s ->
+                    val entry = blockEntries[s.index]
+                    val matchesFilter = !onlyEmptyFilter || entry?.lineText.isNullOrBlank()
+                    val matchesQuery = q.isEmpty() ||
+                        s.name.lowercase().contains(q) ||
+                        (s.index + 1).toString().contains(q) ||
+                        entry?.triggerHint?.lowercase()?.contains(q) == true ||
+                        entry?.lineText?.lowercase()?.contains(q) == true
+                    matchesFilter && matchesQuery
+                }
+            }
+
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = WtmSpacing.lg, vertical = WtmSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(WtmSpacing.md)
             ) {
+                // Active crew bank header & quick navigation
+                item(key = "ai_bank_header") {
+                    GlassCard(containerColor = WtmColors.SurfaceElevated) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(WtmSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = studioState.sourceFileName.ifBlank { bankInfo.fileName },
+                                        style = WtmTextStyles.PathMono,
+                                        fontWeight = FontWeight.Bold,
+                                        color = WtmColors.TechYellow,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${formatFileSize(bankInfo.fileSize)} · FSB #${studioState.selectedBlockIndex + 1} · ${samples.size} 条槽位",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                                StatusPill(
+                                    text = "已写 $writtenCount/${samples.size}",
+                                    color = if (writtenCount > 0) WtmColors.SignalGreen else WtmColors.TextSecondary
+                                )
+                            }
+
+                            if (bankInfo.fsb5Blocks.size > 1) {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(WtmSpacing.xs)
+                                ) {
+                                    bankInfo.fsb5Blocks.forEachIndexed { idx, b ->
+                                        val scriptCnt = aiState.script.blockEntries(idx)
+                                            .values.count { it.lineText.isNotBlank() }
+                                        val label = if (scriptCnt > 0) {
+                                            "FSB #${idx + 1} (${b.samples.size}条 · 已写$scriptCnt)"
+                                        } else {
+                                            "FSB #${idx + 1} (${b.samples.size}条)"
+                                        }
+                                        FilterChip(
+                                            selected = idx == studioState.selectedBlockIndex,
+                                            onClick = { onSelectBlock(idx) },
+                                            shape = ObsidianShapes.Pill,
+                                            label = { Text(label, style = WtmTextStyles.CompactLabel) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (crewGameBanks.isNotEmpty()) showCrewBankPicker = true
+                                        else onPickLocalBank()
+                                    },
+                                    shape = ObsidianShapes.ButtonCompact,
+                                    contentPadding = PaddingValues(horizontal = WtmSpacing.sm, vertical = WtmSpacing.xs),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(WtmSpacing.xs))
+                                    Text("切换车组 Bank", style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenStudioForRepack,
+                                    shape = ObsidianShapes.ButtonCompact,
+                                    contentPadding = PaddingValues(horizontal = WtmSpacing.sm, vertical = WtmSpacing.xs),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("前往自制工坊打包", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Collapsible API config card
                 item(key = "ai_api_config") {
                     GlassCard(
-                        containerColor = WtmColors.BgDark,
+                        containerColor = WtmColors.SurfaceElevated,
                         shape = ObsidianShapes.CardMedium
                     ) {
                         Column(
@@ -370,7 +612,7 @@ fun AiVoiceWorkbenchSheet(
                 // Persona & Batch Actions card
                 item(key = "ai_persona_actions") {
                     GlassCard(
-                        containerColor = WtmColors.BgDark,
+                        containerColor = WtmColors.SurfaceElevated,
                         shape = ObsidianShapes.CardMedium
                     ) {
                         Column(
@@ -478,7 +720,6 @@ fun AiVoiceWorkbenchSheet(
                     }
                 }
 
-                // Slot script cards
                 val anySlotBusy = aiState.busySlotIndex != null || aiState.isGenerating
                 items(filteredSamples, key = { it.index }) { sample ->
                     val entry = blockEntries[sample.index]
@@ -507,6 +748,72 @@ fun AiVoiceWorkbenchSheet(
             }
         }
     }
+
+    if (showCrewBankPicker) {
+        NonDraggableBottomSheetDialog(onDismissRequest = { showCrewBankPicker = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = WtmSpacing.md)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = WtmSpacing.lg, end = WtmSpacing.sm, bottom = WtmSpacing.xs),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "选择车组语音 Bank (${crewGameBanks.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = WtmColors.TextPrimary
+                    )
+                    IconButton(onClick = { showCrewBankPicker = false }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = WtmColors.TextSecondary
+                        )
+                    }
+                }
+                HorizontalDivider(color = WtmColors.BorderSubtle)
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    contentPadding = PaddingValues(WtmSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                ) {
+                    items(crewGameBanks, key = { it.entry.relativePath }) { item ->
+                        GlassCard(
+                            containerColor = WtmColors.SurfaceDark,
+                            shape = ObsidianShapes.CardMedium,
+                            modifier = Modifier.clickable {
+                                showCrewBankPicker = false
+                                onOpenGameBank(item.entry)
+                            }
+                        ) {
+                            Column(modifier = Modifier.padding(WtmSpacing.md)) {
+                                Text(
+                                    text = item.entry.relativePath,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WtmColors.TextPrimary
+                                )
+                                Text(
+                                    text = "${formatFileSize(item.entry.size)} · ${item.status.label}",
+                                    style = WtmTextStyles.CompactLabel,
+                                    color = WtmColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -529,7 +836,7 @@ private fun AiScriptSlotCard(
     val maxChars = AiVoiceClient.maxSuggestedChars(sample.durationSec)
 
     GlassCard(
-        containerColor = WtmColors.BgDark,
+        containerColor = WtmColors.SurfaceElevated,
         borderColor = when {
             !entry?.lastError.isNullOrBlank() -> WtmColors.AlertCrimson.copy(alpha = 0.55f)
             lineText.isNotBlank() -> WtmColors.SignalGreen.copy(alpha = 0.4f)

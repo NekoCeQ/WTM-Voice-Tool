@@ -88,7 +88,8 @@ enum class AppTab(val label: String) {
 
 enum class WorkshopSubTab(val label: String) {
     PC_ADAPTER("PC 适配"),
-    STUDIO("自制工坊")
+    STUDIO("自制工坊"),
+    AI_VOICE("AI 制作")
 }
 
 data class SmartZipPrompt(
@@ -1263,9 +1264,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== Voice Studio ====================
 
-    fun openGameFileInStudio(entry: GameFileEntry) {
+    fun openGameFileInStudio(
+        entry: GameFileEntry,
+        targetSubTab: WorkshopSubTab = WorkshopSubTab.STUDIO
+    ) {
         viewModelScope.launch {
-            _busyTask.value = BusyTask("加载至自制工坊", "正在从游戏目录提取 ${entry.name}...")
+            _busyTask.value = BusyTask("加载至工坊", "正在从游戏目录提取 ${entry.name}...")
             val studioDir = File(app.cacheDir, "studio_workspace").apply { mkdirs() }
             val localFile = File(studioDir, entry.name)
             val res = repository.extractGameFileToLocal(entry, localFile)
@@ -1273,14 +1277,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { file ->
                 loadBankIntoStudio(file, entry.relativePath)
                 _selectedTab.value = AppTab.WORKSHOP
-                _workshopSubTab.value = WorkshopSubTab.STUDIO
+                _workshopSubTab.value = targetSubTab
             }.onFailure { e ->
                 toast("提取失败: ${e.message}")
             }
         }
     }
 
-    fun openPackFileInStudio(packId: String, relativePath: String) {
+    fun openPackFileInStudio(
+        packId: String,
+        relativePath: String,
+        targetSubTab: WorkshopSubTab = WorkshopSubTab.STUDIO
+    ) {
         val file = repository.getPackFile(packId, relativePath)
         if (!file.exists()) {
             toast("本地文件不存在")
@@ -1288,15 +1296,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         loadBankIntoStudio(file, relativePath)
         _selectedTab.value = AppTab.WORKSHOP
-        _workshopSubTab.value = WorkshopSubTab.STUDIO
+        _workshopSubTab.value = targetSubTab
     }
 
-    fun openLocalBankUriInStudio(uri: Uri) {
+    fun openLocalBankUriInStudio(
+        uri: Uri,
+        targetSubTab: WorkshopSubTab = WorkshopSubTab.STUDIO
+    ) {
         val previewName = queryDisplayName(uri).orEmpty()
         if (previewName.isNotBlank() && !isBankOrFsbName(previewName)) {
             val low = previewName.lowercase()
             if (low.endsWith(".zip") || isUnsupportedArchiveName(low)) {
-                toast("自制工坊仅支持打开单个 .bank / .fsb 文件，压缩包请先解压")
+                toast("工坊仅支持打开单个 .bank / .fsb 文件，压缩包请先解压")
             } else {
                 toast("所选文件不是 .bank / .fsb 音频容器，请重新选择")
             }
@@ -1321,6 +1332,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _busyTask.value = null
             copyRes.onSuccess { (file, name) ->
                 loadBankIntoStudio(file, name)
+                _selectedTab.value = AppTab.WORKSHOP
+                _workshopSubTab.value = targetSubTab
             }.onFailure { e ->
                 toast("打开失败: ${e.message}")
             }

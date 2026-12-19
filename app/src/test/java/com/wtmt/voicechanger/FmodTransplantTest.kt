@@ -9,6 +9,7 @@ import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.FsbAudioCodec
 import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.SndhOffsetMode
+import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -461,5 +462,94 @@ class FmodTransplantTest {
             return i
         }
         return -1
+    }
+
+    @Test
+    fun `in-place fixed-offset repack keeps file size and untouched slots identical while truncating long replacements`() {
+        val bnki = ByteArray(32) { (0xA0 + it).toByte() }
+        val origCannon = FsbAudioCodec.encodeFromPcm16(ShortArray(512) { 1000 }, 1, Fsb5Mode.FADPCM)
+        val origClick = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -2000 }, 1, Fsb5Mode.FADPCM)
+        val block0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 512, null, null, origCannon),
+                FmodBankRepacker.BuiltSample("click", 44100, 1, 256, null, null, origClick)
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val block1Payload = ByteArray(96) { 0x33 }
+        val block1 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("garage_amb_loop", 44100, 1, 12000, null, null, block1Payload)
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+
+        val srcFile = buildMultiBlockFmod202Bank(
+            tempFolder.newFile("mobile_base_studio.assets.bank"),
+            bnki,
+            listOf(block0, block1)
+        )
+        val outFile = tempFolder.newFile("out_studio_inplace.assets.bank")
+        val srcInfo = FmodBankParser.parse(srcFile).getOrThrow()
+
+        // Replacement is much longer than slot 0 (1200 stereo frames @ 48kHz vs 512 mono frames @ 44.1kHz)
+        val longReplacement = DecodedAudio(ShortArray(1200 * 2) { 15000 }, 48000, 2)
+        val res = FmodBankRepacker.repackBank(
+            sourceBankFile = srcFile,
+            bankInfo = srcInfo,
+            targetBlockIndex = 0,
+            replacements = mapOf(0 to longReplacement),
+            outputMode = Fsb5Mode.FADPCM,
+            outputFile = outFile,
+            volumeBoost = VolumeBoostPreset.ORIGINAL,
+            preserveFixedOffsets = true
+        ).getOrThrow()
+
+        assertEquals(1, res.replacedCount)
+        assertEquals(1, res.preservedCount)
+        assertEquals(srcFile.length(), outFile.length())
+
+        val outInfo = FmodBankParser.parse(outFile).getOrThrow()
+        assertFalse(outInfo.hasCorruptedSndh)
+        assertEquals(srcInfo.fsb5Blocks[0].fileOffset, outInfo.fsb5Blocks[0].fileOffset)
+        assertEquals(srcInfo.fsb5Blocks[1].fileOffset, outInfo.fsb5Blocks[1].fileOffset)
+        assertEquals(
+            srcInfo.fsb5Blocks[0].samples[0].dataOffsetInFsbData,
+            outInfo.fsb5Blocks[0].samples[0].dataOffsetInFsbData
+        )
+        assertEquals(
+            srcInfo.fsb5Blocks[0].samples[1].dataOffsetInFsbData,
+            outInfo.fsb5Blocks[0].samples[1].dataOffsetInFsbData
+        )
+        // Untouched slot 1 (click) and block 1 (Vorbis) remain byte-for-byte identical
+        assertArrayEquals(
+            FmodBankParser.extractSampleRawBytes(srcFile, srcInfo.fsb5Blocks[0], srcInfo.fsb5Blocks[0].samples[1]).getOrThrow(),
+            FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[1]).getOrThrow()
+        )
+        assertArrayEquals(
+            block1Payload,
+            FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[1], outInfo.fsb5Blocks[1].samples[0]).getOrThrow()
+        )
+        // Replaced slot 0 bytes changed
+        assertFalse(
+            FmodBankParser.extractSampleRawBytes(srcFile, srcInfo.fsb5Blocks[0], srcInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+                .contentEquals(
+                    FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+                )
+        )
+
+        // Switching outputMode to PCM16 under preserveFixedOffsets must fail clearly
+        val rejected = FmodBankRepacker.repackBank(
+            sourceBankFile = srcFile,
+            bankInfo = srcInfo,
+            targetBlockIndex = 0,
+            replacements = mapOf(0 to longReplacement),
+            outputMode = Fsb5Mode.PCM16,
+            outputFile = tempFolder.newFile("out_studio_pcm_rejected.bank"),
+            preserveFixedOffsets = true
+        )
+        assertTrue(rejected.isFailure)
     }
 }

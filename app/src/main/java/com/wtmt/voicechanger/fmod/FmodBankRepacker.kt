@@ -54,14 +54,36 @@ object FmodBankRepacker {
         volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
+        preserveFixedOffsets: Boolean = false,
+        replacementLoader: ((Int) -> DecodedAudio?)? = null,
         isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankRepackResult> = runCatching {
+        val targetBlock = bankInfo.fsb5Blocks.getOrNull(targetBlockIndex)
+            ?: error("目标 FSB5 数据块不存在: #$targetBlockIndex")
+
+        if (preserveFixedOffsets) {
+            require(targetBlock.mode == Fsb5Mode.FADPCM) {
+                "预加载 Bank 原位等长替换仅支持 FADPCM 编码数据块（当前为 ${targetBlock.mode.label}），已拦截以免破坏偏移导致爆音"
+            }
+            require(outputMode == Fsb5Mode.FADPCM) {
+                "预加载 Bank 必须保持 FADPCM 输出格式以维持固定偏移，不支持切换为 ${outputMode.label}"
+            }
+            return@runCatching repackInPlaceFixedOffset(
+                sourceBankFile = sourceBankFile,
+                targetBlock = targetBlock,
+                replacements = replacements,
+                replacementLoader = replacementLoader,
+                volumeBoost = volumeBoost,
+                outputFile = outputFile,
+                isCancelled = isCancelled,
+                onProgress = onProgress
+            )
+        }
+
         require(outputMode == Fsb5Mode.PCM16 || outputMode == Fsb5Mode.FADPCM) {
             "仅支持打包为 PCM16 或 FADPCM 格式"
         }
-        val targetBlock = bankInfo.fsb5Blocks.getOrNull(targetBlockIndex)
-            ?: error("目标 FSB5 数据块不存在: #$targetBlockIndex")
 
         val totalSamples = targetBlock.samples.size
         onProgress(0.03f, "正在准备流式音频管线...")
@@ -113,6 +135,7 @@ object FmodBankRepacker {
                     if (isCancelled()) throw CancellationException("操作已终止")
                     val sampleInfo = targetBlock.samples[idx]
                     val customAudio = replacements[sampleInfo.index]
+                        ?: replacementLoader?.invoke(sampleInfo.index)
 
                     val spooled: SpooledSample = if (customAudio != null) {
                         val converted = AudioDecoder.convertFormat(
@@ -1187,6 +1210,145 @@ object FmodBankRepacker {
             totalMobileSlots = totalSlots,
             codecMode = mobileBlock.mode,
             eventOverrideCount = eventOverrideCount.get()
+        )
+    }
+
+    private fun repackInPlaceFixedOffset(
+        sourceBankFile: File,
+        targetBlock: Fsb5ContainerInfo,
+        replacements: Map<Int, DecodedAudio>,
+        replacementLoader: ((Int) -> DecodedAudio?)?,
+        volumeBoost: VolumeBoostPreset,
+        outputFile: File,
+        isCancelled: () -> Boolean,
+        onProgress: (Float, String) -> Unit
+    ): BankRepackResult {
+        onProgress(0.05f, "正在复制母版以保持全部偏移不变...")
+        outputFile.parentFile?.mkdirs()
+        sourceBankFile.copyTo(outputFile, overwrite = true)
+
+        val totalSamples = targetBlock.samples.size
+        var replacedCount = 0
+        var preservedCount = 0
+        val zeroPad = ByteArray(64)
+
+        fun encodeFadpcmBoosted(pcm: ShortArray, channels: Int): ByteArray {
+            if (NativeAudioBridge.isAvailable) {
+                NativeAudioBridge.boostAndEncodePcm16(pcm, channels, volumeBoost, Fsb5Mode.FADPCM)
+                    ?.let { return it }
+            }
+            val boosted = if (volumeBoost.isActive) {
+                AudioLoudnessProcessor.processPcm16(pcm, volumeBoost)
+            } else {
+                pcm
+            }
+            return FsbAudioCodec.encodeFromPcm16(boosted, channels, Fsb5Mode.FADPCM)
+        }
+
+        RandomAccessFile(outputFile, "rw").use { outRaf ->
+            val outLen = outRaf.length()
+            targetBlock.samples.forEachIndexed { idx, sampleInfo ->
+                if (isCancelled()) throw CancellationException("操作已终止")
+                val targetFrames = sampleInfo.numSamples.toInt()
+                val frameAligned = targetFrames > 0 &&
+                    (targetFrames % FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME == 0)
+                val customAudio = replacements[sampleInfo.index]
+                    ?: replacementLoader?.invoke(sampleInfo.index)
+
+                var patched = false
+                if (customAudio != null && customAudio.pcm.isNotEmpty()) {
+                    require(frameAligned) {
+                        "槽位 #${sampleInfo.index + 1}（${sampleInfo.name}）帧数未按 256 对齐，无法原位等长替换"
+                    }
+                    val converted = AudioDecoder.convertFormat(
+                        audio = customAudio,
+                        targetSampleRate = sampleInfo.sampleRate,
+                        targetChannels = sampleInfo.channels
+                    )
+                    val fittedPcm = fitPcmToExactFrames(
+                        pcm = converted.pcm,
+                        channels = sampleInfo.channels,
+                        targetFrames = targetFrames,
+                        sampleRate = sampleInfo.sampleRate
+                    )
+                    val encoded = encodeFadpcmBoosted(fittedPcm, sampleInfo.channels)
+                    val expectedBytes = (targetFrames / FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME) *
+                        sampleInfo.channels * FsbAudioCodec.FADPCM_FRAME_BYTES
+                    val absOffset = targetBlock.dataFileOffset + sampleInfo.dataOffsetInFsbData
+                    require(
+                        encoded.size == expectedBytes &&
+                            encoded.size.toLong() <= sampleInfo.dataSize &&
+                            absOffset >= 0L &&
+                            absOffset + sampleInfo.dataSize <= outLen
+                    ) {
+                        "槽位 #${sampleInfo.index + 1}（${sampleInfo.name}）原位写入校验失败，已中止以防越界"
+                    }
+                    outRaf.seek(absOffset)
+                    outRaf.write(encoded)
+                    var padRem = (sampleInfo.dataSize - encoded.size.toLong()).toInt()
+                    while (padRem > 0) {
+                        val chunk = minOf(zeroPad.size, padRem)
+                        outRaf.write(zeroPad, 0, chunk)
+                        padRem -= chunk
+                    }
+                    replacedCount++
+                    patched = true
+                } else if (volumeBoost.isActive &&
+                    frameAligned &&
+                    !isLobbyUiSampleName(sampleInfo.name) &&
+                    sampleInfo.dataSize > 0L
+                ) {
+                    val absOffset = targetBlock.dataFileOffset + sampleInfo.dataOffsetInFsbData
+                    val len = sampleInfo.dataSize.toInt()
+                    if (absOffset >= 0L && len > 0 && absOffset + len <= outLen) {
+                        val raw = ByteArray(len)
+                        outRaf.seek(absOffset)
+                        outRaf.readFully(raw)
+                        val pcm = FsbAudioCodec.decodeToPcm16(
+                            rawBytes = raw,
+                            mode = Fsb5Mode.FADPCM,
+                            channels = sampleInfo.channels,
+                            numFrames = targetFrames
+                        ).getOrNull()
+                        if (pcm != null) {
+                            val fitted = fitPcmToExactFrames(pcm, sampleInfo.channels, targetFrames, sampleInfo.sampleRate)
+                            val encoded = encodeFadpcmBoosted(fitted, sampleInfo.channels)
+                            val expectedBytes = (targetFrames / FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME) *
+                                sampleInfo.channels * FsbAudioCodec.FADPCM_FRAME_BYTES
+                            if (encoded.size == expectedBytes && encoded.size.toLong() <= sampleInfo.dataSize) {
+                                outRaf.seek(absOffset)
+                                outRaf.write(encoded)
+                                var padRem = (sampleInfo.dataSize - encoded.size.toLong()).toInt()
+                                while (padRem > 0) {
+                                    val chunk = minOf(zeroPad.size, padRem)
+                                    outRaf.write(zeroPad, 0, chunk)
+                                    padRem -= chunk
+                                }
+                                patched = true
+                            }
+                        }
+                    }
+                    preservedCount++
+                }
+
+                if (!patched && customAudio == null && !(volumeBoost.isActive && frameAligned && !isLobbyUiSampleName(sampleInfo.name) && sampleInfo.dataSize > 0L)) {
+                    preservedCount++
+                }
+
+                val progress = 0.08f + 0.88f * ((idx + 1).toFloat() / maxOf(1, totalSamples))
+                if (idx == totalSamples - 1 || idx % 8 == 0) {
+                    onProgress(progress, "原位处理 ${idx + 1}/$totalSamples: ${sampleInfo.name}")
+                }
+            }
+        }
+
+        onProgress(1.0f, "原位等长打包完成（保持文件大小与偏移不变）")
+        return BankRepackResult(
+            outputFile = outputFile,
+            replacedCount = replacedCount,
+            preservedCount = preservedCount,
+            silenceFallbackCount = 0,
+            outputMode = Fsb5Mode.FADPCM
         )
     }
 

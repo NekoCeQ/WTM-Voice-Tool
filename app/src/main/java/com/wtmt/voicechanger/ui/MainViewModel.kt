@@ -1695,9 +1695,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         block.mode.canRebuildToOgg -> {
                             FsbVorbisRebuilder.ensureLoaded(app)
                             val oggBytes = FsbVorbisRebuilder.rebuildOggVorbis(sample, raw).getOrThrow()
-                            val tmp = File(app.cacheDir, "preview_${sample.index}.ogg")
-                            tmp.writeBytes(oggBytes)
-                            null to tmp
+                            val nativeAudio = NativeAudioBridge.decodeOggVorbis(oggBytes)
+                            if (nativeAudio != null) {
+                                nativeAudio to null
+                            } else {
+                                val tmp = File(app.cacheDir, "preview_${sample.index}.ogg")
+                                tmp.writeBytes(oggBytes)
+                                null to tmp
+                            }
                         }
                         else -> error("原槽位为 ${block.mode.label} 编码，暂不支持直接试听；替换自定义音频后可随时试听")
                     }
@@ -1762,12 +1767,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             FsbVorbisRebuilder.ensureLoaded(app)
                             val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
                             val oggBytes = FsbVorbisRebuilder.rebuildOggVorbis(sample, raw).getOrThrow()
-                            val tmpOgg = File(app.cacheDir, "export_vorbis_${System.nanoTime()}.ogg")
-                            try {
-                                tmpOgg.writeBytes(oggBytes)
-                                AudioDecoder.decodeFile(tmpOgg).getOrThrow()
-                            } finally {
-                                tmpOgg.delete()
+                            NativeAudioBridge.decodeOggVorbis(oggBytes) ?: run {
+                                val tmpOgg = File(app.cacheDir, "export_vorbis_${System.nanoTime()}.ogg")
+                                try {
+                                    tmpOgg.writeBytes(oggBytes)
+                                    AudioDecoder.decodeFile(tmpOgg).getOrThrow()
+                                } finally {
+                                    tmpOgg.delete()
+                                }
                             }
                         } else {
                             error("该槽位为 ${block.mode.label} 格式，无法直接导出 WAV")
@@ -2205,12 +2212,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             FsbVorbisRebuilder.ensureLoaded(app)
                             val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
                             val oggBytes = FsbVorbisRebuilder.rebuildOggVorbis(sample, raw).getOrThrow()
-                            val tmpOgg = File(app.cacheDir, "asr_vorbis_${System.nanoTime()}.ogg")
-                            try {
-                                tmpOgg.writeBytes(oggBytes)
-                                AudioDecoder.decodeFile(tmpOgg).getOrThrow()
-                            } finally {
-                                tmpOgg.delete()
+                            NativeAudioBridge.decodeOggVorbis(oggBytes) ?: run {
+                                val tmpOgg = File(app.cacheDir, "asr_vorbis_${System.nanoTime()}.ogg")
+                                try {
+                                    tmpOgg.writeBytes(oggBytes)
+                                    AudioDecoder.decodeFile(tmpOgg).getOrThrow()
+                                } finally {
+                                    tmpOgg.delete()
+                                }
                             }
                         } else {
                             error("该槽位编码（${block.mode.label}）不支持解码转写")

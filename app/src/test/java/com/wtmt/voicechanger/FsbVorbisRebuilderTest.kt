@@ -107,6 +107,11 @@ class FsbVorbisRebuilderTest {
             if ((headerType and 0x04) != 0) {
                 sawEos = true
                 finalGranule = granule
+            } else {
+                assertTrue(
+                    "Intermediate Ogg page $pageIndex must use granule 0 or -1, got $granule",
+                    granule == 0L || granule == -1L
+                )
             }
 
             pos += pageLen

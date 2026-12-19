@@ -1712,6 +1712,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             if (nativeAudio != null) {
                                 nativeAudio to null
                             } else {
+                                AppLogger.w("Studio", "Native Vorbis decode returned null, falling back to MediaPlayer (slot #${sample.index})")
                                 val tmp = File(app.cacheDir, "preview_${sample.index}.ogg")
                                 tmp.writeBytes(oggBytes)
                                 null to tmp

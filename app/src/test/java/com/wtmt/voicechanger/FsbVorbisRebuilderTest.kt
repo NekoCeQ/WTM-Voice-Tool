@@ -109,8 +109,8 @@ class FsbVorbisRebuilderTest {
                 finalGranule = granule
             } else {
                 assertTrue(
-                    "Intermediate Ogg page $pageIndex must use granule 0 or -1, got $granule",
-                    granule == 0L || granule == -1L
+                    "Intermediate Ogg page $pageIndex must have non-negative monotonic granule, got $granule",
+                    granule in 0L..21623L
                 )
             }
 

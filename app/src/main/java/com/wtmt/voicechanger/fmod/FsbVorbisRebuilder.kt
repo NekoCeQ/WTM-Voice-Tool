@@ -189,9 +189,11 @@ object FsbVorbisRebuilder {
                 packetCursor++
             }
             val isLastPage = packetCursor >= totalPackets
-            // Per Ogg Vorbis spec, intermediate pages without an exact decoded sample count must use -1L
-            // so decoders don't chase fabricated linear timestamps across variable block sizes (256 vs 2048).
-            val granule = if (isLastPage) totalSamples else -1L
+            val granule = if (isLastPage) {
+                totalSamples
+            } else {
+                ((packetCursor.toLong() * totalSamples) / totalPackets.toLong()).coerceIn(1L, totalSamples)
+            }
             writeOggPage(
                 out = out,
                 headerType = if (isLastPage) 0x04 else 0x00, // EOS on last page

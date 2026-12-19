@@ -5,6 +5,7 @@ import com.wtmt.voicechanger.fmod.DecodedAudio
 import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.FsbAudioCodec
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
+import com.wtmt.voicechanger.studio.ai.StudioScriptStore
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -29,7 +30,8 @@ data class StudioDraftSummary(
     val blockCountWithChanges: Int,
     val updatedAt: Long,
     val volumeBoost: VolumeBoostPreset,
-    val outputMode: Fsb5Mode
+    val outputMode: Fsb5Mode,
+    val scriptLineCount: Int = 0
 )
 
 data class LoadedStudioDraft(
@@ -87,16 +89,24 @@ class StudioDraftStore(context: Context) {
         }
         val mode = parseOutputMode(obj.optString("outputMode"))
         val boost = parseVolumeBoost(obj.optString("volumeBoost"))
-        if (totalSlots == 0 && !boost.isActive) return null
+        val scriptFile = File(currentDir, "script.json")
+        val scriptLineCount = if (scriptFile.exists()) {
+            StudioScriptStore(scriptFile).load().totalLineCount()
+        } else 0
+        if (totalSlots == 0 && !boost.isActive && scriptLineCount == 0) return null
         return StudioDraftSummary(
             draftId = obj.optString("draftId"),
             sourceFileName = obj.optString("sourceFileName").ifBlank { "未命名 Bank" },
             targetBankRelativePath = obj.optString("targetBankRelativePath"),
             replacedCount = totalSlots,
             blockCountWithChanges = activeBlocks,
-            updatedAt = obj.optLong("updatedAt", manifestFile.lastModified()),
+            updatedAt = maxOf(
+                obj.optLong("updatedAt", manifestFile.lastModified()),
+                if (scriptFile.exists()) scriptFile.lastModified() else 0L
+            ),
             volumeBoost = boost,
-            outputMode = mode
+            outputMode = mode,
+            scriptLineCount = scriptLineCount
         )
     }
 

@@ -219,6 +219,10 @@ class MainActivity : ComponentActivity() {
         uri?.let { viewModel.batchReplaceStudioFromFolder(it) }
     }
 
+    private val aiScriptImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.importAiScriptJson(it) }
+    }
+
     private val safTreeLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         res.data?.data?.let { treeUri ->
             viewModel.onSafTreeGranted(treeUri)
@@ -268,6 +272,7 @@ class MainActivity : ComponentActivity() {
                 val isScanning by viewModel.isScanningGameDir.collectAsStateWithLifecycle()
                 val pcSession by viewModel.pcSession.collectAsStateWithLifecycle()
                 val studioState by viewModel.studioState.collectAsStateWithLifecycle()
+                val aiVoiceState by viewModel.aiVoiceState.collectAsStateWithLifecycle()
                 val busyTask by viewModel.busyTask.collectAsStateWithLifecycle()
                 val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                 val logStats by viewModel.logStats.collectAsStateWithLifecycle()
@@ -436,6 +441,7 @@ class MainActivity : ComponentActivity() {
 
                                                     WorkshopSubTab.STUDIO -> VoiceStudioScreen(
                                                         studioState = studioState,
+                                                        aiVoiceState = aiVoiceState,
                                                         gameFiles = gameFiles,
                                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                                         onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
@@ -456,7 +462,19 @@ class MainActivity : ComponentActivity() {
                                                         onCloseBank = { viewModel.closeStudioBank() },
                                                         onResumeDraft = { viewModel.resumeStudioDraft() },
                                                         onDiscardDraft = { viewModel.discardStudioDraft() },
-                                                        onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) }
+                                                        onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) },
+                                                        onAiSfxBlockedNotice = { viewModel.notifyAiSfxBankBlocked() },
+                                                        onAcceptAiCompliance = { viewModel.acceptAiCompliance() },
+                                                        onSaveAiConfig = { viewModel.saveAiConfig(it) },
+                                                        onAiPersonaChange = { viewModel.updateAiPersona(it) },
+                                                        onUpdateAiSlotScript = { idx, name, trigger, line ->
+                                                            viewModel.updateAiSlotScript(idx, name, trigger, line)
+                                                        },
+                                                        onGenerateAiAll = { onlyEmpty -> viewModel.generateAiScriptAll(onlyEmpty) },
+                                                        onGenerateAiSingle = { viewModel.generateAiScriptSingle(it) },
+                                                        onTranscribeAiSlot = { viewModel.transcribeStudioSlotForAi(it) },
+                                                        onImportAiScript = { aiScriptImportLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                                                        onExportAiScript = { viewModel.exportAiScriptJson() }
                                                     )
                                                 }
                                             }

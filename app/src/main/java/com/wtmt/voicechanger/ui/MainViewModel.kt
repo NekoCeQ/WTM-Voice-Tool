@@ -50,6 +50,13 @@ import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.studio.ReplacedSlotAudio
 import com.wtmt.voicechanger.studio.StudioDraftStore
 import com.wtmt.voicechanger.studio.StudioDraftSummary
+import com.wtmt.voicechanger.studio.ai.AiSlotPromptItem
+import com.wtmt.voicechanger.studio.ai.AiVoiceClient
+import com.wtmt.voicechanger.studio.ai.AiVoiceConfig
+import com.wtmt.voicechanger.studio.ai.AiVoiceConfigStore
+import com.wtmt.voicechanger.studio.ai.ScriptSlotEntry
+import com.wtmt.voicechanger.studio.ai.StudioScriptData
+import com.wtmt.voicechanger.studio.ai.StudioScriptStore
 import com.wtmt.voicechanger.update.AppReleaseInfo
 import com.wtmt.voicechanger.update.UpdateCheckOutcome
 import com.wtmt.voicechanger.update.UpdateChecker
@@ -57,6 +64,7 @@ import com.wtmt.voicechanger.util.AppLogger
 import com.wtmt.voicechanger.util.DiagnosticLogStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -67,6 +75,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -135,7 +144,18 @@ data class StudioState(
             return targetName in PreloadedBankGuard.PRELOADED_BANK_NAMES ||
                 srcName in PreloadedBankGuard.PRELOADED_BANK_NAMES
         }
+
+    val isSfxBank: Boolean
+        get() = AiVoiceClient.isSfxBankName(targetBankRelativePath) ||
+            AiVoiceClient.isSfxBankName(sourceFileName.ifBlank { sourceFile?.name.orEmpty() })
 }
+
+data class AiVoiceUiState(
+    val config: AiVoiceConfig = AiVoiceConfig(),
+    val script: StudioScriptData = StudioScriptData(),
+    val isGenerating: Boolean = false,
+    val busySlotIndex: Int? = null
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -146,6 +166,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val pcAdapter = app.pcVoicePackAdapter
     private val previewPlayer = AudioPreviewPlayer()
     private val studioDraftStore = StudioDraftStore(app)
+    private val aiConfigStore = AiVoiceConfigStore(app)
+    private val aiScriptStore = StudioScriptStore(app)
 
     val config: StateFlow<AppConfig> = configStore.config
     val storageOverview: StateFlow<StorageOverview> = storageManager.overview
@@ -178,19 +200,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _studioState = MutableStateFlow(StudioState())
     val studioState: StateFlow<StudioState> = _studioState.asStateFlow()
 
+    private val _aiVoiceState = MutableStateFlow(AiVoiceUiState())
+    val aiVoiceState: StateFlow<AiVoiceUiState> = _aiVoiceState.asStateFlow()
+
     private val _busyTask = MutableStateFlow<BusyTask?>(null)
     val busyTask: StateFlow<BusyTask?> = _busyTask.asStateFlow()
 
     @Volatile
     private var activeCancelFlag: AtomicBoolean? = null
     private var activeCancellableJob: Job? = null
+    @Volatile
+    private var activeAiConnection: HttpURLConnection? = null
+    private var scriptSaveJob: Job? = null
 
     fun cancelCurrentTask() {
         activeCancelFlag?.set(true)
+        val connToAbort = activeAiConnection
+        activeAiConnection = null
+        if (connToAbort != null) {
+            Thread { runCatching { connToAbort.disconnect() } }.start()
+        }
         activeCancellableJob?.cancel()
         activeCancelFlag = null
         activeCancellableJob = null
         _busyTask.value = null
+        _aiVoiceState.value = _aiVoiceState.value.copy(isGenerating = false, busySlotIndex = null)
         toast("已终止当前任务")
     }
 
@@ -215,6 +249,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshStorageAndGameDir()
             refreshLogStats()
             refreshStudioDraftSummary()
+            val (aiCfg, aiScript) = withContext(Dispatchers.IO) {
+                aiConfigStore.load() to aiScriptStore.load()
+            }
+            _aiVoiceState.value = _aiVoiceState.value.copy(config = aiCfg, script = aiScript)
         }
         if (configStore.current.autoCheckUpdates) {
             checkForUpdates(manual = false)
@@ -1314,6 +1352,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!info.isValidFmodFile || info.fsb5Blocks.isEmpty()) {
                         return@runCatching Triple(info, null as File?, null as Pair<Fsb5Mode, StudioDraftSummary?>?)
                     }
+                    scriptSaveJob?.cancel()
                     val preloaded = isPreloadedBankName(targetRelPath, file.name)
                     val defaultOutMode = if (preloaded) {
                         Fsb5Mode.FADPCM
@@ -1353,6 +1392,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     searchQuery = "",
                     draftSummary = summary
                 )
+                _aiVoiceState.value = _aiVoiceState.value.copy(script = StudioScriptData())
             }.onFailure { e ->
                 toast("解析失败: ${e.message}")
             }
@@ -1360,6 +1400,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resumeStudioDraft() {
+        scriptSaveJob?.cancel()
         previewPlayer.stop()
         viewModelScope.launch {
             _busyTask.value = BusyTask("恢复工坊草稿", "正在读取本地草稿与 Bank 结构...")
@@ -1369,11 +1410,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     FsbVorbisRebuilder.ensureLoaded(app)
                     val info = FmodBankParser.parse(draft.sourceFile).getOrThrow()
                     val summary = studioDraftStore.loadSummary()
-                    Triple(draft, info, summary)
+                    val script = aiScriptStore.load()
+                    Triple(draft, info, summary to script)
                 }
             }
             _busyTask.value = null
-            res.onSuccess { (draft, info, summary) ->
+            res.onSuccess { (draft, info, summaryAndScript) ->
+                val (summary, script) = summaryAndScript
                 val safeBlockIdx = draft.selectedBlockIndex.coerceIn(0, (info.fsb5Blocks.size - 1).coerceAtLeast(0))
                 val preloaded = isPreloadedBankName(draft.targetBankRelativePath, draft.sourceFileName)
                 val safeMode = if (preloaded) Fsb5Mode.FADPCM else draft.outputMode
@@ -1390,6 +1433,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     searchQuery = "",
                     draftSummary = summary
                 )
+                _aiVoiceState.value = _aiVoiceState.value.copy(script = script)
                 toast("已恢复草稿「${draft.sourceFileName}」（共 ${draft.replacementsByBlock.values.sumOf { it.size }} 条替换记录）")
             }.onFailure { e ->
                 toast("恢复草稿失败: ${e.message}")
@@ -1398,10 +1442,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun discardStudioDraft() {
+        scriptSaveJob?.cancel()
         previewPlayer.stop()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { studioDraftStore.deleteDraft() }
             _studioState.value = StudioState()
+            _aiVoiceState.value = _aiVoiceState.value.copy(script = StudioScriptData())
             toast("已丢弃工坊草稿")
         }
     }
@@ -1457,7 +1503,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeStudioBank() {
         previewPlayer.stop()
-        val hadChanges = _studioState.value.totalReplacedAcrossBlocks > 0 || _studioState.value.volumeBoost.isActive
+        val hadChanges = _studioState.value.totalReplacedAcrossBlocks > 0 ||
+            _studioState.value.volumeBoost.isActive ||
+            _aiVoiceState.value.script.totalLineCount() > 0
         _studioState.value = StudioState(draftSummary = _studioState.value.draftSummary)
         refreshStudioDraftSummary()
         if (hadChanges) {
@@ -1854,6 +1902,413 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (e !is CancellationException) {
                     toast("重打包失败: ${e.message}")
                 }
+            }
+        }
+    }
+
+    fun notifyAiSfxBankBlocked() {
+        toast("AI 声音克隆仅适用于车组语音包")
+    }
+
+    fun acceptAiCompliance() {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                aiConfigStore.update { it.copy(complianceAccepted = true) }
+            }
+            _aiVoiceState.value = _aiVoiceState.value.copy(config = updated)
+        }
+    }
+
+    fun saveAiConfig(newConfig: AiVoiceConfig) {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                aiConfigStore.save(newConfig.copy(complianceAccepted = _aiVoiceState.value.config.complianceAccepted))
+            }
+            _aiVoiceState.value = _aiVoiceState.value.copy(config = saved)
+            toast("AI API 配置已保存到本机私有目录")
+        }
+    }
+
+    fun updateAiPersona(persona: String) {
+        val next = _aiVoiceState.value.script.copy(personaPrompt = persona)
+        _aiVoiceState.value = _aiVoiceState.value.copy(script = next)
+        scheduleScriptSave(next)
+    }
+
+    fun updateAiSlotScript(
+        slotIndex: Int,
+        slotName: String,
+        triggerHint: String,
+        lineText: String
+    ) {
+        val blockIdx = _studioState.value.selectedBlockIndex
+        val current = _aiVoiceState.value.script
+        val blocksMut = current.blocks.mapValues { it.value.toMutableMap() }.toMutableMap()
+        val slotMap = blocksMut.getOrPut(blockIdx) { linkedMapOf() }
+        val prev = slotMap[slotIndex]
+        slotMap[slotIndex] = ScriptSlotEntry(
+            slotIndex = slotIndex,
+            slotName = slotName,
+            triggerHint = triggerHint,
+            lineText = lineText,
+            synthesizedText = prev?.synthesizedText.orEmpty(),
+            lastError = ""
+        )
+        val next = current.copy(blocks = blocksMut.mapValues { it.value.toMap() })
+        _aiVoiceState.value = _aiVoiceState.value.copy(script = next)
+        scheduleScriptSave(next)
+    }
+
+    private fun scheduleScriptSave(data: StudioScriptData) {
+        scriptSaveJob?.cancel()
+        scriptSaveJob = viewModelScope.launch {
+            delay(300L)
+            val summary = withContext(Dispatchers.IO) {
+                aiScriptStore.save(data)
+                studioDraftStore.loadSummary()
+            }
+            _studioState.value = _studioState.value.copy(draftSummary = summary)
+        }
+    }
+
+    fun generateAiScriptAll(onlyEmpty: Boolean) {
+        scriptSaveJob?.cancel()
+        val studio = _studioState.value
+        val block = studio.activeBlock ?: return
+        if (studio.isSfxBank) {
+            toast("AI 声音克隆仅适用于车组语音包")
+            return
+        }
+        val aiCfg = _aiVoiceState.value.config
+        if (!aiCfg.hasLlmKey) {
+            toast("请先填写 API Key")
+            return
+        }
+        val blockIdx = studio.selectedBlockIndex
+        val currentScript = _aiVoiceState.value.script
+        val existingBlock = currentScript.blockEntries(blockIdx)
+        val targets = block.samples.filter { s ->
+            !onlyEmpty || existingBlock[s.index]?.lineText.isNullOrBlank()
+        }.map { s ->
+            AiSlotPromptItem(
+                index = s.index,
+                name = s.name,
+                durationSec = s.durationSec,
+                triggerHint = existingBlock[s.index]?.triggerHint.orEmpty()
+            )
+        }
+        if (targets.isEmpty()) {
+            toast("当前数据块没有需要生成的空白槽位")
+            return
+        }
+
+        val batches = AiVoiceClient.groupSlotsByPrefix(targets, AiVoiceClient.DEFAULT_BATCH_SIZE)
+        val cancelFlag = AtomicBoolean(false)
+        activeCancelFlag = cancelFlag
+        _aiVoiceState.value = _aiVoiceState.value.copy(isGenerating = true)
+
+        activeCancellableJob = viewModelScope.launch {
+            _busyTask.value = BusyTask("AI 编写剧本", "准备分批生成（共 ${batches.size} 批）...", 0f, cancellable = true)
+            var updatedScript = currentScript
+            var successSlots = 0
+            var failedBatches = 0
+            var firstError = ""
+
+            for ((bIdx, batch) in batches.withIndex()) {
+                if (cancelFlag.get()) break
+                val progress = bIdx.toFloat() / batches.size.coerceAtLeast(1)
+                _busyTask.value = BusyTask(
+                    title = "AI 编写剧本",
+                    message = "正在生成第 ${bIdx + 1}/${batches.size} 批（${batch.size} 条）...",
+                    progress = progress,
+                    cancellable = true
+                )
+                val res = withContext(Dispatchers.IO) {
+                    AiVoiceClient.generateLinesBatch(
+                        config = aiCfg,
+                        personaPrompt = updatedScript.personaPrompt,
+                        slots = batch,
+                        onConnectionCreated = { activeAiConnection = it }
+                    ).also {
+                        activeAiConnection = null
+                    }
+                }
+                if (cancelFlag.get()) break
+
+                res.onSuccess { lines ->
+                    val nameByIdx = batch.associate { it.index to it.name }
+                    val blocksMut = updatedScript.blocks.mapValues { it.value.toMutableMap() }.toMutableMap()
+                    val slotMap = blocksMut.getOrPut(blockIdx) { linkedMapOf() }
+                    lines.forEach { line ->
+                        if (line.index in nameByIdx) {
+                            val prev = slotMap[line.index]
+                            slotMap[line.index] = ScriptSlotEntry(
+                                slotIndex = line.index,
+                                slotName = nameByIdx[line.index].orEmpty(),
+                                triggerHint = line.trigger.ifBlank { prev?.triggerHint.orEmpty() },
+                                lineText = line.text.ifBlank { prev?.lineText.orEmpty() },
+                                synthesizedText = prev?.synthesizedText.orEmpty(),
+                                lastError = ""
+                            )
+                            successSlots++
+                        }
+                    }
+                    updatedScript = withContext(Dispatchers.IO) {
+                        aiScriptStore.save(updatedScript.copy(blocks = blocksMut.mapValues { it.value.toMap() }))
+                    }
+                    _aiVoiceState.value = _aiVoiceState.value.copy(script = updatedScript)
+                }.onFailure { e ->
+                    failedBatches++
+                    val errText = AiVoiceClient.redactSecrets(
+                        e.message ?: "生成失败",
+                        listOf(aiCfg.apiKey, aiCfg.ttsApiKey)
+                    )
+                    if (firstError.isEmpty()) firstError = errText
+                    val blocksMut = updatedScript.blocks.mapValues { it.value.toMutableMap() }.toMutableMap()
+                    val slotMap = blocksMut.getOrPut(blockIdx) { linkedMapOf() }
+                    batch.forEach { item ->
+                        val prev = slotMap[item.index]
+                        slotMap[item.index] = ScriptSlotEntry(
+                            slotIndex = item.index,
+                            slotName = item.name,
+                            triggerHint = prev?.triggerHint.orEmpty(),
+                            lineText = prev?.lineText.orEmpty(),
+                            synthesizedText = prev?.synthesizedText.orEmpty(),
+                            lastError = errText
+                        )
+                    }
+                    updatedScript = withContext(Dispatchers.IO) {
+                        aiScriptStore.save(updatedScript.copy(blocks = blocksMut.mapValues { it.value.toMap() }))
+                    }
+                    _aiVoiceState.value = _aiVoiceState.value.copy(script = updatedScript)
+                }
+            }
+
+            activeAiConnection = null
+            if (activeCancelFlag === cancelFlag) {
+                activeCancelFlag = null
+                activeCancellableJob = null
+                _busyTask.value = null
+            }
+            _aiVoiceState.value = _aiVoiceState.value.copy(isGenerating = false, busySlotIndex = null)
+            if (!cancelFlag.get()) {
+                when {
+                    failedBatches == 0 -> toast("AI 剧本生成完成，已写入 $successSlots 条台词")
+                    successSlots > 0 -> toast("已生成 $successSlots 条，$failedBatches 批失败：$firstError")
+                    else -> toast("AI 生成失败：$firstError")
+                }
+            }
+        }
+    }
+
+    fun generateAiScriptSingle(sample: Fsb5SampleInfo) {
+        scriptSaveJob?.cancel()
+        val studio = _studioState.value
+        val aiCfg = _aiVoiceState.value.config
+        if (!aiCfg.hasLlmKey) {
+            toast("请先填写 API Key")
+            return
+        }
+        val blockIdx = studio.selectedBlockIndex
+        val currentScript = _aiVoiceState.value.script
+        val prevEntry = currentScript.blockEntries(blockIdx)[sample.index]
+        _aiVoiceState.value = _aiVoiceState.value.copy(busySlotIndex = sample.index)
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                AiVoiceClient.generateLinesBatch(
+                    config = aiCfg,
+                    personaPrompt = currentScript.personaPrompt,
+                    slots = listOf(
+                        AiSlotPromptItem(
+                            index = sample.index,
+                            name = sample.name,
+                            durationSec = sample.durationSec,
+                            triggerHint = prevEntry?.triggerHint.orEmpty()
+                        )
+                    ),
+                    onConnectionCreated = { activeAiConnection = it }
+                ).also { activeAiConnection = null }
+            }
+            res.onSuccess { lines ->
+                val hit = lines.firstOrNull { it.index == sample.index } ?: lines.firstOrNull()
+                if (hit != null) {
+                    val blocksMut = _aiVoiceState.value.script.blocks.mapValues { it.value.toMutableMap() }.toMutableMap()
+                    val slotMap = blocksMut.getOrPut(blockIdx) { linkedMapOf() }
+                    slotMap[sample.index] = ScriptSlotEntry(
+                        slotIndex = sample.index,
+                        slotName = sample.name,
+                        triggerHint = hit.trigger.ifBlank { prevEntry?.triggerHint.orEmpty() },
+                        lineText = hit.text.ifBlank { prevEntry?.lineText.orEmpty() },
+                        synthesizedText = prevEntry?.synthesizedText.orEmpty(),
+                        lastError = ""
+                    )
+                    val saved = withContext(Dispatchers.IO) {
+                        aiScriptStore.save(_aiVoiceState.value.script.copy(blocks = blocksMut.mapValues { it.value.toMap() }))
+                    }
+                    _aiVoiceState.value = _aiVoiceState.value.copy(script = saved, busySlotIndex = null)
+                    toast("已更新槽位 #${sample.index + 1} 台词")
+                } else {
+                    _aiVoiceState.value = _aiVoiceState.value.copy(busySlotIndex = null)
+                    toast("AI 未返回该槽位内容")
+                }
+            }.onFailure { e ->
+                val errText = AiVoiceClient.redactSecrets(
+                    e.message ?: "生成失败",
+                    listOf(aiCfg.apiKey, aiCfg.ttsApiKey)
+                )
+                val blocksMut = _aiVoiceState.value.script.blocks.mapValues { it.value.toMutableMap() }.toMutableMap()
+                val slotMap = blocksMut.getOrPut(blockIdx) { linkedMapOf() }
+                slotMap[sample.index] = ScriptSlotEntry(
+                    slotIndex = sample.index,
+                    slotName = sample.name,
+                    triggerHint = prevEntry?.triggerHint.orEmpty(),
+                    lineText = prevEntry?.lineText.orEmpty(),
+                    synthesizedText = prevEntry?.synthesizedText.orEmpty(),
+                    lastError = errText
+                )
+                val saved = withContext(Dispatchers.IO) {
+                    aiScriptStore.save(_aiVoiceState.value.script.copy(blocks = blocksMut.mapValues { it.value.toMap() }))
+                }
+                _aiVoiceState.value = _aiVoiceState.value.copy(script = saved, busySlotIndex = null)
+                toast("生成失败：$errText")
+            }
+        }
+    }
+
+    fun transcribeStudioSlotForAi(sample: Fsb5SampleInfo) {
+        scriptSaveJob?.cancel()
+        val studio = _studioState.value
+        val srcFile = studio.sourceFile ?: return
+        val block = studio.activeBlock ?: return
+        val aiCfg = _aiVoiceState.value.config
+        if (!aiCfg.hasLlmKey) {
+            toast("请先填写 API Key")
+            return
+        }
+        val blockIdx = studio.selectedBlockIndex
+        val prevEntry = _aiVoiceState.value.script.blockEntries(blockIdx)[sample.index]
+        _aiVoiceState.value = _aiVoiceState.value.copy(busySlotIndex = sample.index)
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    var tmpWav: File? = null
+                    try {
+                        val audio = if (block.mode.canDecodeToPcm) {
+                            val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
+                            val pcm = FsbAudioCodec.decodeToPcm16(
+                                raw, block.mode, sample.channels, sample.numSamples.toInt()
+                            ).getOrThrow()
+                            DecodedAudio(pcm, sample.sampleRate, sample.channels)
+                        } else if (block.mode.canRebuildToOgg) {
+                            FsbVorbisRebuilder.ensureLoaded(app)
+                            val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
+                            val oggBytes = FsbVorbisRebuilder.rebuildOggVorbis(sample, raw).getOrThrow()
+                            val tmpOgg = File(app.cacheDir, "asr_vorbis_${System.nanoTime()}.ogg")
+                            try {
+                                tmpOgg.writeBytes(oggBytes)
+                                AudioDecoder.decodeFile(tmpOgg).getOrThrow()
+                            } finally {
+                                tmpOgg.delete()
+                            }
+                        } else {
+                            error("该槽位编码（${block.mode.label}）不支持解码转写")
+                        }
+                        tmpWav = File(app.cacheDir, "asr_${sample.index}_${System.nanoTime()}.wav")
+                        FsbAudioCodec.writeWavFile(audio.pcm, audio.sampleRate, audio.channels, tmpWav)
+                        AiVoiceClient.transcribeAudioFile(
+                            config = aiCfg,
+                            audioFile = tmpWav,
+                            onConnectionCreated = { activeAiConnection = it }
+                        ).getOrThrow()
+                    } finally {
+                        activeAiConnection = null
+                        tmpWav?.delete()
+                    }
+                }
+            }
+            res.onSuccess { text ->
+                val blocksMut = _aiVoiceState.value.script.blocks.mapValues { it.value.toMutableMap() }.toMutableMap()
+                val slotMap = blocksMut.getOrPut(blockIdx) { linkedMapOf() }
+                slotMap[sample.index] = ScriptSlotEntry(
+                    slotIndex = sample.index,
+                    slotName = sample.name,
+                    triggerHint = text,
+                    lineText = prevEntry?.lineText.orEmpty(),
+                    synthesizedText = prevEntry?.synthesizedText.orEmpty(),
+                    lastError = ""
+                )
+                val saved = withContext(Dispatchers.IO) {
+                    aiScriptStore.save(_aiVoiceState.value.script.copy(blocks = blocksMut.mapValues { it.value.toMap() }))
+                }
+                _aiVoiceState.value = _aiVoiceState.value.copy(script = saved, busySlotIndex = null)
+                toast("已识别原台词并回填触发说明")
+            }.onFailure { e ->
+                val errText = AiVoiceClient.redactSecrets(
+                    e.message ?: "识别失败",
+                    listOf(aiCfg.apiKey, aiCfg.ttsApiKey)
+                )
+                val blocksMut = _aiVoiceState.value.script.blocks.mapValues { it.value.toMutableMap() }.toMutableMap()
+                val slotMap = blocksMut.getOrPut(blockIdx) { linkedMapOf() }
+                slotMap[sample.index] = ScriptSlotEntry(
+                    slotIndex = sample.index,
+                    slotName = sample.name,
+                    triggerHint = prevEntry?.triggerHint.orEmpty(),
+                    lineText = prevEntry?.lineText.orEmpty(),
+                    synthesizedText = prevEntry?.synthesizedText.orEmpty(),
+                    lastError = errText
+                )
+                val saved = withContext(Dispatchers.IO) {
+                    aiScriptStore.save(_aiVoiceState.value.script.copy(blocks = blocksMut.mapValues { it.value.toMap() }))
+                }
+                _aiVoiceState.value = _aiVoiceState.value.copy(script = saved, busySlotIndex = null)
+                toast("语音识别失败：$errText")
+            }
+        }
+    }
+
+    fun importAiScriptJson(uri: Uri) {
+        scriptSaveJob?.cancel()
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("无法读取所选剧本文件")
+                    val merged = aiScriptStore.importJson(raw, _aiVoiceState.value.script).getOrThrow()
+                    aiScriptStore.save(merged)
+                }
+            }
+            res.onSuccess { merged ->
+                _aiVoiceState.value = _aiVoiceState.value.copy(script = merged)
+                toast("已导入剧本，当前共 ${merged.totalLineCount()} 条待配音台词")
+            }.onFailure { e ->
+                toast("导入剧本失败：${e.message}")
+            }
+        }
+    }
+
+    fun exportAiScriptJson() {
+        val studio = _studioState.value
+        val script = _aiVoiceState.value.script
+        val srcName = studio.sourceFileName.ifBlank { studio.bankInfo?.fileName ?: "studio_script" }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val jsonText = aiScriptStore.exportJson(script, srcName)
+                    val safeBase = srcName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                    val outFile = File(File(app.filesDir, "exports"), "${safeBase}_script.json")
+                    outFile.parentFile?.mkdirs()
+                    outFile.writeText(jsonText, Charsets.UTF_8)
+                    outFile
+                }
+            }
+            res.onSuccess { file ->
+                _shareFileEvent.tryEmit(file to "application/json")
+                toast("已导出纯剧本 JSON（不含 API Key）")
+            }.onFailure { e ->
+                toast("导出剧本失败：${e.message}")
             }
         }
     }

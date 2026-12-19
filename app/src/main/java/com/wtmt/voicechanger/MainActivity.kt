@@ -318,14 +318,13 @@ class MainActivity : ComponentActivity() {
                 val topBarHeightPx = with(density) { topBarHeightDp.toPx() }
                 var topBarOffsetPx by remember { mutableFloatStateOf(0f) }
 
-                LaunchedEffect(selectedTab) {
+                LaunchedEffect(selectedTab, workshopSubTab) {
                     topBarOffsetPx = 0f
                 }
 
-                val topBarScrollConnection = remember(topBarHeightPx, selectedTab) {
+                val topBarScrollConnection = remember(topBarHeightPx) {
                     object : NestedScrollConnection {
                         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                            if (selectedTab == AppTab.WORKSHOP) return Offset.Zero
                             val newOffset = (topBarOffsetPx + available.y).coerceIn(-topBarHeightPx, 0f)
                             topBarOffsetPx = newOffset
                             return Offset.Zero
@@ -410,11 +409,14 @@ class MainActivity : ComponentActivity() {
                                         }
                                     )
 
-                                    AppTab.WORKSHOP -> Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(top = topContentInset, bottom = bottomContentInset)
-                                    ) {
+                                    AppTab.WORKSHOP -> {
+                                        val workshopTopPadding = (topContentInset + with(density) { topBarOffsetPx.toDp() })
+                                            .coerceAtLeast(statusBarTop + 4.dp)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(top = workshopTopPadding, bottom = bottomContentInset)
+                                        ) {
                                         ObsidianSegmentedBar(
                                             items = WorkshopSubTab.entries,
                                             selected = workshopSubTab,
@@ -500,6 +502,7 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                             }
+                                        }
                                         }
                                     }
 

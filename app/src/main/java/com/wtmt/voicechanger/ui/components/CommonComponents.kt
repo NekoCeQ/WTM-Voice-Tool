@@ -23,10 +23,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +47,7 @@ import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -63,8 +69,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.data.PackContentCategory
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.wtmt.voicechanger.ui.BusyTask
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
@@ -897,6 +906,60 @@ fun EmptyStateCard(
                         Text(actionLabel, style = MaterialTheme.typography.labelLarge)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun NonDraggableBottomSheetDialog(
+    onDismissRequest: () -> Unit,
+    heightFraction: Float = 0.82f,
+    content: @Composable () -> Unit
+) {
+    // Capture the host Activity's true navigation bar height before entering the separate Dialog window.
+    val hostNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * heightFraction).dp
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { w ->
+                w.setGravity(android.view.Gravity.BOTTOM)
+                w.setLayout(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                w.setBackgroundDrawableResource(android.R.color.transparent)
+                w.setDimAmount(0.56f)
+            }
+        }
+        val dialogNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val effectiveBottomInset = if (hostNavBarBottom >= dialogNavBarBottom) {
+            hostNavBarBottom
+        } else {
+            dialogNavBarBottom
+        }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .heightIn(max = maxSheetHeight),
+            color = WtmColors.SurfaceElevated,
+            shape = ObsidianShapes.SheetTop,
+            tonalElevation = 6.dp
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = effectiveBottomInset)
+            ) {
+                content()
             }
         }
     }

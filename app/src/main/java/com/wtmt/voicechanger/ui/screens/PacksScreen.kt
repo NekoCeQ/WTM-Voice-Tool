@@ -125,6 +125,7 @@ import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.SmartZipPrompt
 import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
 import com.wtmt.voicechanger.ui.components.EmptyStateCard
+import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
@@ -2771,59 +2772,6 @@ private fun FirstLaunchStepLine(
                 lineHeight = 17.sp,
                 color = WtmColors.TextSecondary
             )
-        }
-    }
-}
-
-@Composable
-private fun NonDraggableBottomSheetDialog(
-    onDismissRequest: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    // Capture the host Activity's true navigation bar height before entering the separate Dialog window.
-    val hostNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            dialogWindow?.let { w ->
-                w.setGravity(android.view.Gravity.BOTTOM)
-                w.setLayout(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-                w.setBackgroundDrawableResource(android.R.color.transparent)
-                w.setDimAmount(0.56f)
-            }
-        }
-        val dialogNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val effectiveBottomInset = if (hostNavBarBottom >= dialogNavBarBottom) {
-            hostNavBarBottom
-        } else {
-            dialogNavBarBottom
-        }
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .heightIn(max = maxSheetHeight),
-            color = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.SheetTop,
-            tonalElevation = 6.dp
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = effectiveBottomInset)
-            ) {
-                content()
-            }
         }
     }
 }

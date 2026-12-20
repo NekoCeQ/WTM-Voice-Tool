@@ -49,15 +49,16 @@
 | :--- | :--- | :--- |
 | **Root** | Magisk / KernelSU / APatch 设备 | 基于 `libsu 6.0.0` + `FLAG_MOUNT_MASTER`，原子替换并自动修复文件权限与 SELinux 上下文 |
 | **Shizuku** | 免 Root（已安装 Shizuku） | 自定义 `UserService`（AIDL）+ `ParcelFileDescriptor` 流式传输，超时自动降级 Shizuku 原生流式直连 |
-| **内置无线 ADB** | 免 Root（无需安装 Shizuku，Android 11+） | 基于 `libadb-android` 通知栏无线配对，激活后拉起独立离线保活守护进程，可关闭无线调试与 Wi-Fi 离线使用 |
-| **SAF** | 支持授权 `Android/data` 的系统 | 基于 `DocumentFile` 树形 URI 读写 |
+| **内置无线 ADB** | 免 Root（无需安装 Shizuku，Android 11+） | 基于 `libadb-android` 通知栏无线配对，激活后拉起独立离线保活守护进程，断 Wi-Fi 切流量通常不受影响（Android 14+ / HyperOS / ColorOS / OriginOS 请保持系统无线调试开关开启） |
+| **SAF** | Android 12 及以下支持授权 `Android/data` 的系统（Android 13+ 已锁定） | 基于 `DocumentFile` 树形 URI 读写 |
 
 ### 3. 语音包管理与智能导入分流
 
 - 支持导入 **`.zip` 压缩包**、**单个/多个 `.bank` 文件** 或 **整个文件夹**，自动剥离 `sound/mod/` 等冗余层级并内置 Zip Slip 安全防护。
-- **智能端游识别**：导入 `.zip` 时自动扫描包内特征（如 `sound/mod/`、`config.blk`、端游命名规则），识别为 PC 端游包时自动弹出底部抽屉一键引导至「PC 适配」。
+- **双槽叠加**：支持语音包与纯音效包（如炮声/引擎音效）同时选中叠加生效，互不覆盖。
+- **智能端游识别与预加载偏移校验**：导入时自动扫描包内特征（如 `sound/mod/`、`config.blk`、端游命名规则）并检测 `mobile_base.assets.bank` / `mobile.assets.bank` 的预加载偏移一致性，命中 PC 端游包或旧版非原位适配包时自动从底部弹出引导至「PC 适配」。
 - **原版保险箱与防混包切换**：首次替换自动校验 SHA-256 并备份原版；切换不同语音包时自动清理上一套包的残留文件，随时支持一键完整还原原版。
-- **语音包音量增强**：部分社区或端游语音包在游戏内将车组语音调至 100% 后外放或佩戴耳机仍偏小，可在语音包菜单（以及 PC 适配、自制工坊）中一键使用**智能响度均衡**或 **+3 / +6 / +9 / +12 dB** 增益并防止破音，支持另存为新语音包或覆盖当前包。
+- **语音包音量增强**：部分社区或端游语音包在游戏内将车组语音调至 100% 后外放或佩戴耳机仍偏小，可在语音包菜单（以及 PC 适配、自制工坊）中一键使用**智能响度均衡**或 **+3 / +6 / +9 / +12 / +15 / +18 / +21 dB** 增益并防止破音，支持另存为新语音包或覆盖当前包。
 - **独立游戏文件浏览器**：按「全部 / 仅 `.bank` / 已替换 / 原版」筛选查看手机 `/files/sound/` 目录实时状态，支持单文件提取分享或直接送入自制工坊。
 
 ### 4. PC 端游语音包无损音轨移植
@@ -72,7 +73,8 @@
 - 直接从手机游戏目录或本地存储加载任意 `.bank` / `.assets.bank` / `.fsb` 作为模板。
 - 纯 Kotlin 解析 `RIFF/FEV` 容器、`SNDH` 偏移表、`SND ` 数据块及所有 `FSB5` 子音频槽位（名称、采样率、声道、编码与时长）。
 - 内置 `MediaCodec` 通用音频解码器（支持导入 `.mp3` / `.wav` / `.ogg` / `.m4a` / `.flac` / `.aac`）与纯 Kotlin **FADPCM / PCM16 / IMA-ADPCM** 编解码器。
-- 支持单条试听（内置 **FSB5 Vorbis → Ogg 实时码本重建**，原版 Vorbis 语音可直接播放）、导出 WAV、单条替换或**按文件名批量匹配文件夹替换**，重打包可选 **FADPCM（4:1 压缩，手游推荐）** 或 **PCM16（无损高兼容）**，未替换的 Vorbis/FADPCM/PCM 槽位均可自动解码保留原声。
+- 支持单条试听（内置 **FSB5 Vorbis → Ogg 实时码本重建** 与原生 `stb_vorbis` 直出解码，原版 Vorbis 语音可直接流畅播放）、导出 WAV、单条替换或**按文件名批量匹配文件夹替换**，重打包可选 **FADPCM（4:1 压缩，手游推荐）** 或 **PCM16（无损高兼容）**，未替换的 Vorbis/FADPCM/PCM 槽位均可自动解码保留原声。
+- **草稿自动落盘与预加载防爆音保护**：编辑进度自动持久化到本地私有目录（切后台/重启可恢复，切换多个 FSB 数据块不再丢失已改记录）；编辑 `mobile_base.assets.bank` / `mobile.assets.bank` 时自动启用原位等长替换并锁定 `FADPCM`，保持文件大小与全部偏移不变，避免大厅与空战爆音。
 
 ---
 
@@ -146,7 +148,7 @@ app/src/main/
 │   ├── stb_vorbis.c                   # Public Domain / MIT Ogg Vorbis 音频解码库
 │   └── wtm_audio_jni.c                # Vorbis 解码、响度增益限幅与 FADPCM/PCM16 融合加速引擎
 └── java/com/wtmt/voicechanger/
-    ├── MainActivity.kt                # Edge-to-Edge 主界面、Haze 液态玻璃顶栏与悬浮胶囊底栏
+    ├── MainActivity.kt                # Edge-to-Edge 主界面、公用滚动收起顶栏与 Haze 液态玻璃悬浮底栏
     ├── WtmVoiceApp.kt                 # Application 单例初始化（Storage / Repository / Config / Logger）
     ├── adb/
     │   ├── AdbDaemonMain.kt           # 独立运行于 UID 2000 的离线保活回环守护进程
@@ -154,11 +156,14 @@ app/src/main/
     │   ├── WtmAdbConnectionManager.kt # 基于 libadb-android 的无线 TLS 配对与守护进程激活器
     │   └── AdbPairingService.kt       # mDNS 监听与通知栏 RemoteInput 配对码输入服务
     ├── adapter/
-    │   └── PcVoicePackAdapter.kt      # PC 端游语音包扫描、文件名对齐与 6 国语言槽位映射引擎
+    │   └── PcVoicePackAdapter.kt      # PC 端游语音包扫描、文件名对齐与多国语言槽位映射引擎
     ├── data/
     │   ├── AppConfig.kt               # 配置持久化（引擎偏好、路径、热替换、外观与日志开关）
+    │   ├── SafeZipExtractor.kt        # 安全 ZIP 解压（UTF-8/GBK 兼容、伪装压缩包与加密识别）
     │   ├── VoicePackModels.kt         # 语音包、原版备份清单与游戏文件状态模型
     │   └── VoicePackRepository.kt     # 语音包库管理、ZIP/目录导入、安全备份还原与端游侦测
+    ├── studio/
+    │   └── StudioDraftStore.kt        # 自制工坊单草稿持久化存储（母版副本、槽位 WAV 与清单）
     ├── fmod/
     │   ├── FmodModels.kt              # RIFF/FEV 与 FSB5 数据结构定义
     │   ├── FmodBankParser.kt          # .bank / .fsb 二进制解析器
@@ -175,6 +180,7 @@ app/src/main/
     │   └── ShizukuFileService.kt      # 运行在 Shizuku 特权进程中的流式文件与进程监控服务
     ├── storage/
     │   ├── StorageManager.kt          # 显式四引擎权限调度与状态管理器
+    │   ├── StorageModels.kt           # 存储引擎接口、状态概览与文件条目模型
     │   ├── PathSafetyGuard.kt         # 目录防误选校验、路径防穿越与导入配额熔断
     │   ├── RootStorageProvider.kt     # libsu Root 引擎实现
     │   ├── ShizukuStorageProvider.kt  # Shizuku UserService + 兼容直连双通道实现
@@ -191,7 +197,7 @@ app/src/main/
         ├── components/
         │   ├── CommonComponents.kt    # 通用卡片、分段切换、自定义 Snackbar 与加载窗
         │   ├── DisclaimerDialog.kt    # 首次启动强制确认免责声明弹窗
-        │   └── GuideBottomSheet.kt    # 内置 4 步使用指引与常见问题抽屉
+        │   └── GuideBottomSheet.kt    # 内置 5 步使用指引与常见问题抽屉
         └── screens/
             ├── PacksScreen.kt         # 首页（启动器主控台、语音包列表与智能导入抽屉）
             ├── PcAdapterScreen.kt     # 工坊 - PC 端游语音包适配页

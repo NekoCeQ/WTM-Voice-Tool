@@ -134,7 +134,6 @@ import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.liquidGlassRimBrush
 import com.wtmt.voicechanger.ui.components.liquidGlassSheenBrush
 import com.wtmt.voicechanger.ui.screens.AboutSubScreen
-import com.wtmt.voicechanger.ui.screens.AiVoiceScreen
 import com.wtmt.voicechanger.ui.screens.GameFilesScreen
 import com.wtmt.voicechanger.ui.screens.PacksScreen
 import com.wtmt.voicechanger.ui.screens.PcAdapterScreen
@@ -160,7 +159,6 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
     private var pendingStudioSlotIndex: Int = -1
-    private var pendingStudioBankTargetTab: WorkshopSubTab = WorkshopSubTab.STUDIO
     private var hasOverlayPermission by mutableStateOf(false)
 
     private val notificationPermissionLauncher =
@@ -206,9 +204,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val studioLocalBankLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val targetTab = pendingStudioBankTargetTab
-        pendingStudioBankTargetTab = WorkshopSubTab.STUDIO
-        uri?.let { viewModel.openLocalBankUriInStudio(it, targetSubTab = targetTab) }
+        uri?.let { viewModel.openLocalBankUriInStudio(it) }
     }
 
     private val studioSlotAudioLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -221,10 +217,6 @@ class MainActivity : ComponentActivity() {
 
     private val studioBatchFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let { viewModel.batchReplaceStudioFromFolder(it) }
-    }
-
-    private val aiScriptImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { viewModel.importAiScriptJson(it) }
     }
 
     private val safTreeLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -276,7 +268,6 @@ class MainActivity : ComponentActivity() {
                 val isScanning by viewModel.isScanningGameDir.collectAsStateWithLifecycle()
                 val pcSession by viewModel.pcSession.collectAsStateWithLifecycle()
                 val studioState by viewModel.studioState.collectAsStateWithLifecycle()
-                val aiVoiceState by viewModel.aiVoiceState.collectAsStateWithLifecycle()
                 val busyTask by viewModel.busyTask.collectAsStateWithLifecycle()
                 val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                 val logStats by viewModel.logStats.collectAsStateWithLifecycle()
@@ -450,11 +441,8 @@ class MainActivity : ComponentActivity() {
                                                         studioState = studioState,
                                                         gameFiles = gameFiles,
                                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                                        onPickLocalBank = {
-                                                            pendingStudioBankTargetTab = WorkshopSubTab.STUDIO
-                                                            studioLocalBankLauncher.launch(arrayOf("*/*"))
-                                                        },
-                                                        onOpenGameBank = { viewModel.openGameFileInStudio(it, WorkshopSubTab.STUDIO) },
+                                                        onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
+                                                        onOpenGameBank = { viewModel.openGameFileInStudio(it) },
                                                         onSelectBlock = { viewModel.selectStudioBlock(it) },
                                                         onSetOutputMode = { viewModel.setStudioOutputMode(it) },
                                                         onSetVolumeBoost = { viewModel.setStudioVolumeBoost(it) },
@@ -472,33 +460,6 @@ class MainActivity : ComponentActivity() {
                                                         onResumeDraft = { viewModel.resumeStudioDraft() },
                                                         onDiscardDraft = { viewModel.discardStudioDraft() },
                                                         onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) }
-                                                    )
-
-                                                    WorkshopSubTab.AI_VOICE -> AiVoiceScreen(
-                                                        studioState = studioState,
-                                                        aiState = aiVoiceState,
-                                                        gameFiles = gameFiles,
-                                                        onPickLocalBank = {
-                                                            pendingStudioBankTargetTab = WorkshopSubTab.AI_VOICE
-                                                            studioLocalBankLauncher.launch(arrayOf("*/*"))
-                                                        },
-                                                        onOpenGameBank = { viewModel.openGameFileInStudio(it, WorkshopSubTab.AI_VOICE) },
-                                                        onSelectBlock = { viewModel.selectStudioBlock(it) },
-                                                        onResumeDraft = { viewModel.resumeStudioDraft() },
-                                                        onDiscardDraft = { viewModel.discardStudioDraft() },
-                                                        onOpenStudioForRepack = { viewModel.selectWorkshopSubTab(WorkshopSubTab.STUDIO) },
-                                                        onAcceptCompliance = { viewModel.acceptAiCompliance() },
-                                                        onSaveConfig = { viewModel.saveAiConfig(it) },
-                                                        onPersonaChange = { viewModel.updateAiPersona(it) },
-                                                        onUpdateSlotScript = { idx, name, trigger, line ->
-                                                            viewModel.updateAiSlotScript(idx, name, trigger, line)
-                                                        },
-                                                        onGenerateAll = { onlyEmpty -> viewModel.generateAiScriptAll(onlyEmpty) },
-                                                        onGenerateSingle = { viewModel.generateAiScriptSingle(it) },
-                                                        onTranscribeSlot = { viewModel.transcribeStudioSlotForAi(it) },
-                                                        onPlayOrStopSlot = { viewModel.togglePlayStudioSlot(it) },
-                                                        onImportScript = { aiScriptImportLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
-                                                        onExportScript = { viewModel.exportAiScriptJson() }
                                                     )
                                                 }
                                             }

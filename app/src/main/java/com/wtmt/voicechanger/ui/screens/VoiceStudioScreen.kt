@@ -158,16 +158,10 @@ fun VoiceStudioScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = buildString {
-                                if (draftSummary.replacedCount > 0) {
-                                    append("已替换 ${draftSummary.replacedCount} 条音轨（涉及 ${draftSummary.blockCountWithChanges} 个数据块）")
-                                } else {
-                                    append("暂无音轨替换")
-                                }
-                                if (draftSummary.scriptLineCount > 0) {
-                                    append(" · 已写 ${draftSummary.scriptLineCount} 条剧本")
-                                }
-                                append(" · 音量：${draftSummary.volumeBoost.shortLabel}")
+                            text = if (draftSummary.replacedCount > 0) {
+                                "已替换 ${draftSummary.replacedCount} 条音轨（涉及 ${draftSummary.blockCountWithChanges} 个数据块）· 音量：${draftSummary.volumeBoost.shortLabel}"
+                            } else {
+                                "暂无音轨替换 · 音量：${draftSummary.volumeBoost.shortLabel}"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary

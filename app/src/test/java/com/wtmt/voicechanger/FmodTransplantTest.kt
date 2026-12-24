@@ -643,28 +643,40 @@ class FmodTransplantTest {
         assertEquals(4, res.totalMobileSlots)
         assertEquals(Fsb5Mode.FADPCM, res.codecMode)
 
+        val mobInfo = FmodBankParser.parse(mobileFile).getOrThrow()
+        val weaponsInfo = FmodBankParser.parse(weaponsFile).getOrThrow()
         val outInfo = FmodBankParser.parse(outFile).getOrThrow()
         assertFalse(outInfo.hasCorruptedSndh)
+        val mobBlock = mobInfo.fsb5Blocks[0]
+        val weaponsBlock = weaponsInfo.fsb5Blocks[0]
         val outBlock = outInfo.fsb5Blocks[0]
+        val outShotRaw = FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[0]).getOrThrow()
         assertArrayEquals(
-            pcShotFadpcm,
-            FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[0]).getOrThrow()
+            FmodBankParser.extractSampleRawBytes(weaponsFile, weaponsBlock, weaponsBlock.samples[0]).getOrThrow(),
+            outShotRaw
+        )
+        assertArrayEquals(pcShotFadpcm, outShotRaw.copyOf(pcShotFadpcm.size))
+        assertTrue(outShotRaw.drop(pcShotFadpcm.size).all { it == 0.toByte() })
+        assertFalse(
+            FmodBankParser.extractSampleRawBytes(mobileFile, mobBlock, mobBlock.samples[1]).getOrThrow()
+                .contentEquals(
+                    FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[1]).getOrThrow()
+                )
         )
         assertFalse(
-            origCrash.contentEquals(
-                FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[1]).getOrThrow()
-            )
-        )
-        assertFalse(
-            origGun.contentEquals(
-                FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[2]).getOrThrow()
-            )
+            FmodBankParser.extractSampleRawBytes(mobileFile, mobBlock, mobBlock.samples[2]).getOrThrow()
+                .contentEquals(
+                    FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[2]).getOrThrow()
+                )
         )
         // Slot 3 ("track_001") was NOT polluted by strippedFile
+        val outUntouchedRaw = FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[3]).getOrThrow()
         assertArrayEquals(
-            origUntouched,
-            FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[3]).getOrThrow()
+            FmodBankParser.extractSampleRawBytes(mobileFile, mobBlock, mobBlock.samples[3]).getOrThrow(),
+            outUntouchedRaw
         )
+        assertArrayEquals(origUntouched, outUntouchedRaw.copyOf(origUntouched.size))
+        assertTrue(outUntouchedRaw.drop(origUntouched.size).all { it == 0.toByte() })
     }
 
     @Test

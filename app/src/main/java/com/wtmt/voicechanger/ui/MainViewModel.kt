@@ -1121,32 +1121,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePcMappingEnabled(itemId: String, enabled: Boolean) {
         val current = _pcSession.value ?: return
+        val updatedItems = current.items.map { if (it.id == itemId) it.copy(enabled = enabled) else it }
         _pcSession.value = current.copy(
-            items = current.items.map { if (it.id == itemId) it.copy(enabled = enabled) else it }
+            items = updatedItems,
+            pooledSfxNotice = com.wtmt.voicechanger.adapter.PcVoicePackAdapter.buildPooledSfxNotice(
+                items = updatedItems,
+                sfxPoolTargetPaths = current.sfxPoolTargetPaths
+            )
         )
     }
 
     fun updatePcMappingTarget(itemId: String, newTargetRelativePath: String) {
         val current = _pcSession.value ?: return
         val cleaned = newTargetRelativePath.trim()
+        if (cleaned.isEmpty() || cleaned.contains(" / ")) return
         val matchedExisting = current.detectedGameBanks.any { it.equals(cleaned, ignoreCase = true) }
-        _pcSession.value = current.copy(
-            items = current.items.map { item ->
-                if (item.id == itemId) {
-                    if (matchedExisting) {
-                        item.copy(
-                            targetRelativePath = cleaned,
-                            confidence = MatchConfidence.EXACT,
-                            enabled = true,
-                            note = "已手动映射到手游目标文件 · 将以手游原版为模板无损移植音轨"
-                        )
-                    } else {
-                        item.copy(targetRelativePath = cleaned)
-                    }
+        val updatedItems = current.items.map { item ->
+            if (item.id == itemId) {
+                if (matchedExisting) {
+                    item.copy(
+                        targetRelativePath = cleaned,
+                        confidence = MatchConfidence.EXACT,
+                        enabled = true,
+                        note = "已手动映射到手游目标文件 · 将以手游原版为模板无损移植音轨"
+                    )
                 } else {
-                    item
+                    item.copy(targetRelativePath = cleaned)
                 }
+            } else {
+                item
             }
+        }
+        _pcSession.value = current.copy(
+            items = updatedItems,
+            pooledSfxNotice = com.wtmt.voicechanger.adapter.PcVoicePackAdapter.buildPooledSfxNotice(
+                items = updatedItems,
+                sfxPoolTargetPaths = current.sfxPoolTargetPaths
+            )
         )
     }
 

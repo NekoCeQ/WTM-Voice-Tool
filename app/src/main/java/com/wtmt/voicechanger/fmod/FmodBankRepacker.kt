@@ -486,6 +486,12 @@ object FmodBankRepacker {
         totalTracks
     }
 
+    private data class PoolSampleEntry(
+        val sourceIndex: Int,
+        val block: Fsb5ContainerInfo,
+        val sample: Fsb5SampleInfo
+    )
+
     /**
      * Losslessly transplants matching audio slots (by sample name) from a PC War Thunder .assets.bank
      * into an original War Thunder Mobile .assets.bank template, preserving Mobile's exact RIFF/FEV,
@@ -503,30 +509,90 @@ object FmodBankRepacker {
         volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
         isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<BankTransplantResult> = transplantMatchingSamplesFromPool(
+        mobileTemplateFile = mobileTemplateFile,
+        pcSourceFiles = listOf(pcSourceFile),
+        outputFile = outputFile,
+        eventOverrides = eventOverrides,
+        externalSampleDecoderFactory = externalSampleDecoderFactory,
+        preserveFixedOffsets = preserveFixedOffsets,
+        volumeBoost = volumeBoost,
+        isCancelled = isCancelled,
+        onProgress = onProgress
+    )
+
+    /**
+     * Multi-source pool variant of [transplantMatchingSamples]: merges named samples from multiple
+     * PC split-SFX `.assets.bank` files (e.g. `tanks_weapons`, `tanks_effects`, `aircraft_guns`)
+     * into a unified lowercase name index, then transplants all matching slots into a single
+     * mobile target bank (`mobile_tanks.assets.bank`, `mobile_base.assets.bank`, or `mobile.assets.bank`).
+     */
+    fun transplantMatchingSamplesFromPool(
+        mobileTemplateFile: File,
+        pcSourceFiles: List<File>,
+        outputFile: File,
+        eventOverrides: ResolvedEventOverrides? = null,
+        externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
+        preserveFixedOffsets: Boolean = false,
+        volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<BankTransplantResult> = runCatching {
         onProgress(0.05f, "正在解析手游模板与源 Bank 结构...")
         val mobileInfo = FmodBankParser.parse(mobileTemplateFile).getOrThrow()
-        val pcInfo = FmodBankParser.parse(pcSourceFile).getOrThrow()
-
         val mobileBlock = mobileInfo.fsb5Blocks.firstOrNull()
             ?: error("手游模板 Bank 中未找到 FSB5 音频容器: ${mobileTemplateFile.name}")
-        require(pcInfo.fsb5Blocks.isNotEmpty() || eventOverrides != null) {
-            "源 Bank 中未找到 FSB5 音频容器: ${pcSourceFile.name}"
+
+        val parsedSources = ArrayList<Pair<File, FmodBankInfo>>(pcSourceFiles.size)
+        for (srcFile in pcSourceFiles) {
+            if (isCancelled()) throw CancellationException("用户已终止移植任务")
+            val info = if (pcSourceFiles.size == 1) {
+                FmodBankParser.parse(srcFile).getOrThrow()
+            } else {
+                FmodBankParser.parse(srcFile).getOrNull() ?: continue
+            }
+            if (info.fsb5Blocks.isNotEmpty()) {
+                parsedSources.add(srcFile to info)
+            }
+        }
+        require(parsedSources.isNotEmpty() || eventOverrides != null) {
+            val label = pcSourceFiles.firstOrNull()?.name ?: "源样本池"
+            "源 Bank 中未找到 FSB5 音频容器: $label"
         }
 
-        if (preserveFixedOffsets && mobileBlock.mode == Fsb5Mode.FADPCM) {
-            return@runCatching transplantInPlaceFixedOffset(
-                mobileTemplateFile = mobileTemplateFile,
-                mobileBlock = mobileBlock,
-                pcSourceFile = pcSourceFile,
-                pcInfo = pcInfo,
-                outputFile = outputFile,
-                eventOverrides = eventOverrides,
-                externalSampleDecoderFactory = externalSampleDecoderFactory,
-                volumeBoost = volumeBoost,
-                isCancelled = isCancelled,
-                onProgress = onProgress
-            )
+        // Index all named PC/source samples across the pool by lowercase sample name (first occurrence wins)
+        val pcSampleMap = LinkedHashMap<String, PoolSampleEntry>()
+        for ((srcIdx, pair) in parsedSources.withIndex()) {
+            val pcInfo = pair.second
+            for (block in pcInfo.fsb5Blocks) {
+                if (block.hasStrippedNameTable) continue
+                for (s in block.samples) {
+                    val key = s.name.trim().lowercase()
+                    if (key.isNotEmpty() && key !in pcSampleMap) {
+                        pcSampleMap[key] = PoolSampleEntry(srcIdx, block, s)
+                    }
+                }
+            }
+        }
+
+        if (preserveFixedOffsets) {
+            val fixedOffsetBlocks = mobileInfo.fsb5Blocks.filter {
+                it.mode == Fsb5Mode.FADPCM && it.samples.isNotEmpty()
+            }
+            if (fixedOffsetBlocks.isNotEmpty()) {
+                return@runCatching transplantInPlaceFixedOffsetFromPool(
+                    mobileTemplateFile = mobileTemplateFile,
+                    mobileBlocks = fixedOffsetBlocks,
+                    parsedSources = parsedSources,
+                    pcSampleMap = pcSampleMap,
+                    outputFile = outputFile,
+                    eventOverrides = eventOverrides,
+                    externalSampleDecoderFactory = externalSampleDecoderFactory,
+                    volumeBoost = volumeBoost,
+                    isCancelled = isCancelled,
+                    onProgress = onProgress
+                )
+            }
         }
 
         // Preserve only extra chunk types known to be compatible with the mobile FMOD runtime
@@ -540,17 +606,6 @@ object FmodBankRepacker {
         }
         fun sanitizeExtraChunks(chunks: List<Fsb5ExtraChunk>): List<Fsb5ExtraChunk> =
             chunks.filter { it.type in allowedExtraChunkTypes }
-
-        // Index all PC/source samples by lowercase sample name (keep first occurrence for duplicates)
-        val pcSampleMap = LinkedHashMap<String, Pair<Fsb5ContainerInfo, Fsb5SampleInfo>>()
-        for (block in pcInfo.fsb5Blocks) {
-            for (s in block.samples) {
-                val key = s.name.trim().lowercase()
-                if (key.isNotEmpty() && key !in pcSampleMap) {
-                    pcSampleMap[key] = block to s
-                }
-            }
-        }
 
         val overrideBlock = eventOverrides?.assetsBankInfo?.fsb5Blocks?.firstOrNull()
         val overrideFile = eventOverrides?.assetsBankFile?.takeIf { it.isFile }
@@ -575,7 +630,8 @@ object FmodBankRepacker {
         }
 
         val needsVorbisCrossCodec = (mobileBlock.mode == Fsb5Mode.FADPCM || mobileBlock.mode == Fsb5Mode.PCM16) &&
-            (pcInfo.fsb5Blocks.any { it.mode == Fsb5Mode.VORBIS } || overrideBlock?.mode == Fsb5Mode.VORBIS)
+            (parsedSources.any { (_, info) -> info.fsb5Blocks.any { it.mode == Fsb5Mode.VORBIS } } ||
+                overrideBlock?.mode == Fsb5Mode.VORBIS)
 
         outputFile.parentFile?.mkdirs()
         val workDir = outputFile.parentFile ?: File(System.getProperty("java.io.tmpdir") ?: ".")
@@ -763,7 +819,7 @@ object FmodBankRepacker {
                 fun processSlot(
                     idx: Int,
                     mobRaf: RandomAccessFile,
-                    pcRaf: RandomAccessFile,
+                    getSourceRaf: (Int) -> RandomAccessFile,
                     ovRaf: RandomAccessFile?,
                     getDecoder: () -> SampleDecoderSession?
                 ) {
@@ -783,8 +839,8 @@ object FmodBankRepacker {
                     if (spooled == null) {
                         val pcMatch = pcSampleMap[mobSample.name.trim().lowercase()]
                         if (pcMatch != null) {
-                            val (pcBlock, pcSample) = pcMatch
-                            spooled = tryTransplantSample(mobSample, pcRaf, pcBlock, pcSample, getDecoder)
+                            val srcRaf = getSourceRaf(pcMatch.sourceIndex)
+                            spooled = tryTransplantSample(mobSample, srcRaf, pcMatch.block, pcMatch.sample, getDecoder)
                             if (spooled != null) {
                                 matchedCount.incrementAndGet()
                             }
@@ -843,27 +899,29 @@ object FmodBankRepacker {
                                     return lazyDecoder
                                 }
                                 RandomAccessFile(mobileTemplateFile, "r").use { mobRaf ->
-                                    RandomAccessFile(pcSourceFile, "r").use { pcRaf ->
-                                        val ovRaf = overrideFile?.let { RandomAccessFile(it, "r") }
-                                        try {
-                                            while (firstError.get() == null) {
-                                                if (isCancelled()) {
-                                                    firstError.compareAndSet(null, CancellationException("用户已终止移植任务"))
-                                                    break
-                                                }
-                                                val idx = nextIdx.getAndIncrement()
-                                                if (idx >= totalSlots) break
-                                                try {
-                                                    processSlot(idx, mobRaf, pcRaf, ovRaf, ::getDecoder)
-                                                } catch (t: Throwable) {
-                                                    firstError.compareAndSet(null, t)
-                                                    break
-                                                }
+                                    val srcRafs = HashMap<Int, RandomAccessFile>()
+                                    fun getSourceRaf(srcIdx: Int): RandomAccessFile =
+                                        srcRafs.getOrPut(srcIdx) { RandomAccessFile(parsedSources[srcIdx].first, "r") }
+                                    val ovRaf = overrideFile?.let { RandomAccessFile(it, "r") }
+                                    try {
+                                        while (firstError.get() == null) {
+                                            if (isCancelled()) {
+                                                firstError.compareAndSet(null, CancellationException("用户已终止移植任务"))
+                                                break
                                             }
-                                        } finally {
-                                            runCatching { ovRaf?.close() }
-                                            runCatching { lazyDecoder?.close() }
+                                            val idx = nextIdx.getAndIncrement()
+                                            if (idx >= totalSlots) break
+                                            try {
+                                                processSlot(idx, mobRaf, ::getSourceRaf, ovRaf, ::getDecoder)
+                                            } catch (t: Throwable) {
+                                                firstError.compareAndSet(null, t)
+                                                break
+                                            }
                                         }
+                                    } finally {
+                                        srcRafs.values.forEach { runCatching { it.close() } }
+                                        runCatching { ovRaf?.close() }
+                                        runCatching { lazyDecoder?.close() }
                                     }
                                 }
                             }
@@ -882,16 +940,18 @@ object FmodBankRepacker {
                         return lazyDecoder
                     }
                     RandomAccessFile(mobileTemplateFile, "r").use { mobRaf ->
-                        RandomAccessFile(pcSourceFile, "r").use { pcRaf ->
-                            val ovRaf = overrideFile?.let { RandomAccessFile(it, "r") }
-                            try {
-                                for (idx in 0 until totalSlots) {
-                                    processSlot(idx, mobRaf, pcRaf, ovRaf, ::getDecoder)
-                                }
-                            } finally {
-                                runCatching { ovRaf?.close() }
-                                runCatching { lazyDecoder?.close() }
+                        val srcRafs = HashMap<Int, RandomAccessFile>()
+                        fun getSourceRaf(srcIdx: Int): RandomAccessFile =
+                            srcRafs.getOrPut(srcIdx) { RandomAccessFile(parsedSources[srcIdx].first, "r") }
+                        val ovRaf = overrideFile?.let { RandomAccessFile(it, "r") }
+                        try {
+                            for (idx in 0 until totalSlots) {
+                                processSlot(idx, mobRaf, ::getSourceRaf, ovRaf, ::getDecoder)
                             }
+                        } finally {
+                            srcRafs.values.forEach { runCatching { it.close() } }
+                            runCatching { ovRaf?.close() }
+                            runCatching { lazyDecoder?.close() }
                         }
                     }
                 }
@@ -944,15 +1004,16 @@ object FmodBankRepacker {
 
     /**
      * In-place fixed-offset FADPCM transplant for banks pre-loaded by WTM before entering the lobby
-     * (such as mobile_base.assets.bank). Copies the untouched mobile template verbatim so every RIFF/SNDH/FSB5
-     * header and sample byte offset remains 100% identical to what FMOD cached at startup, keeps lobby UI sounds
-     * completely untouched, and patches combat/weapon/explosion slots in-place with exact frame-count fit.
+     * (such as mobile_base.assets.bank / mobile.assets.bank). Copies the untouched mobile template
+     * verbatim so every RIFF/SNDH/FSB5 header and sample byte offset remains 100% identical to what
+     * FMOD cached at startup, keeps lobby UI sounds completely untouched, and patches combat/weapon/
+     * explosion slots in-place with exact frame-count fit from single or pooled PC sources.
      */
-    private fun transplantInPlaceFixedOffset(
+    private fun transplantInPlaceFixedOffsetFromPool(
         mobileTemplateFile: File,
-        mobileBlock: Fsb5ContainerInfo,
-        pcSourceFile: File,
-        pcInfo: FmodBankInfo,
+        mobileBlocks: List<Fsb5ContainerInfo>,
+        parsedSources: List<Pair<File, FmodBankInfo>>,
+        pcSampleMap: Map<String, PoolSampleEntry>,
         outputFile: File,
         eventOverrides: ResolvedEventOverrides?,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)?,
@@ -960,23 +1021,17 @@ object FmodBankRepacker {
         isCancelled: () -> Boolean,
         onProgress: (Float, String) -> Unit
     ): BankTransplantResult {
-        val pcSampleMap = LinkedHashMap<String, Pair<Fsb5ContainerInfo, Fsb5SampleInfo>>()
-        for (block in pcInfo.fsb5Blocks) {
-            for (s in block.samples) {
-                val key = s.name.trim().lowercase()
-                if (key.isNotEmpty() && key !in pcSampleMap) {
-                    pcSampleMap[key] = block to s
-                }
-            }
-        }
 
         val overrideBlock = eventOverrides?.assetsBankInfo?.fsb5Blocks?.firstOrNull()
         val overrideFile = eventOverrides?.assetsBankFile?.takeIf { it.isFile }
-        val totalSlots = mobileBlock.samples.size
+        val slotEntries = mobileBlocks.flatMap { block ->
+            block.samples.map { sample -> block to sample }
+        }
+        val totalSlots = slotEntries.size
         val chosenOverrideBySlot = arrayOfNulls<Fsb5SampleInfo>(totalSlots)
         if (eventOverrides != null && overrideBlock != null && overrideFile != null) {
             val eventCycleCounter = HashMap<List<Int>, Int>()
-            mobileBlock.samples.forEachIndexed { idx, mobSample ->
+            slotEntries.forEachIndexed { idx, (_, mobSample) ->
                 val candidateIndices = eventOverrides.findSampleIndicesForMobileSlot(mobSample.name)
                 if (!candidateIndices.isNullOrEmpty()) {
                     val turn = eventCycleCounter[candidateIndices] ?: 0
@@ -1050,12 +1105,12 @@ object FmodBankRepacker {
 
                 fun processSlot(
                     idx: Int,
-                    pcRaf: RandomAccessFile,
+                    getSourceRaf: (Int) -> RandomAccessFile,
                     ovRaf: RandomAccessFile?,
                     getDecoder: () -> SampleDecoderSession?
                 ) {
                     if (isCancelled()) throw CancellationException("用户已终止移植任务")
-                    val mobSample = mobileBlock.samples[idx]
+                    val (targetBlock, mobSample) = slotEntries[idx]
                     val targetFrames = mobSample.numSamples.toInt()
                     val canPatchInPlace = !isLobbyUiSampleName(mobSample.name) &&
                         targetFrames > 0 &&
@@ -1073,7 +1128,8 @@ object FmodBankRepacker {
                         if (decoded == null || decoded.pcm.isEmpty()) {
                             val pcMatch = pcSampleMap[mobSample.name.trim().lowercase()]
                             if (pcMatch != null) {
-                                decoded = decodeSourceToPcm(pcRaf, pcMatch.first, pcMatch.second, getDecoder)
+                                val srcRaf = getSourceRaf(pcMatch.sourceIndex)
+                                decoded = decodeSourceToPcm(srcRaf, pcMatch.block, pcMatch.sample, getDecoder)
                             }
                         }
 
@@ -1109,7 +1165,7 @@ object FmodBankRepacker {
 
                             val expectedBytes = (targetFrames / FsbAudioCodec.FADPCM_SAMPLES_PER_FRAME) *
                                 mobSample.channels * FsbAudioCodec.FADPCM_FRAME_BYTES
-                            val absOffset = mobileBlock.dataFileOffset + mobSample.dataOffsetInFsbData
+                            val absOffset = targetBlock.dataFileOffset + mobSample.dataOffsetInFsbData
                             if (encoded.size == expectedBytes &&
                                 encoded.size.toLong() <= mobSample.dataSize &&
                                 absOffset >= 0L &&
@@ -1162,27 +1218,29 @@ object FmodBankRepacker {
                                 }
                                 return lazyDecoder
                             }
-                            RandomAccessFile(pcSourceFile, "r").use { pcRaf ->
-                                val ovRaf = overrideFile?.let { RandomAccessFile(it, "r") }
-                                try {
-                                    while (firstError.get() == null) {
-                                        if (isCancelled()) {
-                                            firstError.compareAndSet(null, CancellationException("用户已终止移植任务"))
-                                            break
-                                        }
-                                        val idx = nextIdx.getAndIncrement()
-                                        if (idx >= totalSlots) break
-                                        try {
-                                            processSlot(idx, pcRaf, ovRaf, ::getDecoder)
-                                        } catch (t: Throwable) {
-                                            firstError.compareAndSet(null, t)
-                                            break
-                                        }
+                            val srcRafs = HashMap<Int, RandomAccessFile>()
+                            fun getSourceRaf(srcIdx: Int): RandomAccessFile =
+                                srcRafs.getOrPut(srcIdx) { RandomAccessFile(parsedSources[srcIdx].first, "r") }
+                            val ovRaf = overrideFile?.let { RandomAccessFile(it, "r") }
+                            try {
+                                while (firstError.get() == null) {
+                                    if (isCancelled()) {
+                                        firstError.compareAndSet(null, CancellationException("用户已终止移植任务"))
+                                        break
                                     }
-                                } finally {
-                                    runCatching { ovRaf?.close() }
-                                    runCatching { lazyDecoder?.close() }
+                                    val idx = nextIdx.getAndIncrement()
+                                    if (idx >= totalSlots) break
+                                    try {
+                                        processSlot(idx, ::getSourceRaf, ovRaf, ::getDecoder)
+                                    } catch (t: Throwable) {
+                                        firstError.compareAndSet(null, t)
+                                        break
+                                    }
                                 }
+                            } finally {
+                                srcRafs.values.forEach { runCatching { it.close() } }
+                                runCatching { ovRaf?.close() }
+                                runCatching { lazyDecoder?.close() }
                             }
                         }
                     }
@@ -1208,7 +1266,7 @@ object FmodBankRepacker {
             matchedCount = matchedCount.get(),
             preservedOriginalCount = preservedCount.get(),
             totalMobileSlots = totalSlots,
-            codecMode = mobileBlock.mode,
+            codecMode = mobileBlocks.first().mode,
             eventOverrideCount = eventOverrideCount.get()
         )
     }

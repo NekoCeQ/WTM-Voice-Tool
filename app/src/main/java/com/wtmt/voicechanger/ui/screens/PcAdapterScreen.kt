@@ -326,7 +326,14 @@ fun PcAdapterScreen(
                         val detectedCategories = remember(session.items) {
                             val activePaths = session.items
                                 .filter { it.enabled && (it.bankInfo == null || it.bankInfo.totalSubsounds > 0) }
-                                .flatMap { listOf(it.targetRelativePath, it.sourceRelativePath) }
+                                .flatMap { item ->
+                                    val targets = if (item.confidence == MatchConfidence.POOLED_SFX) {
+                                        item.targetRelativePath.split(" / ").map { it.trim() }
+                                    } else {
+                                        listOf(item.targetRelativePath)
+                                    }
+                                    targets + item.sourceRelativePath
+                                }
                                 .filter { it.isNotBlank() }
                             PackContentDetector.detectFromPaths(activePaths)
                         }
@@ -510,6 +517,64 @@ fun PcAdapterScreen(
                             }
                         }
 
+                        session.strippedNameTableNotice?.let { notice ->
+                            val tint = WtmColors.AlertCrimson
+                            Surface(
+                                shape = ObsidianShapes.ButtonCompact,
+                                color = tint.copy(alpha = 0.11f),
+                                border = BorderStroke(0.75.dp, tint.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = notice,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.5.sp,
+                                        color = WtmColors.TextPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        session.pooledSfxNotice?.let { notice ->
+                            val tint = WtmColors.ElectricCyan
+                            Surface(
+                                shape = ObsidianShapes.ButtonCompact,
+                                color = tint.copy(alpha = 0.11f),
+                                border = BorderStroke(0.75.dp, tint.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoFixHigh,
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = notice,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.5.sp,
+                                        color = WtmColors.TextPrimary
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
                             text = "提醒：不保证每一个端游语音包都能成功导入并正常使用，可能出现语音缺失或不生效；跨端移植兼容问题与端游原作者无关，请在本工具仓库反馈，切勿打扰端游语音包原作者。",
                             fontSize = 11.sp,
@@ -622,7 +687,11 @@ fun PcAdapterScreen(
     }
 
     editingMappingItem?.let { item ->
-        var targetText by remember(item.id) { mutableStateOf(item.targetRelativePath) }
+        var targetText by remember(item.id) {
+            mutableStateOf(
+                if (item.confidence == MatchConfidence.POOLED_SFX) "" else item.targetRelativePath
+            )
+        }
         ModalBottomSheet(
             onDismissRequest = { editingMappingItem = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -760,6 +829,7 @@ private fun BankMappingCard(
         MatchConfidence.EXACT -> WtmColors.SignalGreen
         MatchConfidence.NORMALIZED -> WtmColors.ElectricCyan
         MatchConfidence.LANGUAGE_REMAPPED -> WtmColors.PurpleTag
+        MatchConfidence.POOLED_SFX -> WtmColors.ElectricCyan
         MatchConfidence.UNMATCHED -> WtmColors.TechYellow
     }
 

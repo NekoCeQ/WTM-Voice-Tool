@@ -50,6 +50,7 @@ enum class MatchConfidence(val label: String) {
     EXACT("精确匹配"),
     NORMALIZED("命名规范化匹配"),
     LANGUAGE_REMAPPED("语言槽位重映射"),
+    POOLED_SFX("端游分拆音效池"),
     UNMATCHED("手游目录无此文件（默认跳过）")
 }
 
@@ -74,6 +75,9 @@ data class PcAdaptSession(
     val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
     val eventOverrides: ResolvedEventOverrides? = null,
     val customEventNotice: String? = null,
+    val strippedNameTableNotice: String? = null,
+    val pooledSfxNotice: String? = null,
+    val sfxPoolTargetPaths: List<String> = emptyList(),
     val likelyHealthyMobilePackNotice: String? = null,
     val preloadedReferenceSizes: Map<String, Long> = emptyMap()
 )
@@ -314,6 +318,15 @@ class PcVoicePackAdapter(
                 .thenBy { it.sourceRelativePath.lowercase() }
         )
 
+        val sfxPoolTargetPaths = resolveAvailableSfxPoolTargets(gameBanks)
+        val strippedNameTableNotice = buildStrippedNameTableNotice(
+            items = items,
+            hasCustomEventOverrides = eventOverrides != null
+        )
+        val pooledSfxNotice = buildPooledSfxNotice(
+            items = items,
+            sfxPoolTargetPaths = sfxPoolTargetPaths
+        )
         val likelyHealthyMobilePackNotice = detectLikelyHealthyMobilePackNotice(
             items = items,
             hasDetectedGameDir = gameBanks.isNotEmpty(),
@@ -330,6 +343,9 @@ class PcVoicePackAdapter(
             languageTarget = languageTarget,
             eventOverrides = eventOverrides,
             customEventNotice = customEventNotice,
+            strippedNameTableNotice = strippedNameTableNotice,
+            pooledSfxNotice = pooledSfxNotice,
+            sfxPoolTargetPaths = sfxPoolTargetPaths,
             likelyHealthyMobilePackNotice = likelyHealthyMobilePackNotice,
             preloadedReferenceSizes = preloadedRefSizes
         )
@@ -351,9 +367,19 @@ class PcVoicePackAdapter(
                 .thenByDescending { (it.bankInfo?.totalSubsounds ?: 0) > 0 }
                 .thenBy { it.sourceRelativePath.lowercase() }
         )
+        val sfxPoolTargetPaths = resolveAvailableSfxPoolTargets(session.detectedGameBanks)
         return session.copy(
             items = rematched,
             languageTarget = newTarget,
+            strippedNameTableNotice = buildStrippedNameTableNotice(
+                items = rematched,
+                hasCustomEventOverrides = session.eventOverrides != null
+            ),
+            pooledSfxNotice = buildPooledSfxNotice(
+                items = rematched,
+                sfxPoolTargetPaths = sfxPoolTargetPaths
+            ),
+            sfxPoolTargetPaths = sfxPoolTargetPaths,
             likelyHealthyMobilePackNotice = detectLikelyHealthyMobilePackNotice(
                 items = rematched,
                 hasDetectedGameDir = session.detectedGameBanks.isNotEmpty(),
@@ -417,6 +443,7 @@ class PcVoicePackAdapter(
         val isEmptyAudioBank = bankInfo != null &&
             bankInfo.isRiffFev &&
             bankInfo.totalSubsounds == 0
+        val isStrippedNameTable = bankInfo?.hasStrippedNameTable == true
         val isUnmatchedInKnownGameDir = gameBanks.isNotEmpty() && match.confidence == MatchConfidence.UNMATCHED
         val targetLang = detectLanguageFromFilename(match.targetRelativePath)
         val isUnsupportedMobileCrewLang = match.confidence == MatchConfidence.UNMATCHED &&
@@ -428,7 +455,8 @@ class PcVoicePackAdapter(
             isValidFmodFile = bankInfo?.isValidFmodFile != false,
             isMetadataOnlyStub = isEmptyAudioBank,
             confidence = match.confidence,
-            hasScannedGameDir = gameBanks.isNotEmpty()
+            hasScannedGameDir = gameBanks.isNotEmpty(),
+            hasStrippedNameTable = isStrippedNameTable
         )
 
         val warningNote = buildString {
@@ -441,22 +469,39 @@ class PcVoicePackAdapter(
                 append("空占位文件（0 条音频），已自动跳过，避免覆盖手游原版导致无声; ")
             } else if (isEmptyAudioBank) {
                 append("仅 PC 事件元数据（无音轨），手游须保留原版 .bank 索引，已自动取消勾选; ")
+            } else if (isStrippedNameTable) {
+                append("作者打包时剥离了 FSB5 音轨名称表（nameSize = 0），无法自动对齐手游槽位，已自动取消勾选")
+            } else if (match.confidence == MatchConfidence.POOLED_SFX) {
+                append("端游分拆音效池 -> 聚合移植到 ${match.targetRelativePath}")
             } else if (isUnsupportedMobileCrewLang) {
                 append("手游成员组当前仅支持中/英/俄/德/日/法 6 种语言，已自动跳过（可点击上方强制映射到中文等槽位）")
             } else if (isUnmatchedInKnownGameDir) {
                 append("手游 sound 目录无对应文件，已自动跳过（如需强行保留或改名映射可手动勾选）")
             }
-            if (!isUnmatchedInKnownGameDir && !isEmptyAudioBank && !isUnsupportedMobileCrewLang && match.note.isNotBlank()) {
+            if (!isUnmatchedInKnownGameDir &&
+                !isEmptyAudioBank &&
+                !isStrippedNameTable &&
+                !isUnsupportedMobileCrewLang &&
+                match.confidence != MatchConfidence.POOLED_SFX &&
+                match.note.isNotBlank()
+            ) {
                 append(match.note)
             }
-            if (!isMasterBank && !isEmptyAudioBank && !isUnsupportedMobileCrewLang && (bankInfo?.totalSubsounds ?: 0) > 0 &&
+            if (!isMasterBank &&
+                !isEmptyAudioBank &&
+                !isStrippedNameTable &&
+                !isUnsupportedMobileCrewLang &&
+                match.confidence != MatchConfidence.POOLED_SFX &&
+                (bankInfo?.totalSubsounds ?: 0) > 0 &&
                 match.confidence != MatchConfidence.UNMATCHED
             ) {
                 if (isNotEmpty()) append(" · ")
-                val isPreloadedLobbyBank = match.targetRelativePath.substringAfterLast('/')
-                    .equals("mobile_base.assets.bank", ignoreCase = true)
+                val targetBase = match.targetRelativePath.substringAfterLast('/')
+                val isPreloadedLobbyBank =
+                    targetBase.equals("mobile_base.assets.bank", ignoreCase = true) ||
+                        targetBase.equals("mobile.assets.bank", ignoreCase = true)
                 if (isPreloadedLobbyBank) {
-                    append("原位等长替换（保留大厅按钮防爆音）")
+                    append("原位等长替换（保留大厅与空战偏移防爆音）")
                 } else {
                     append("将以手游原版为模板无损移植音轨")
                 }
@@ -509,24 +554,58 @@ class PcVoicePackAdapter(
             val stagedMap = linkedMapOf<String, File>()
             val stagedMatchScore = mutableMapOf<String, Int>()
             var transplantedBanks = 0
+            var pooledTransplantedBanks = 0
             var totalMatchedTracks = 0
             var totalEventOverrideTracks = 0
             var totalMobileSlots = 0
             var rawCopiedBanks = 0
             var zeroMatchSkippedBanks = 0
             var emptySkippedBanks = 0
+            var strippedNameTableSkippedBanks = 0
+            var missingPoolTemplateCount = 0
+            var lastPoolErrorMessage: String? = null
             var boostedTracksCount = 0
 
-            enabledItems.forEachIndexed { idx, item ->
+            val regularItems = enabledItems.filter { it.confidence != MatchConfidence.POOLED_SFX }
+            val rawPooledItems = enabledItems.filter { it.confidence == MatchConfidence.POOLED_SFX }
+            val validPooledFiles = mutableListOf<File>()
+            for (item in rawPooledItems) {
+                when {
+                    (item.bankInfo?.totalSubsounds ?: 0) <= 0 -> emptySkippedBanks++
+                    item.bankInfo?.hasStrippedNameTable == true -> strippedNameTableSkippedBanks++
+                    else -> validPooledFiles.add(item.sourceFile)
+                }
+            }
+            val poolTargets = if (validPooledFiles.isNotEmpty()) {
+                session.sfxPoolTargetPaths.ifEmpty {
+                    resolveAvailableSfxPoolTargets(session.detectedGameBanks)
+                }.ifEmpty { MOBILE_SFX_POOL_TARGETS }
+            } else {
+                emptyList()
+            }
+            val totalWorkSteps = maxOf(1, regularItems.size + poolTargets.size)
+
+            regularItems.forEachIndexed { idx, item ->
                 if (isCancelled()) throw CancellationException("用户已终止生成")
                 val target = item.targetRelativePath.replace('\\', '/').trimStart('/')
-                val baseP = 0.05f + 0.70f * (idx.toFloat() / enabledItems.size)
-                val stepSpan = 0.70f / enabledItems.size
+                val baseP = 0.05f + 0.70f * (idx.toFloat() / totalWorkSteps)
+                val stepSpan = 0.70f / totalWorkSteps
                 val transplantSpan = if (boostActive) stepSpan * 0.35f else stepSpan
 
                 val hasAudioTracks = (item.bankInfo?.totalSubsounds ?: 0) > 0
                 if (!hasAudioTracks) {
                     emptySkippedBanks++
+                    return@forEachIndexed
+                }
+
+                val applicableOverrides = if (target.lowercase().contains("crew_dialogs_ground")) {
+                    session.eventOverrides
+                } else {
+                    null
+                }
+
+                if (item.bankInfo?.hasStrippedNameTable == true && applicableOverrides == null) {
+                    strippedNameTableSkippedBanks++
                     return@forEachIndexed
                 }
 
@@ -536,12 +615,6 @@ class PcVoicePackAdapter(
                     soundRoot = soundRoot,
                     cacheDir = templateCacheDir
                 )
-
-                val applicableOverrides = if (target.lowercase().contains("crew_dialogs_ground")) {
-                    session.eventOverrides
-                } else {
-                    null
-                }
 
                 val targetFileName = target.substringAfterLast('/')
                 val isPreloadedLobbyBank =
@@ -593,8 +666,10 @@ class PcVoicePackAdapter(
                             zeroMatchSkippedBanks++
                         }
                     } else {
+                        val err = transplantRes.exceptionOrNull()
+                        if (err is CancellationException) throw err
                         if (item.bankInfo?.hasCorruptedSndh == true) {
-                            val errMsg = transplantRes.exceptionOrNull()?.message ?: "重铸失败"
+                            val errMsg = err?.message ?: "重铸失败"
                             throw IllegalStateException(
                                 "${target.substringAfterLast('/')} 结构已损坏且重铸失败（$errMsg），已拦截直接复制，避免游戏爆音"
                             )
@@ -647,27 +722,129 @@ class PcVoicePackAdapter(
                 stagedMatchScore[target] = matchScore
             }
 
+            // Multi-source pool aggregation for PC split SFX banks (tanks_* / aircraft_* -> mobile_tanks / mobile_base / mobile)
+            poolTargets.forEachIndexed { poolIdx, rawTarget ->
+                if (isCancelled()) throw CancellationException("用户已终止生成")
+                val target = rawTarget.replace('\\', '/').trimStart('/')
+                if (target in stagedMap) return@forEachIndexed
+
+                val stepIndex = regularItems.size + poolIdx
+                val baseP = 0.05f + 0.70f * (stepIndex.toFloat() / totalWorkSteps)
+                val stepSpan = 0.70f / totalWorkSteps
+                val transplantSpan = if (boostActive) stepSpan * 0.35f else stepSpan
+
+                val templateFile = resolveMobileTemplateBank(
+                    targetRelativePath = target,
+                    provider = provider,
+                    soundRoot = soundRoot,
+                    cacheDir = templateCacheDir
+                )
+                if (templateFile == null) {
+                    missingPoolTemplateCount++
+                    return@forEachIndexed
+                }
+
+                val targetFileName = target.substringAfterLast('/')
+                val isPreloadedLobbyBank =
+                    targetFileName.equals("mobile_base.assets.bank", ignoreCase = true) ||
+                        targetFileName.equals("mobile.assets.bank", ignoreCase = true)
+
+                onProgress(
+                    baseP,
+                    if (isPreloadedLobbyBank) {
+                        "正在聚合原位替换 $targetFileName（${validPooledFiles.size} 个源池 · 防爆音）..."
+                    } else {
+                        "正在聚合重铸 $targetFileName（${validPooledFiles.size} 个源池）..."
+                    }
+                )
+                val outBank = File(transplantedDir, "pool_${poolIdx}_${target.replace('/', '_')}")
+                val transplantRes = FmodBankRepacker.transplantMatchingSamplesFromPool(
+                    mobileTemplateFile = templateFile,
+                    pcSourceFiles = validPooledFiles,
+                    outputFile = outBank,
+                    externalSampleDecoderFactory = vorbisDecoderFactory,
+                    preserveFixedOffsets = isPreloadedLobbyBank,
+                    volumeBoost = if (isPreloadedLobbyBank) session.volumeBoost else VolumeBoostPreset.ORIGINAL,
+                    isCancelled = isCancelled,
+                    onProgress = { subP, subMsg ->
+                        onProgress(baseP + transplantSpan * subP, "$targetFileName: $subMsg")
+                    }
+                )
+                if (transplantRes.isFailure) {
+                    val err = transplantRes.exceptionOrNull()
+                    if (err is CancellationException) throw err
+                    lastPoolErrorMessage = err?.message?.takeIf { it.isNotBlank() } ?: lastPoolErrorMessage
+                    return@forEachIndexed
+                }
+                val tr = transplantRes.getOrThrow()
+                if (tr.matchedCount <= 0) {
+                    zeroMatchSkippedBanks++
+                    runCatching { outBank.delete() }
+                    return@forEachIndexed
+                }
+
+                var finalFile = outBank
+                var didInPlaceBoost = false
+                if (isPreloadedLobbyBank && boostActive) {
+                    didInPlaceBoost = true
+                    boostedTracksCount += tr.matchedCount
+                }
+                if (boostActive && !didInPlaceBoost && !isPreloadedLobbyBank) {
+                    val boostOut = File(boostedDir, "pool_${poolIdx}_${target.replace('/', '_')}")
+                    boostOut.parentFile?.mkdirs()
+                    val boostStart = baseP + transplantSpan
+                    val boostSpan = stepSpan - transplantSpan
+                    val boostedCount = FmodBankRepacker.repackAllAudioBlocks(
+                        sourceBankFile = finalFile,
+                        outputMode = Fsb5Mode.FADPCM,
+                        outputFile = boostOut,
+                        volumeBoost = session.volumeBoost,
+                        externalSampleDecoderFactory = vorbisDecoderFactory,
+                        isCancelled = isCancelled,
+                        onProgress = { subP, subMsg ->
+                            onProgress(
+                                boostStart + boostSpan * subP,
+                                "音量增强 (${session.volumeBoost.shortLabel}): $subMsg"
+                            )
+                        }
+                    ).getOrThrow()
+                    if (boostedCount > 0 && boostOut.exists()) {
+                        finalFile = boostOut
+                        boostedTracksCount += boostedCount
+                    }
+                }
+
+                stagedMap[target] = finalFile
+                stagedMatchScore[target] = tr.matchedCount
+                transplantedBanks++
+                pooledTransplantedBanks++
+                totalMatchedTracks += tr.matchedCount
+                totalMobileSlots += tr.totalMobileSlots
+            }
+
             if (isCancelled()) throw CancellationException("用户已终止生成")
             require(stagedMap.isNotEmpty()) {
-                when {
-                    zeroMatchSkippedBanks > 0 ->
-                        "所选 Bank 与手游原版音轨名均无匹配（已拦截空替换），请勾选包含车组语音的语言文件（如 _de / _en / _ru / _zh）"
-                    emptySkippedBanks > 0 ->
-                        "所选 Bank 均为 0 音频空占位文件，请改勾选包含实际音轨的语言文件"
-                    else -> "未能生成有效的手游 .bank 文件"
-                }
+                buildEmptyStageErrorMessage(
+                    zeroMatchSkippedBanks = zeroMatchSkippedBanks,
+                    emptySkippedBanks = emptySkippedBanks,
+                    strippedNameTableSkippedBanks = strippedNameTableSkippedBanks,
+                    missingPoolTemplateCount = missingPoolTemplateCount,
+                    lastPoolErrorMessage = lastPoolErrorMessage
+                )
             }
 
             val skippedHint = buildList {
+                if (strippedNameTableSkippedBanks > 0) add("跳过 $strippedNameTableSkippedBanks 个无音轨名表文件")
                 if (zeroMatchSkippedBanks > 0) add("跳过 $zeroMatchSkippedBanks 个无匹配音轨文件")
                 if (emptySkippedBanks > 0) add("跳过 $emptySkippedBanks 个空占位文件")
             }.joinToString("、")
             val overrideHint = if (totalEventOverrideTracks > 0) "（含事件图还原 $totalEventOverrideTracks 条自定义语音）" else ""
+            val poolHint = if (pooledTransplantedBanks > 0) "（${validPooledFiles.size} 个分拆源聚合至 $pooledTransplantedBanks 个手游大 Bank）" else ""
             val baseDesc = when {
                 transplantedBanks > 0 && rawCopiedBanks == 0 ->
-                    "PC 端游无损音轨移植 · 匹配 $totalMatchedTracks/$totalMobileSlots 条语音$overrideHint"
+                    "PC 端游无损音轨移植 · 匹配 $totalMatchedTracks/$totalMobileSlots 条音轨$overrideHint$poolHint"
                 transplantedBanks > 0 ->
-                    "无损移植 $transplantedBanks 个 Bank（$totalMatchedTracks/$totalMobileSlots 条音轨$overrideHint），另直接映射 $rawCopiedBanks 个"
+                    "无损移植 $transplantedBanks 个 Bank（$totalMatchedTracks/$totalMobileSlots 条音轨$overrideHint$poolHint），另直接映射 $rawCopiedBanks 个"
                 else ->
                     "由 PC 端游语音包转换，共 ${stagedMap.size} 个 Bank（未读取到手游原版模板，仅做文件名映射）"
             }.let { if (skippedHint.isNotBlank()) "$it · $skippedHint" else it }
@@ -756,16 +933,101 @@ class PcVoicePackAdapter(
     }
 
     companion object {
+        val MOBILE_SFX_POOL_TARGETS = listOf(
+            "mobile_tanks.assets.bank",
+            "mobile_base.assets.bank",
+            "mobile.assets.bank"
+        )
+
+        private val PC_SPLIT_SFX_PREFIXES = listOf(
+            "tanks_",
+            "aircraft_",
+            "ships_",
+            "weapons_",
+            "explosions_",
+            "engines_",
+            "effects_",
+            "ambient_",
+            "objects_",
+            "helicopters_"
+        )
+
+        fun isPcSplitSfxBank(fileName: String): Boolean {
+            val clean = stripDuplicateDownloadSuffix(fileName).lowercase()
+            if (!clean.endsWith(".assets.bank")) return false
+            if (clean.startsWith("masterbank") || clean.contains("crew_dialog")) return false
+            return PC_SPLIT_SFX_PREFIXES.any { prefix ->
+                clean.startsWith(prefix) || clean.startsWith("_$prefix")
+            }
+        }
+
+        fun resolveAvailableSfxPoolTargets(installedGameBanks: List<String>): List<String> {
+            if (installedGameBanks.isEmpty()) return emptyList()
+            val byFileNameLower = installedGameBanks.associateBy { it.substringAfterLast('/').lowercase() }
+            return MOBILE_SFX_POOL_TARGETS.mapNotNull { byFileNameLower[it] }
+        }
+
+        fun buildStrippedNameTableNotice(
+            items: List<BankMappingItem>,
+            hasCustomEventOverrides: Boolean
+        ): String? {
+            if (hasCustomEventOverrides) return null
+            val audioItems = items.filter { (it.bankInfo?.totalSubsounds ?: 0) > 0 }
+            if (audioItems.isEmpty()) return null
+            val strippedCount = audioItems.count { it.bankInfo?.hasStrippedNameTable == true }
+            if (strippedCount == 0) return null
+            return if (strippedCount == audioItems.size) {
+                "检测到该端游包内 $strippedCount 个音频文件在打包时均被作者剥离了 FSB5 音轨名称表（nameSize = 0），无法自动按名称对齐手游槽位，暂不支持自动无损移植。"
+            } else {
+                "检测到包内有 $strippedCount 个音频文件在打包时被剥离了 FSB5 音轨名称表（nameSize = 0），无法自动对齐手游槽位，已自动取消勾选。"
+            }
+        }
+
+        fun buildPooledSfxNotice(
+            items: List<BankMappingItem>,
+            sfxPoolTargetPaths: List<String>
+        ): String? {
+            val pooledCount = items.count { it.confidence == MatchConfidence.POOLED_SFX && it.enabled }
+            if (pooledCount <= 0) return null
+            if (sfxPoolTargetPaths.isEmpty()) {
+                return "已识别 $pooledCount 个端游分拆音效 Bank，请先在「设置」授予游戏目录权限以读取 mobile_tanks / mobile_base / mobile 模板后再聚合移植。"
+            }
+            val targetsText = sfxPoolTargetPaths.joinToString(" / ") { it.substringAfterLast('/') }
+            return "已识别 $pooledCount 个端游分拆音效 Bank，将合并构建统一音轨样本池并按精确音轨名聚合移植到 $targetsText（mobile_base 与 mobile 保持原位等长替换防爆音）。"
+        }
+
+        fun buildEmptyStageErrorMessage(
+            zeroMatchSkippedBanks: Int,
+            emptySkippedBanks: Int,
+            strippedNameTableSkippedBanks: Int,
+            missingPoolTemplateCount: Int = 0,
+            lastPoolErrorMessage: String? = null
+        ): String = when {
+            strippedNameTableSkippedBanks > 0 ->
+                "所选 Bank 在打包时被作者剥离了 FSB5 音轨名称表（nameSize = 0），无法自动对齐手游槽位，暂不支持无损移植"
+            missingPoolTemplateCount > 0 ->
+                "未读取到手游原版音效模板（mobile_tanks / mobile_base / mobile），请先在「设置」授予游戏目录权限后再进行聚合移植"
+            !lastPoolErrorMessage.isNullOrBlank() ->
+                "音效池聚合移植失败：$lastPoolErrorMessage"
+            zeroMatchSkippedBanks > 0 ->
+                "所选 Bank 与手游原版音轨名均无匹配（已拦截空替换），请勾选包含车组语音的语言文件（如 _de / _en / _ru / _zh）"
+            emptySkippedBanks > 0 ->
+                "所选 Bank 均为 0 音频空占位文件，请改勾选包含实际音轨的语言文件"
+            else -> "未能生成有效的手游 .bank 文件"
+        }
+
         fun shouldAutoEnableMapping(
             sourceFileName: String,
             isValidFmodFile: Boolean,
             isMetadataOnlyStub: Boolean,
             confidence: MatchConfidence,
-            hasScannedGameDir: Boolean
+            hasScannedGameDir: Boolean,
+            hasStrippedNameTable: Boolean = false
         ): Boolean {
             if (!isValidFmodFile) return false
             if (sourceFileName.lowercase().startsWith("masterbank")) return false
             if (isMetadataOnlyStub) return false
+            if (hasStrippedNameTable) return false
             if (hasScannedGameDir && confidence == MatchConfidence.UNMATCHED) return false
             return true
         }
@@ -777,7 +1039,11 @@ class PcVoicePackAdapter(
          */
         fun deduplicateTargetCollisions(items: List<BankMappingItem>): List<BankMappingItem> {
             val enabledByTarget = items
-                .filter { it.enabled && it.targetRelativePath.isNotBlank() }
+                .filter {
+                    it.enabled &&
+                        it.confidence != MatchConfidence.POOLED_SFX &&
+                        it.targetRelativePath.isNotBlank()
+                }
                 .groupBy { it.targetRelativePath.replace('\\', '/').trimStart('/').lowercase() }
 
             val winnersByTarget = mutableMapOf<String, BankMappingItem>()
@@ -910,6 +1176,7 @@ class PcVoicePackAdapter(
             val activeAudioItems = items.filter { it.enabled && (it.bankInfo?.totalSubsounds ?: 0) > 0 }
             if (activeAudioItems.isEmpty()) return null
             if (activeAudioItems.any { it.bankInfo?.hasCorruptedSndh == true }) return null
+            if (activeAudioItems.any { it.bankInfo?.hasStrippedNameTable == true }) return null
             if (preloadedReferenceSizes.isNotEmpty()) {
                 val hasOffsetMismatch = activeAudioItems.any { item ->
                     val targetLow = item.targetRelativePath.substringAfterLast('/').lowercase()
@@ -1130,6 +1397,27 @@ class PcVoicePackAdapter(
                         targetRelativePath = matchedPath,
                         confidence = conf,
                         note = noteText
+                    )
+                }
+            }
+
+            // 2.5. PC split SFX banks (e.g. tanks_*, aircraft_*) -> aggregate pool into mobile_tanks / mobile_base / mobile
+            if (isPcSplitSfxBank(normalizedFileName)) {
+                val availablePoolTargets = if (installedGameBanks.isNotEmpty()) {
+                    resolveAvailableSfxPoolTargets(installedGameBanks)
+                } else {
+                    MOBILE_SFX_POOL_TARGETS
+                }
+                if (availablePoolTargets.isNotEmpty()) {
+                    val targetSummary = availablePoolTargets.joinToString(" / ") { it.substringAfterLast('/') }
+                    return MatchDecision(
+                        targetRelativePath = targetSummary,
+                        confidence = MatchConfidence.POOLED_SFX,
+                        note = if (installedGameBanks.isNotEmpty()) {
+                            "端游分拆音效池 -> 聚合移植到 $targetSummary"
+                        } else {
+                            "端游分拆音效池 -> 需先授予游戏目录权限以聚合移植到 $targetSummary"
+                        }
                     )
                 }
             }

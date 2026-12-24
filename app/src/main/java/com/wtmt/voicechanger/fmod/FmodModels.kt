@@ -100,6 +100,8 @@ data class Fsb5ContainerInfo(
 ) {
     val hashHex: String
         get() = hashBytes.joinToString("") { "%02x".format(it) }
+    val hasStrippedNameTable: Boolean
+        get() = numSamples > 0 && nameTableSize == 0L
 }
 
 data class FmodBankInfo(
@@ -120,6 +122,11 @@ data class FmodBankInfo(
     val primaryMode: Fsb5Mode? get() = fsb5Blocks.firstOrNull()?.mode
     val isValidFmodFile: Boolean get() = isRiffFev || fsb5Blocks.isNotEmpty()
     val hasCorruptedSndh: Boolean get() = !sndhCorruptionReason.isNullOrBlank()
+    val hasStrippedNameTable: Boolean
+        get() = totalSubsounds > 0 &&
+            fsb5Blocks.filter { it.numSamples > 0 }.let { blocks ->
+                blocks.isNotEmpty() && blocks.all { it.hasStrippedNameTable }
+            }
 
     fun summaryLine(): String {
         if (!isValidFmodFile) return "非 FMOD Bank 文件"
@@ -130,7 +137,8 @@ data class FmodBankInfo(
         } else {
             "$ver · $mode"
         }
-        return if (hasCorruptedSndh) "$base · 偏移表损坏 · 可能爆音" else base
+        val withNameFlag = if (hasStrippedNameTable) "$base · 无音轨名表" else base
+        return if (hasCorruptedSndh) "$withNameFlag · 偏移表损坏 · 可能爆音" else withNameFlag
     }
 }
 

@@ -552,4 +552,275 @@ class FmodTransplantTest {
         )
         assertTrue(rejected.isFailure)
     }
+
+    @Test
+    fun `transplants matching samples from multi-source split SFX pool and ignores stripped-name-table bank`() {
+        val mobileBnki = ByteArray(32) { (0xD0 + it).toByte() }
+        val srcBnki = ByteArray(32) { (0x40 + it).toByte() }
+
+        val origShot = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 500 }, 1, Fsb5Mode.FADPCM)
+        val origCrash = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -500 }, 1, Fsb5Mode.FADPCM)
+        val origGun = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 700 }, 1, Fsb5Mode.FADPCM)
+        val origUntouched = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -900 }, 1, Fsb5Mode.FADPCM)
+
+        val mobFsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_120mm_shot", 44100, 1, 256, null, null, origShot),
+                FmodBankRepacker.BuiltSample("object_crash_wood", 44100, 1, 256, null, null, origCrash),
+                FmodBankRepacker.BuiltSample("aircraft_20mm_burst", 44100, 1, 256, null, null, origGun),
+                FmodBankRepacker.BuiltSample("track_001", 44100, 1, 256, null, null, origUntouched)
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+
+        // Source 1: FADPCM tanks_weapons.assets.bank
+        val pcShotFadpcm = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 12000 }, 1, Fsb5Mode.FADPCM)
+        val srcWeaponsFsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_120mm_shot", 44100, 1, 256, null, null, pcShotFadpcm)
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        // Source 2: Vorbis tanks_object_crash.assets.bank
+        val srcCrashFsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("object_crash_wood", 48000, 2, 320, null, null, ByteArray(128) { 0x51 })
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        // Source 3: Vorbis aircraft_guns.assets.bank
+        val srcGunsFsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("aircraft_20mm_burst", 44100, 1, 256, null, null, ByteArray(128) { 0x52 })
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        // Source 4: Stripped name table (nameTableSize == 0) -> parser synthesizes "track_001" but pool must ignore it
+        val strippedFsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("ignored_name", 44100, 1, 256, null, null, ByteArray(128) { 0x53 })
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1,
+            includeNames = false
+        )
+
+        val mobileFile = buildFmod202Bank(tempFolder.newFile("mobile_tanks_pool.assets.bank"), mobileBnki, mobFsb)
+        val weaponsFile = buildFmod202Bank(tempFolder.newFile("tanks_weapons.assets.bank"), srcBnki, srcWeaponsFsb)
+        val crashFile = buildFmod202Bank(tempFolder.newFile("tanks_object_crash.assets.bank"), srcBnki, srcCrashFsb)
+        val gunsFile = buildFmod202Bank(tempFolder.newFile("aircraft_guns.assets.bank"), srcBnki, srcGunsFsb)
+        val strippedFile = buildFmod202Bank(tempFolder.newFile("rtcm_stripped.assets.bank"), srcBnki, strippedFsb)
+        val outFile = tempFolder.newFile("out_mobile_tanks_pool.assets.bank")
+
+        val strippedInfo = FmodBankParser.parse(strippedFile).getOrThrow()
+        assertTrue(strippedInfo.hasStrippedNameTable)
+        assertTrue(strippedInfo.summaryLine().contains("无音轨名表"))
+
+        val mockDecoderFactory: () -> SampleDecoderSession = {
+            object : SampleDecoderSession {
+                override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio {
+                    val frames = sample.numSamples.toInt().coerceAtLeast(256)
+                    val ch = sample.channels.coerceAtLeast(1)
+                    return DecodedAudio(ShortArray(frames * ch) { 9000 }, sample.sampleRate, ch)
+                }
+                override fun close() {}
+            }
+        }
+
+        val res = FmodBankRepacker.transplantMatchingSamplesFromPool(
+            mobileTemplateFile = mobileFile,
+            pcSourceFiles = listOf(weaponsFile, crashFile, gunsFile, strippedFile),
+            outputFile = outFile,
+            externalSampleDecoderFactory = mockDecoderFactory
+        ).getOrThrow()
+
+        assertEquals(3, res.matchedCount)
+        assertEquals(1, res.preservedOriginalCount)
+        assertEquals(4, res.totalMobileSlots)
+        assertEquals(Fsb5Mode.FADPCM, res.codecMode)
+
+        val outInfo = FmodBankParser.parse(outFile).getOrThrow()
+        assertFalse(outInfo.hasCorruptedSndh)
+        val outBlock = outInfo.fsb5Blocks[0]
+        assertArrayEquals(
+            pcShotFadpcm,
+            FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[0]).getOrThrow()
+        )
+        assertFalse(
+            origCrash.contentEquals(
+                FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[1]).getOrThrow()
+            )
+        )
+        assertFalse(
+            origGun.contentEquals(
+                FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[2]).getOrThrow()
+            )
+        )
+        // Slot 3 ("track_001") was NOT polluted by strippedFile
+        assertArrayEquals(
+            origUntouched,
+            FmodBankParser.extractSampleRawBytes(outFile, outBlock, outBlock.samples[3]).getOrThrow()
+        )
+    }
+
+    @Test
+    fun `in-place fixed-offset pooled transplant patches combat slots from multiple sources while keeping lobby UI untouched`() {
+        val mobileBnki = ByteArray(32) { (0xE0 + it).toByte() }
+        val srcBnki = ByteArray(32) { (0x45 + it).toByte() }
+
+        val origCannon = FsbAudioCodec.encodeFromPcm16(ShortArray(512) { 1000 }, 1, Fsb5Mode.FADPCM)
+        val origExpl = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -1500 }, 1, Fsb5Mode.FADPCM)
+        val origClick = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -2000 }, 1, Fsb5Mode.FADPCM)
+        val mobBlock0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 512, null, null, origCannon),
+                FmodBankRepacker.BuiltSample("explosion_tank_01", 44100, 1, 256, null, null, origExpl),
+                FmodBankRepacker.BuiltSample("click", 44100, 1, 256, null, null, origClick)
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val mobFile = buildFmod202Bank(tempFolder.newFile("mobile_base_pool_inplace.assets.bank"), mobileBnki, mobBlock0)
+
+        val src1Fsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 48000, 2, 700, null, null, ByteArray(128) { 0x61 }),
+                FmodBankRepacker.BuiltSample("click", 44100, 1, 256, null, null, ByteArray(128) { 0x62 })
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        val src2Fsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("explosion_tank_01", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 14000 }, 1, Fsb5Mode.FADPCM))
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val src1File = buildFmod202Bank(tempFolder.newFile("tanks_weapons_inplace.assets.bank"), srcBnki, src1Fsb)
+        val src2File = buildFmod202Bank(tempFolder.newFile("tanks_explosions_inplace.assets.bank"), srcBnki, src2Fsb)
+        val outFile = tempFolder.newFile("out_mobile_base_pool_inplace.assets.bank")
+
+        val mockDecoderFactory: () -> SampleDecoderSession = {
+            object : SampleDecoderSession {
+                override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio {
+                    return DecodedAudio(ShortArray(700 * 2) { 11000 }, 48000, 2)
+                }
+                override fun close() {}
+            }
+        }
+
+        val res = FmodBankRepacker.transplantMatchingSamplesFromPool(
+            mobileTemplateFile = mobFile,
+            pcSourceFiles = listOf(src1File, src2File),
+            outputFile = outFile,
+            externalSampleDecoderFactory = mockDecoderFactory,
+            preserveFixedOffsets = true
+        ).getOrThrow()
+
+        assertEquals(2, res.matchedCount)
+        assertEquals(1, res.preservedOriginalCount)
+        assertEquals(mobFile.length(), outFile.length())
+
+        val origInfo = FmodBankParser.parse(mobFile).getOrThrow()
+        val outInfo = FmodBankParser.parse(outFile).getOrThrow()
+        assertEquals(origInfo.fsb5Blocks[0].dataFileOffset, outInfo.fsb5Blocks[0].dataFileOffset)
+        assertArrayEquals(
+            FmodBankParser.extractSampleRawBytes(mobFile, origInfo.fsb5Blocks[0], origInfo.fsb5Blocks[0].samples[2]).getOrThrow(),
+            FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[2]).getOrThrow()
+        )
+        assertFalse(
+            FmodBankParser.extractSampleRawBytes(mobFile, origInfo.fsb5Blocks[0], origInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+                .contentEquals(
+                    FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+                )
+        )
+        assertFalse(
+            FmodBankParser.extractSampleRawBytes(mobFile, origInfo.fsb5Blocks[0], origInfo.fsb5Blocks[0].samples[1]).getOrThrow()
+                .contentEquals(
+                    FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[1]).getOrThrow()
+                )
+        )
+    }
+
+    @Test
+    fun `in-place fixed-offset pooled transplant patches combat slots across multiple FSB5 blocks`() {
+        val mobileBnki = ByteArray(32) { (0xE8 + it).toByte() }
+        val srcBnki = ByteArray(32) { (0x55 + it).toByte() }
+
+        val origBlock0Combat = FsbAudioCodec.encodeFromPcm16(ShortArray(512) { 1000 }, 1, Fsb5Mode.FADPCM)
+        val origBlock0Ui = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -2000 }, 1, Fsb5Mode.FADPCM)
+        val origBlock1Combat = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 1500 }, 1, Fsb5Mode.FADPCM)
+        val origBlock1Ui = FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -1800 }, 1, Fsb5Mode.FADPCM)
+
+        val mobBlock0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 512, null, null, origBlock0Combat),
+                FmodBankRepacker.BuiltSample("click", 44100, 1, 256, null, null, origBlock0Ui)
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val mobBlock1 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("aircraft_20mm_burst", 44100, 1, 256, null, null, origBlock1Combat),
+                FmodBankRepacker.BuiltSample("ui_button_hover", 44100, 1, 256, null, null, origBlock1Ui)
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val mobFile = buildMultiBlockFmod202Bank(
+            target = tempFolder.newFile("mobile_dual_pool_inplace.assets.bank"),
+            bnkiPayload = mobileBnki,
+            blocks = listOf(mobBlock0, mobBlock1)
+        )
+
+        val srcFsb = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("cannon_mid_close-001", 44100, 1, 512, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(512) { 13000 }, 1, Fsb5Mode.FADPCM)),
+                FmodBankRepacker.BuiltSample("aircraft_20mm_burst", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 14500 }, 1, Fsb5Mode.FADPCM)),
+                FmodBankRepacker.BuiltSample("click", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 16000 }, 1, Fsb5Mode.FADPCM)),
+                FmodBankRepacker.BuiltSample("ui_button_hover", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 16000 }, 1, Fsb5Mode.FADPCM))
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val srcFile = buildFmod202Bank(tempFolder.newFile("rcsm_dual_src.assets.bank"), srcBnki, srcFsb)
+        val outFile = tempFolder.newFile("out_mobile_dual_pool_inplace.assets.bank")
+
+        val res = FmodBankRepacker.transplantMatchingSamplesFromPool(
+            mobileTemplateFile = mobFile,
+            pcSourceFiles = listOf(srcFile),
+            outputFile = outFile,
+            preserveFixedOffsets = true
+        ).getOrThrow()
+
+        assertEquals(2, res.matchedCount)
+        assertEquals(2, res.preservedOriginalCount)
+        assertEquals(4, res.totalMobileSlots)
+        assertEquals(mobFile.length(), outFile.length())
+
+        val origInfo = FmodBankParser.parse(mobFile).getOrThrow()
+        val outInfo = FmodBankParser.parse(outFile).getOrThrow()
+        assertEquals(2, outInfo.fsb5Blocks.size)
+        for (b in 0..1) {
+            assertEquals(origInfo.fsb5Blocks[b].dataFileOffset, outInfo.fsb5Blocks[b].dataFileOffset)
+            // Slot 0 (combat) replaced in-place
+            assertFalse(
+                FmodBankParser.extractSampleRawBytes(mobFile, origInfo.fsb5Blocks[b], origInfo.fsb5Blocks[b].samples[0]).getOrThrow()
+                    .contentEquals(
+                        FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[b], outInfo.fsb5Blocks[b].samples[0]).getOrThrow()
+                    )
+            )
+            // Slot 1 (UI) untouched byte-for-byte
+            assertArrayEquals(
+                FmodBankParser.extractSampleRawBytes(mobFile, origInfo.fsb5Blocks[b], origInfo.fsb5Blocks[b].samples[1]).getOrThrow(),
+                FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[b], outInfo.fsb5Blocks[b].samples[1]).getOrThrow()
+            )
+        }
+    }
 }

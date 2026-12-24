@@ -265,6 +265,8 @@ class PcSignatureAccumulator(
     private var hasMasterBank = false
     private var hasPcGroundNaming = false
     private var hasMobileGroundNewNaming = false
+    private var hasPcSplitSfxBank = false
+    private var hasMobileAggregateSfxBank = false
     private var hasMetadataBankStub = false
     private var corruptedBankInfo: String? = null
     private var offsetMismatchInfo: String? = null
@@ -306,6 +308,14 @@ class PcSignatureAccumulator(
             hasMetadataBankStub = true
         }
         if (fileName.endsWith(".assets.bank")) {
+            if (fileName == "mobile_tanks.assets.bank" ||
+                fileName == "mobile_base.assets.bank" ||
+                fileName == "mobile.assets.bank"
+            ) {
+                hasMobileAggregateSfxBank = true
+            } else if (com.wtmt.voicechanger.adapter.PcVoicePackAdapter.isPcSplitSfxBank(fileName)) {
+                hasPcSplitSfxBank = true
+            }
             if (corruptedBankInfo == null && headerPrefixBytes != null && headerPrefixBytes.size >= 20) {
                 val err = com.wtmt.voicechanger.fmod.FmodBankParser.inspectHeaderSndhCorruption(
                     headerPrefixBytes,
@@ -335,6 +345,9 @@ class PcSignatureAccumulator(
             if (hasMasterBank) add("包含端游 masterbank")
             if (hasPcGroundNaming && !hasMobileGroundNewNaming) {
                 add("包含端游 crew_dialogs_ground 命名（手游需移植至 ground_new）")
+            }
+            if (hasPcSplitSfxBank && !hasMobileAggregateSfxBank) {
+                add("包含端游分拆音效 Bank（tanks_* / aircraft_*，需聚合移植至手游音效大 Bank）")
             }
             if (hasMetadataBankStub && !hasMobileGroundNewNaming) add("包含端游索引 .bank 文件")
         }

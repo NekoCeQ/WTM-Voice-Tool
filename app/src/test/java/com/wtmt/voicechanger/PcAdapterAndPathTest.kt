@@ -627,9 +627,9 @@ class PcAdapterAndPathTest {
                     mode = mode,
                     numSamples = 1,
                     sampleHeaderSize = 8L,
-                    nameTableSize = 0L,
+                    nameTableSize = 32L,
                     dataSize = 128L,
-                    dataFileOffset = 68L,
+                    dataFileOffset = 100L,
                     hashBytes = ByteArray(16),
                     samples = listOf(
                         Fsb5SampleInfo(
@@ -752,5 +752,198 @@ class PcAdapterAndPathTest {
         mobileAcc.recordEntry("_crew_dialogs_ground_new_zh.assets.bank", 4_531_782L)
         mobileAcc.recordEntry("_crew_dialogs_common_zh.assets.bank", 16_676_580L)
         assertFalse(mobileAcc.buildHint().isLikelyPcPack)
+    }
+
+    @Test
+    fun `recognizes stripped name table banks and reports clear Chinese notice instead of misleading crew prompt`() {
+        val strippedBank = FmodBankInfo(
+            fileName = "_crew_dialogs_ground_zh.assets.bank",
+            fileSize = 18_000_000L,
+            isRiffFev = true,
+            fmodVersion = 142,
+            compatVersion = 142,
+            chunks = emptyList(),
+            sndhMode = SndhOffsetMode.ABSOLUTE_FILE,
+            sndhHeaderValue = 0,
+            sndhEntries = emptyList(),
+            fsb5Blocks = listOf(
+                Fsb5ContainerInfo(
+                    blockIndex = 0,
+                    fileOffset = 0L,
+                    totalSize = 1024L,
+                    version = 1,
+                    baseHeaderSize = 60,
+                    mode = Fsb5Mode.VORBIS,
+                    numSamples = 708,
+                    sampleHeaderSize = 5664L,
+                    nameTableSize = 0L,
+                    dataSize = 1024L,
+                    dataFileOffset = 5724L,
+                    hashBytes = ByteArray(16),
+                    samples = listOf(
+                        Fsb5SampleInfo(0, "track_001", 44100, 1, 44100L, 0L, 512L)
+                    )
+                )
+            )
+        )
+        assertTrue(strippedBank.hasStrippedNameTable)
+        assertTrue(strippedBank.summaryLine().contains("无音轨名表"))
+
+        assertFalse(
+            PcVoicePackAdapter.shouldAutoEnableMapping(
+                sourceFileName = "_crew_dialogs_ground_zh.assets.bank",
+                isValidFmodFile = true,
+                isMetadataOnlyStub = false,
+                confidence = MatchConfidence.NORMALIZED,
+                hasScannedGameDir = true,
+                hasStrippedNameTable = true
+            )
+        )
+
+        val item = BankMappingItem(
+            sourceRelativePath = "_crew_dialogs_ground_zh.assets.bank",
+            sourceFile = File("_crew_dialogs_ground_zh.assets.bank"),
+            targetRelativePath = "_crew_dialogs_ground_new_zh.assets.bank",
+            confidence = MatchConfidence.NORMALIZED,
+            bankInfo = strippedBank,
+            enabled = false
+        )
+        val notice = PcVoicePackAdapter.buildStrippedNameTableNotice(listOf(item), hasCustomEventOverrides = false)
+        assertTrue(notice != null && notice.contains("剥离") && notice.contains("nameSize = 0"))
+
+        assertEquals(
+            null,
+            PcVoicePackAdapter.detectLikelyHealthyMobilePackNotice(
+                items = listOf(item.copy(enabled = true, confidence = MatchConfidence.EXACT)),
+                hasDetectedGameDir = true,
+                hasCustomEventOverrides = false
+            )
+        )
+
+        val errMsg = PcVoicePackAdapter.buildEmptyStageErrorMessage(
+            zeroMatchSkippedBanks = 0,
+            emptySkippedBanks = 0,
+            strippedNameTableSkippedBanks = 1
+        )
+        assertTrue(errMsg.contains("剥离") && errMsg.contains("音轨名称表"))
+        assertFalse(errMsg.contains("请勾选包含车组语音的语言文件"))
+    }
+
+    @Test
+    fun `maps PC split SFX banks to pooled mobile targets and keeps all pooled items enabled without deduplication`() {
+        assertTrue(PcVoicePackAdapter.isPcSplitSfxBank("tanks_effects.assets.bank"))
+        assertTrue(PcVoicePackAdapter.isPcSplitSfxBank("tanks_object_crash.assets.bank"))
+        assertTrue(PcVoicePackAdapter.isPcSplitSfxBank("aircraft_guns.assets.bank"))
+        assertFalse(PcVoicePackAdapter.isPcSplitSfxBank("tanks_effects.bank"))
+        assertFalse(PcVoicePackAdapter.isPcSplitSfxBank("_crew_dialogs_ground_zh.assets.bank"))
+        assertFalse(PcVoicePackAdapter.isPcSplitSfxBank("masterbank.assets.bank"))
+
+        val installed = listOf(
+            "_crew_dialogs_ground_new_zh.assets.bank",
+            "mobile_tanks.assets.bank",
+            "mobile_base.assets.bank",
+            "mobile.assets.bank"
+        )
+        val matchEffects = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "tanks_effects.assets.bank",
+            installedGameBanks = installed,
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        val matchGuns = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "aircraft_guns.assets.bank",
+            installedGameBanks = installed,
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        assertEquals(MatchConfidence.POOLED_SFX, matchEffects.confidence)
+        assertEquals(MatchConfidence.POOLED_SFX, matchGuns.confidence)
+        assertEquals(
+            "mobile_tanks.assets.bank / mobile_base.assets.bank / mobile.assets.bank",
+            matchEffects.targetRelativePath
+        )
+        assertTrue(
+            PcVoicePackAdapter.shouldAutoEnableMapping(
+                sourceFileName = "tanks_effects.assets.bank",
+                isValidFmodFile = true,
+                isMetadataOnlyStub = false,
+                confidence = MatchConfidence.POOLED_SFX,
+                hasScannedGameDir = true
+            )
+        )
+
+        val pooledItems = listOf(
+            BankMappingItem(
+                id = "fx",
+                sourceRelativePath = "tanks_effects.assets.bank",
+                sourceFile = File("tanks_effects.assets.bank"),
+                targetRelativePath = matchEffects.targetRelativePath,
+                confidence = MatchConfidence.POOLED_SFX,
+                bankInfo = null,
+                enabled = true
+            ),
+            BankMappingItem(
+                id = "guns",
+                sourceRelativePath = "aircraft_guns.assets.bank",
+                sourceFile = File("aircraft_guns.assets.bank"),
+                targetRelativePath = matchGuns.targetRelativePath,
+                confidence = MatchConfidence.POOLED_SFX,
+                bankInfo = null,
+                enabled = true
+            )
+        )
+        val deduped = PcVoicePackAdapter.deduplicateTargetCollisions(pooledItems)
+        assertTrue(deduped.all { it.enabled })
+
+        val poolNotice = PcVoicePackAdapter.buildPooledSfxNotice(
+            items = deduped,
+            sfxPoolTargetPaths = PcVoicePackAdapter.resolveAvailableSfxPoolTargets(installed)
+        )
+        assertTrue(poolNotice != null && poolNotice.contains("2 个端游分拆音效 Bank") && poolNotice.contains("mobile_tanks.assets.bank"))
+
+        // PcSignatureAccumulator detects RCSM-like split SFX zip/folder as PC pack
+        val rcsmAcc = com.wtmt.voicechanger.data.PcSignatureAccumulator("RCSM_Build")
+        rcsmAcc.recordEntry("tanks_effects.assets.bank", 12_000_000L)
+        rcsmAcc.recordEntry("tanks_weapons.assets.bank", 9_000_000L)
+        rcsmAcc.recordEntry("aircraft_guns.assets.bank", 6_000_000L)
+        val rcsmHint = rcsmAcc.buildHint()
+        assertTrue(rcsmHint.isLikelyPcPack)
+        assertTrue(rcsmHint.reason.contains("分拆音效"))
+    }
+
+    @Test
+    fun `split SFX banks still classify as POOLED_SFX without game dir permission and empty stage surfaces pool error`() {
+        val matchNoPerm = PcVoicePackAdapter.matchPcBankFilename(
+            sourceFileName = "tanks_effects.assets.bank",
+            installedGameBanks = emptyList(),
+            languageTarget = LanguageTarget.AUTO_MATCH
+        )
+        assertEquals(MatchConfidence.POOLED_SFX, matchNoPerm.confidence)
+        assertEquals(
+            "mobile_tanks.assets.bank / mobile_base.assets.bank / mobile.assets.bank",
+            matchNoPerm.targetRelativePath
+        )
+
+        val item = BankMappingItem(
+            id = "fx-no-perm",
+            sourceRelativePath = "tanks_effects.assets.bank",
+            sourceFile = File("tanks_effects.assets.bank"),
+            targetRelativePath = matchNoPerm.targetRelativePath,
+            confidence = MatchConfidence.POOLED_SFX,
+            bankInfo = null,
+            enabled = true
+        )
+        val noPermNotice = PcVoicePackAdapter.buildPooledSfxNotice(
+            items = listOf(item),
+            sfxPoolTargetPaths = emptyList()
+        )
+        assertTrue(noPermNotice != null && noPermNotice.contains("授予游戏目录权限"))
+
+        val errMsg = PcVoicePackAdapter.buildEmptyStageErrorMessage(
+            zeroMatchSkippedBanks = 1,
+            emptySkippedBanks = 0,
+            strippedNameTableSkippedBanks = 0,
+            missingPoolTemplateCount = 0,
+            lastPoolErrorMessage = "模板 FSB5 解码异常"
+        )
+        assertTrue(errMsg.contains("音效池聚合移植失败") && errMsg.contains("模板 FSB5 解码异常"))
     }
 }

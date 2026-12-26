@@ -56,7 +56,7 @@ class AudioLoudnessProcessorTest {
         val loud = generateSine(4410, 0.85)
         val boosted = AudioLoudnessProcessor.processPcm16(loud, VolumeBoostPreset.BOOST_12DB)
         val maxAbs = boosted.maxOf { abs(it.toInt()) }
-        assertTrue("Soft limiter ceiling should stay below 32767, got $maxAbs", maxAbs <= 32400)
+        assertTrue("Soft limiter ceiling (0.90) should stay <= 29600, got $maxAbs", maxAbs <= 29600)
         // Verify polarity preserved (no sign wrap-around overflow)
         for (i in loud.indices) {
             if (loud[i] > 100) assertTrue(boosted[i] > 0)

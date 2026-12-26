@@ -27,6 +27,7 @@ class AdbDaemonProtocolTest {
         val server = AdbDaemonServer(
             requestedPort = 0,
             secretToken = secret,
+            daemonVersion = 70,
             allowedRoots = listOf(allowedRoot.canonicalPath)
         )
         server.startAsync()
@@ -38,9 +39,12 @@ class AdbDaemonProtocolTest {
             // Unauthorized token must be rejected
             assertNull(badClient.ping())
 
-            // Authorized ping must succeed
+            // Authorized ping must succeed and report configured daemon version
             val ping = goodClient.ping()
             assertNotNull(ping)
+            assertEquals(70, ping!!.version)
+            assertEquals(71, com.wtmt.voicechanger.adb.DaemonPingInfo.parse("uid=2000,ver=71").version)
+            assertEquals(1, com.wtmt.voicechanger.adb.DaemonPingInfo.parse("uid=2000").version)
 
             // Prepare source payload (200 KB binary)
             val srcFile = tempFolder.newFile("source_voice.bank")

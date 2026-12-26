@@ -835,4 +835,216 @@ class FmodTransplantTest {
             )
         }
     }
+
+    @Test
+    fun `repackAllAudioBlocks with preserveFixedOffsets boosts combat FADPCM and skips UI and Vorbis blocks`() {
+        val bnki = ByteArray(32) { (0xC1 + it).toByte() }
+        val combatPcm = ShortArray(512) { i -> ((i % 32) * 180 - 2800).toShort() }
+        val uiPcm = ShortArray(256) { i -> ((i % 16) * 220 - 1600).toShort() }
+        val vorbisBgmPayload = ByteArray(96) { (0x41 + (it % 29)).toByte() }
+
+        val block0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample(
+                    name = "cannon_mid_close-001",
+                    sampleRate = 44100,
+                    channels = 1,
+                    numSamples = 512,
+                    loopStart = null,
+                    loopEnd = null,
+                    rawBytes = FsbAudioCodec.encodeFromPcm16(combatPcm, 1, Fsb5Mode.FADPCM)
+                ),
+                FmodBankRepacker.BuiltSample(
+                    name = "click",
+                    sampleRate = 44100,
+                    channels = 1,
+                    numSamples = 256,
+                    loopStart = null,
+                    loopEnd = null,
+                    rawBytes = FsbAudioCodec.encodeFromPcm16(uiPcm, 1, Fsb5Mode.FADPCM)
+                )
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val block1 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample(
+                    name = "hangar_theme_loop",
+                    sampleRate = 48000,
+                    channels = 2,
+                    numSamples = 48000,
+                    loopStart = null,
+                    loopEnd = null,
+                    rawBytes = vorbisBgmPayload
+                )
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        val srcFile = buildMultiBlockFmod202Bank(
+            target = tempFolder.newFile("mobile_boost_inplace.assets.bank"),
+            bnkiPayload = bnki,
+            blocks = listOf(block0, block1)
+        )
+        val outFile = tempFolder.newFile("out_mobile_boost_inplace.assets.bank")
+
+        val processedTracks = FmodBankRepacker.repackAllAudioBlocks(
+            sourceBankFile = srcFile,
+            outputMode = Fsb5Mode.FADPCM,
+            outputFile = outFile,
+            volumeBoost = VolumeBoostPreset.BOOST_6DB,
+            preserveFixedOffsets = true
+        ).getOrThrow()
+
+        assertEquals(2, processedTracks)
+        assertEquals(srcFile.length(), outFile.length())
+
+        val origInfo = FmodBankParser.parse(srcFile).getOrThrow()
+        val outInfo = FmodBankParser.parse(outFile).getOrThrow()
+        assertEquals(2, outInfo.fsb5Blocks.size)
+        for (b in 0..1) {
+            assertEquals(origInfo.fsb5Blocks[b].dataFileOffset, outInfo.fsb5Blocks[b].dataFileOffset)
+            assertEquals(origInfo.fsb5Blocks[b].samples.size, outInfo.fsb5Blocks[b].samples.size)
+            for (s in origInfo.fsb5Blocks[b].samples.indices) {
+                assertEquals(
+                    origInfo.fsb5Blocks[b].samples[s].dataOffsetInFsbData,
+                    outInfo.fsb5Blocks[b].samples[s].dataOffsetInFsbData
+                )
+            }
+        }
+
+        // Block 0 slot 0 (combat) must be boosted in-place
+        val origCombatRaw = FmodBankParser.extractSampleRawBytes(srcFile, origInfo.fsb5Blocks[0], origInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+        val outCombatRaw = FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+        assertFalse(origCombatRaw.contentEquals(outCombatRaw))
+
+        // Block 0 slot 1 (lobby UI "click") must remain byte-for-byte untouched
+        assertArrayEquals(
+            FmodBankParser.extractSampleRawBytes(srcFile, origInfo.fsb5Blocks[0], origInfo.fsb5Blocks[0].samples[1]).getOrThrow(),
+            FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[1]).getOrThrow()
+        )
+        // Block 1 (VORBIS BGM) must remain byte-for-byte untouched
+        assertArrayEquals(
+            FmodBankParser.extractSampleRawBytes(srcFile, origInfo.fsb5Blocks[1], origInfo.fsb5Blocks[1].samples[0]).getOrThrow(),
+            FmodBankParser.extractSampleRawBytes(outFile, outInfo.fsb5Blocks[1], outInfo.fsb5Blocks[1].samples[0]).getOrThrow()
+        )
+    }
+
+    @Test
+    fun `repackMultipleBlocks updates edits across multiple blocks and guards preloaded Vorbis edits`() {
+        val bnki = ByteArray(32) { (0x93 + it).toByte() }
+        val block0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("slot_a_0", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 1000 }, 1, Fsb5Mode.FADPCM)),
+                FmodBankRepacker.BuiltSample("slot_a_1", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -1200 }, 1, Fsb5Mode.FADPCM))
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val block1 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("slot_b_0", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 800 }, 1, Fsb5Mode.FADPCM)),
+                FmodBankRepacker.BuiltSample("slot_b_1", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { -900 }, 1, Fsb5Mode.FADPCM))
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val srcFile = buildMultiBlockFmod202Bank(
+            target = tempFolder.newFile("studio_dual_blocks.assets.bank"),
+            bnkiPayload = bnki,
+            blocks = listOf(block0, block1)
+        )
+        val srcInfo = FmodBankParser.parse(srcFile).getOrThrow()
+        val replacementA = DecodedAudio(ShortArray(256) { 12000 }, 44100, 1)
+        val replacementB = DecodedAudio(ShortArray(256) { -13500 }, 44100, 1)
+        val outMulti = tempFolder.newFile("out_studio_dual_blocks.assets.bank")
+
+        val multiRes = FmodBankRepacker.repackMultipleBlocks(
+            sourceBankFile = srcFile,
+            bankInfo = srcInfo,
+            targetBlockIndices = listOf(0, 1),
+            replacementsByBlock = mapOf(
+                0 to mapOf(0 to replacementA),
+                1 to mapOf(1 to replacementB)
+            ),
+            outputMode = Fsb5Mode.FADPCM,
+            outputFile = outMulti
+        ).getOrThrow()
+
+        assertEquals(2, multiRes.replacedCount)
+        assertEquals(2, multiRes.preservedCount)
+
+        val outInfo = FmodBankParser.parse(outMulti).getOrThrow()
+        assertEquals(2, outInfo.fsb5Blocks.size)
+        // Block 0 slot 0 updated, slot 1 preserved
+        assertFalse(
+            FmodBankParser.extractSampleRawBytes(srcFile, srcInfo.fsb5Blocks[0], srcInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+                .contentEquals(
+                    FmodBankParser.extractSampleRawBytes(outMulti, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[0]).getOrThrow()
+                )
+        )
+        assertArrayEquals(
+            FmodBankParser.extractSampleRawBytes(srcFile, srcInfo.fsb5Blocks[0], srcInfo.fsb5Blocks[0].samples[1]).getOrThrow(),
+            FmodBankParser.extractSampleRawBytes(outMulti, outInfo.fsb5Blocks[0], outInfo.fsb5Blocks[0].samples[1]).getOrThrow()
+        )
+        // Block 1 slot 0 preserved, slot 1 updated
+        assertArrayEquals(
+            FmodBankParser.extractSampleRawBytes(srcFile, srcInfo.fsb5Blocks[1], srcInfo.fsb5Blocks[1].samples[0]).getOrThrow(),
+            FmodBankParser.extractSampleRawBytes(outMulti, outInfo.fsb5Blocks[1], outInfo.fsb5Blocks[1].samples[0]).getOrThrow()
+        )
+        assertFalse(
+            FmodBankParser.extractSampleRawBytes(srcFile, srcInfo.fsb5Blocks[1], srcInfo.fsb5Blocks[1].samples[1]).getOrThrow()
+                .contentEquals(
+                    FmodBankParser.extractSampleRawBytes(outMulti, outInfo.fsb5Blocks[1], outInfo.fsb5Blocks[1].samples[1]).getOrThrow()
+                )
+        )
+
+        // Preloaded mixed bank: unedited Vorbis block is skipped; edited Vorbis block fails loudly
+        val mixedVorbisBlock = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("bgm_vorbis", 48000, 1, 256, null, null, ByteArray(64) { 0x5A })
+            ),
+            mode = Fsb5Mode.VORBIS,
+            version = 1
+        )
+        val mixedFile = buildMultiBlockFmod202Bank(
+            target = tempFolder.newFile("studio_mixed_preloaded.assets.bank"),
+            bnkiPayload = bnki,
+            blocks = listOf(block0, mixedVorbisBlock)
+        )
+        val mixedInfo = FmodBankParser.parse(mixedFile).getOrThrow()
+        val mixedSkipOut = tempFolder.newFile("out_studio_mixed_skip.assets.bank")
+        val skipRes = FmodBankRepacker.repackMultipleBlocks(
+            sourceBankFile = mixedFile,
+            bankInfo = mixedInfo,
+            targetBlockIndices = listOf(0, 1),
+            replacementsByBlock = mapOf(0 to mapOf(0 to replacementA)),
+            outputMode = Fsb5Mode.FADPCM,
+            outputFile = mixedSkipOut,
+            preserveFixedOffsets = true
+        ).getOrThrow()
+        assertEquals(1, skipRes.replacedCount)
+        assertEquals(mixedFile.length(), mixedSkipOut.length())
+        val skipOutInfo = FmodBankParser.parse(mixedSkipOut).getOrThrow()
+        assertArrayEquals(
+            FmodBankParser.extractSampleRawBytes(mixedFile, mixedInfo.fsb5Blocks[1], mixedInfo.fsb5Blocks[1].samples[0]).getOrThrow(),
+            FmodBankParser.extractSampleRawBytes(mixedSkipOut, skipOutInfo.fsb5Blocks[1], skipOutInfo.fsb5Blocks[1].samples[0]).getOrThrow()
+        )
+
+        val mixedFailOut = tempFolder.newFile("out_studio_mixed_fail.assets.bank")
+        val failRes = FmodBankRepacker.repackMultipleBlocks(
+            sourceBankFile = mixedFile,
+            bankInfo = mixedInfo,
+            targetBlockIndices = listOf(0, 1),
+            replacementsByBlock = mapOf(
+                0 to mapOf(0 to replacementA),
+                1 to mapOf(0 to replacementB)
+            ),
+            outputMode = Fsb5Mode.FADPCM,
+            outputFile = mixedFailOut,
+            preserveFixedOffsets = true
+        )
+        assertTrue("Expected failure when editing a Vorbis block under preserveFixedOffsets", failRes.isFailure)
+    }
 }

@@ -719,7 +719,11 @@ class PcAdapterAndPathTest {
                 writeBytes(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
             }
             val err = runCatching {
-                com.wtmt.voicechanger.data.SafeZipExtractor.extractFromFile(fakeRar, File(tmpDir, "out")) { true }
+                com.wtmt.voicechanger.data.SafeZipExtractor.extractFromFile(
+                    fakeRar,
+                    File(tmpDir, "out"),
+                    entryFilter = { true }
+                )
             }.exceptionOrNull()
             assertTrue(err?.message.orEmpty().contains("RAR"))
         } finally {

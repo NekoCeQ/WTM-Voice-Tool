@@ -167,16 +167,16 @@ object WtmColors {
         private set
     var SurfaceElevated by mutableStateOf(Color(0xFF161A28))
         private set
-    var SurfaceGlass by mutableStateOf(Color(0x99141825))
+    var SurfaceGlass by mutableStateOf(Color(0xF0141418))
         private set
-    var SurfaceGlassElevated by mutableStateOf(Color(0xB81A2030))
+    var SurfaceGlassElevated by mutableStateOf(Color(0xF21B1B20))
         private set
     var SurfaceHighlight by mutableStateOf(Color(0xFF23293D))
         private set
 
     var BorderSubtle by mutableStateOf(Color(0x18FFFFFF))
         private set
-    var BorderGlass by mutableStateOf(Color(0x2EFFFFFF))
+    var BorderGlass by mutableStateOf(Color(0x1AFFFFFF))
         private set
     var BorderBright by mutableStateOf(Color(0x4DFFFFFF))
         private set
@@ -229,9 +229,9 @@ object WtmColors {
 
     var TextPrimary by mutableStateOf(Color(0xFFF8FAFC))
         private set
-    var TextSecondary by mutableStateOf(Color(0xFF9CA3AF))
+    var TextSecondary by mutableStateOf(Color(0xFFA1A1AA))
         private set
-    var TextMuted by mutableStateOf(Color(0xFF64748B))
+    var TextMuted by mutableStateOf(Color(0xFF76767F))
         private set
 
     internal fun applyAnimated(
@@ -302,8 +302,8 @@ object WtmColors {
 }
 
 object ObsidianShapes {
-    val CardLarge = RoundedCornerShape(22.dp)
-    val CardMedium = RoundedCornerShape(18.dp)
+    val CardLarge = RoundedCornerShape(20.dp)
+    val CardMedium = RoundedCornerShape(16.dp)
     val ButtonPrimary = RoundedCornerShape(14.dp)
     val ButtonCompact = RoundedCornerShape(12.dp)
     val InputField = RoundedCornerShape(14.dp)
@@ -328,61 +328,16 @@ object WtmSpacing {
  * and numeric metadata so Chinese body paragraphs keep natural character spacing.
  */
 val WtmTypography = Typography(
-    headlineSmall = TextStyle(
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp
-    ),
-    titleLarge = TextStyle(
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.2).sp
-    ),
-    titleMedium = TextStyle(
-        fontSize = 17.sp,
-        lineHeight = 23.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.1).sp
-    ),
-    titleSmall = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.SemiBold
-    ),
-    bodyLarge = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.Normal
-    ),
-    bodyMedium = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal
-    ),
-    bodySmall = TextStyle(
-        fontSize = 12.5.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.Normal
-    ),
-    labelLarge = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.SemiBold
-    ),
-    labelMedium = TextStyle(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Medium,
-        fontFeatureSettings = "tnum"
-    ),
-    labelSmall = TextStyle(
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        fontFeatureSettings = "tnum"
-    )
+    headlineSmall = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
+    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+    titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
+    titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 24.sp, fontWeight = FontWeight.Normal),
+    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
+    bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal),
+    labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+    labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
 )
 
 object WtmTextStyles {
@@ -443,11 +398,11 @@ fun WtmTheme(
     val ambientViolet = animThemeColor(if (isLight) Color(0x0A18181B) else Color(0x12A1A1AA), "ambientViolet")
     val surfaceDark = animThemeColor(if (isLight) Color(0xFFFFFFFF) else Color(0xFF141418), "surfaceDark")
     val surfaceElevated = animThemeColor(if (isLight) Color(0xFFFFFFFF) else Color(0xFF1B1B20), "surfaceElevated")
-    val surfaceGlass = animThemeColor(if (isLight) Color(0xD4FFFFFF) else Color(0xA817171C), "surfaceGlass")
-    val surfaceGlassElevated = animThemeColor(if (isLight) Color(0xE0FFFFFF) else Color(0xBA1E1E24), "surfaceGlassElevated")
+    val surfaceGlass = animThemeColor(if (isLight) Color(0xF7FFFFFF) else Color(0xF0141418), "surfaceGlass")
+    val surfaceGlassElevated = animThemeColor(if (isLight) Color(0xFAFFFFFF) else Color(0xF21B1B20), "surfaceGlassElevated")
     val surfaceHighlight = animThemeColor(if (isLight) Color(0xFFE8E8EC) else Color(0xFF25252C), "surfaceHighlight")
     val borderSubtle = animThemeColor(if (isLight) Color(0x14000000) else Color(0x14FFFFFF), "borderSubtle")
-    val borderGlass = animThemeColor(if (isLight) Color(0x1F000000) else Color(0x21FFFFFF), "borderGlass")
+    val borderGlass = animThemeColor(if (isLight) Color(0x17000000) else Color(0x1AFFFFFF), "borderGlass")
     val borderBright = animThemeColor(if (isLight) Color(0x33000000) else Color(0x38FFFFFF), "borderBright")
     val topBarHazeTint = animThemeColor(if (isLight) Color(0xC2F3F3F5) else Color(0x660A0A0C), "topBarHaze")
     val topBarOverlayTint = animThemeColor(if (isLight) Color(0xDCF3F3F5) else Color(0x880A0A0C), "topBarOverlay")
@@ -461,8 +416,8 @@ fun WtmTheme(
     val warningAmber = animThemeColor(if (isLight) Color(0xFFD97706) else Color(0xFFF59E0B), "amber")
     val purpleTag = animThemeColor(if (isLight) Color(0xFF7C3AED) else Color(0xFFC084FC), "purple")
     val textPrimary = animThemeColor(if (isLight) Color(0xFF111114) else Color(0xFFF5F5F7), "textPrimary")
-    val textSecondary = animThemeColor(if (isLight) Color(0xFF5A5A63) else Color(0xFF9898A2), "textSecondary")
-    val textMuted = animThemeColor(if (isLight) Color(0xFF8E8E98) else Color(0xFF63636D), "textMuted")
+    val textSecondary = animThemeColor(if (isLight) Color(0xFF55555E) else Color(0xFFA1A1AA), "textSecondary")
+    val textMuted = animThemeColor(if (isLight) Color(0xFF7A7A84) else Color(0xFF76767F), "textMuted")
     val animAccent = animThemeColor(palette.accent, "accent")
     val animGoldStart = animThemeColor(palette.gradientStart, "goldStart")
     val animGoldEnd = animThemeColor(palette.gradientEnd, "goldEnd")

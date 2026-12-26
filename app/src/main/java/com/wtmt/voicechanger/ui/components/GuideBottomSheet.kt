@@ -134,7 +134,7 @@ fun QuickGuideBottomSheet(
                 title = "新手完整指引与常见问题",
                 subtitle = "5 步掌握防校验大厅热替换流程",
                 icon = Icons.Rounded.HelpOutline,
-                iconTint = WtmColors.TechYellow,
+                iconTint = WtmColors.TextSecondary,
                 onClose = onDismiss
             )
 
@@ -166,7 +166,7 @@ fun QuickGuideBottomSheet(
                         Text(
                             text = "操作步骤：先原版进游戏 → 看到主大厅 → 再点悬浮窗替换",
                             fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = WtmColors.TextPrimary
                         )
                         Text(
@@ -187,7 +187,8 @@ fun QuickGuideBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         steps.forEachIndexed { idx, step ->
-                            val badgeColor = if (step.highlight) WtmColors.SignalGreen else WtmColors.TechYellow
+                            val badgeBg = if (step.highlight) WtmColors.SignalGreen.copy(alpha = 0.16f) else WtmColors.SurfaceHighlight
+                            val badgeTextColor = if (step.highlight) WtmColors.SignalGreen else WtmColors.TextSecondary
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -197,15 +198,21 @@ fun QuickGuideBottomSheet(
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clip(CircleShape)
-                                        .background(badgeColor.copy(alpha = 0.16f))
-                                        .border(1.dp, badgeColor.copy(alpha = 0.48f), CircleShape),
+                                        .background(badgeBg)
+                                        .then(
+                                            if (step.highlight) {
+                                                Modifier.border(1.dp, WtmColors.SignalGreen.copy(alpha = 0.48f), CircleShape)
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = step.number,
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeColor
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = badgeTextColor
                                     )
                                 }
                                 Column(
@@ -245,7 +252,7 @@ fun QuickGuideBottomSheet(
                 Text(
                     text = "常见问题与排障",
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = WtmColors.TextPrimary,
                     modifier = Modifier.padding(top = 4.dp, start = 2.dp)
                 )

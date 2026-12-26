@@ -121,7 +121,7 @@ fun VoiceStudioScreen(
                     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(draftSummary.updatedAt))
                 }
                 GlassCard(
-                    borderColor = WtmColors.TechYellow.copy(alpha = 0.55f),
+                    borderColor = WtmColors.BorderGlass,
                     containerColor = WtmColors.SurfaceElevated
                 ) {
                     Column(
@@ -135,13 +135,13 @@ fun VoiceStudioScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Restore,
                                 contentDescription = null,
-                                tint = WtmColors.TechYellow,
+                                tint = WtmColors.TextSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "继续上次草稿",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.TextPrimary,
                                 modifier = Modifier.weight(1f)
                             )
@@ -151,7 +151,7 @@ fun VoiceStudioScreen(
                             text = draftSummary.sourceFileName,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
-                            color = WtmColors.ElectricCyan,
+                            color = WtmColors.TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -201,14 +201,14 @@ fun VoiceStudioScreen(
                         Icon(
                             Icons.Rounded.GraphicEq,
                             contentDescription = null,
-                            tint = WtmColors.TechYellow,
+                            tint = WtmColors.TextSecondary,
                             modifier = Modifier.size(28.dp)
                         )
                         Column {
                             Text(
                                 text = "FMOD Bank 自制语音工坊",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.TextPrimary
                             )
                             Text(
@@ -300,8 +300,8 @@ fun VoiceStudioScreen(
                                         text = studioState.sourceFileName.ifBlank { bankInfo.fileName },
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = WtmColors.TechYellow,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WtmColors.TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -341,7 +341,7 @@ fun VoiceStudioScreen(
 
                             if (studioState.isPreloadedBank) {
                                 val nonFadpcmMode = block?.takeIf { it.mode != Fsb5Mode.FADPCM }?.mode
-                                val accentColor = if (nonFadpcmMode != null) WtmColors.TechYellow else WtmColors.ElectricCyan
+                                val accentColor = if (nonFadpcmMode != null) WtmColors.WarningAmber else WtmColors.TextSecondary
                                 GlassCard(
                                     borderColor = accentColor.copy(alpha = 0.45f),
                                     containerColor = WtmColors.BgDark,
@@ -376,9 +376,9 @@ fun VoiceStudioScreen(
                                 val isVorbis = block.mode.canRebuildToOgg
                                 GlassCard(
                                     borderColor = if (isVorbis) {
-                                        WtmColors.ElectricCyan.copy(alpha = 0.4f)
+                                        WtmColors.BorderSubtle
                                     } else {
-                                        WtmColors.TechYellow.copy(alpha = 0.45f)
+                                        WtmColors.WarningAmber.copy(alpha = 0.45f)
                                     },
                                     containerColor = WtmColors.BgDark,
                                     shape = ObsidianShapes.ButtonCompact
@@ -391,7 +391,7 @@ fun VoiceStudioScreen(
                                         Icon(
                                             imageVector = if (isVorbis) Icons.Rounded.GraphicEq else Icons.Rounded.Warning,
                                             contentDescription = null,
-                                            tint = if (isVorbis) WtmColors.ElectricCyan else WtmColors.TechYellow,
+                                            tint = if (isVorbis) WtmColors.TextSecondary else WtmColors.WarningAmber,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
@@ -544,7 +544,7 @@ fun VoiceStudioScreen(
 
     if (showGameBankSheet) {
         var bankSearchQuery by remember { mutableStateOf("") }
-        var bankCategoryFilter by remember { mutableStateOf(0) } // 0=全部 1=车组语音 2=炮声与引擎
+        var bankCategoryFilter by remember { mutableStateOf(0) } // 0=全部 1=车组语音 2=音效与引擎
         val filteredGameBanks = remember(gameBankItems, bankSearchQuery, bankCategoryFilter) {
             val q = bankSearchQuery.trim().lowercase()
             gameBankItems.filter { item ->
@@ -613,7 +613,7 @@ fun VoiceStudioScreen(
                         selected = bankCategoryFilter == 2,
                         onClick = { bankCategoryFilter = 2 },
                         shape = ObsidianShapes.Pill,
-                        label = { Text("炮声与引擎", fontSize = 11.5.sp) }
+                        label = { Text("音效与引擎", fontSize = 11.5.sp) }
                     )
                 }
                 if (filteredGameBanks.isEmpty()) {
@@ -712,7 +712,7 @@ fun VoiceStudioScreen(
                             if (studioState.isPreloadedBank) append(" · 原位等长")
                         },
                         fontSize = 12.sp,
-                        color = WtmColors.ElectricCyan
+                        color = WtmColors.TextSecondary
                     )
                     if (studioState.isPreloadedBank) {
                         Text(
@@ -834,8 +834,8 @@ private fun StudioSampleRow(
                         text = "#${"%03d".format(sample.index + 1)}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.ElectricCyan
+                        fontWeight = FontWeight.SemiBold,
+                        color = WtmColors.TextSecondary
                     )
                     Text(
                         text = sample.name,
@@ -872,7 +872,7 @@ private fun StudioSampleRow(
                     }
                 } else if (canExportWav) {
                     IconButton(onClick = onExportWav, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Download, contentDescription = "导出 WAV", tint = WtmColors.ElectricCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = "导出 WAV", tint = WtmColors.TextSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
                 IconButton(onClick = onReplace, modifier = Modifier.size(34.dp)) {

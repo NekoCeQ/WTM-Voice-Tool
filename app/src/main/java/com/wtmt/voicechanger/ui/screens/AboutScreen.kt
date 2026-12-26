@@ -163,7 +163,7 @@ fun AboutSubScreen(
                 // 1. Hero Brand & Version Card
                 item {
                     GlassCard(
-                        borderColor = WtmColors.TechYellow.copy(alpha = 0.28f),
+                        borderColor = WtmColors.BorderGlass,
                         shape = ObsidianShapes.CardLarge
                     ) {
                         Column(
@@ -178,7 +178,7 @@ fun AboutSubScreen(
                             Text(
                                 text = "WTMVoiceTool",
                                 style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.TextPrimary
                             )
 
@@ -227,7 +227,7 @@ fun AboutSubScreen(
 
                                 StatusPill(
                                     text = "GPL-3.0",
-                                    color = WtmColors.ElectricCyan
+                                    color = WtmColors.TextSecondary
                                 )
                             }
 
@@ -319,7 +319,7 @@ fun AboutSubScreen(
                                             color = WtmColors.OnAccent
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text("正在检查更新...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("正在检查更新...", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     } else {
                                         Icon(
                                             imageVector = Icons.Rounded.SystemUpdate,
@@ -327,7 +327,7 @@ fun AboutSubScreen(
                                             modifier = Modifier.size(17.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
-                                        Text("检查更新", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("检查更新", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -369,7 +369,7 @@ fun AboutSubScreen(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AboutActionRow(
                                 icon = Icons.Rounded.Code,
-                                iconTint = WtmColors.TechYellow,
+                                iconTint = WtmColors.TextSecondary,
                                 title = "GitHub 开源仓库",
                                 subtitle = "github.com/${UpdateChecker.REPO_OWNER}/${UpdateChecker.REPO_NAME}",
                                 trailingIcon = Icons.Rounded.OpenInNew,
@@ -381,7 +381,7 @@ fun AboutSubScreen(
                             )
                             AboutActionRow(
                                 icon = Icons.Rounded.History,
-                                iconTint = WtmColors.ElectricCyan,
+                                iconTint = WtmColors.TextSecondary,
                                 title = "版本发布与更新日志",
                                 subtitle = "前往 GitHub Releases 查看历史版本与安装包",
                                 trailingIcon = Icons.Rounded.OpenInNew,
@@ -393,7 +393,7 @@ fun AboutSubScreen(
                             )
                             AboutActionRow(
                                 icon = Icons.Rounded.BugReport,
-                                iconTint = WtmColors.SignalGreen,
+                                iconTint = WtmColors.TextSecondary,
                                 title = "问题反馈与建议",
                                 subtitle = "提交 Bug 反馈、机型适配或功能需求 (Issues)",
                                 trailingIcon = Icons.Rounded.OpenInNew,
@@ -405,7 +405,7 @@ fun AboutSubScreen(
                             )
                             AboutActionRow(
                                 icon = Icons.Rounded.Forum,
-                                iconTint = WtmColors.PurpleTag,
+                                iconTint = WtmColors.TextSecondary,
                                 title = "QQ 交流群：1135548214",
                                 subtitle = if (copiedQqGroupHint) {
                                     "已复制群号 1135548214，打开 QQ 搜索加入即可"
@@ -443,7 +443,7 @@ fun AboutSubScreen(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AboutActionRow(
                                 icon = Icons.Rounded.Person,
-                                iconTint = WtmColors.TechYellow,
+                                iconTint = WtmColors.TextSecondary,
                                 title = "NekoCeQ",
                                 subtitle = "项目作者、需求定义、实机测试与维护",
                                 trailingIcon = Icons.Rounded.OpenInNew,
@@ -455,7 +455,7 @@ fun AboutSubScreen(
                             )
                             AboutActionRow(
                                 icon = Icons.Rounded.AutoAwesome,
-                                iconTint = WtmColors.ElectricCyan,
+                                iconTint = WtmColors.TextSecondary,
                                 title = "Antigravity (Google DeepMind)",
                                 subtitle = "AI 协作架构设计、核心功能实现与界面构建",
                                 trailingIcon = null,
@@ -553,7 +553,7 @@ fun AboutSubScreen(
 
                             AboutActionRow(
                                 icon = Icons.Rounded.Gavel,
-                                iconTint = WtmColors.ElectricCyan,
+                                iconTint = WtmColors.TextSecondary,
                                 title = "开源协议 · GNU GPL-3.0",
                                 subtitle = "本软件以 GPL-3.0 协议自由开源，点击查看完整许可条款",
                                 trailingIcon = Icons.Rounded.OpenInNew,
@@ -711,13 +711,13 @@ private fun AboutTopBar(
             Text(
                 text = "关于与更新",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = WtmColors.TextPrimary
             )
         }
         HorizontalDivider(
-            thickness = 0.6.dp,
-            color = if (liquidEnabled) WtmColors.GlassHighlightSoft else WtmColors.BorderSubtle
+            thickness = 0.5.dp,
+            color = WtmColors.BorderSubtle
         )
     }
 }

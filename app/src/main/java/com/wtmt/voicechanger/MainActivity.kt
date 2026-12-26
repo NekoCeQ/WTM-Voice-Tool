@@ -58,6 +58,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -88,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -127,13 +130,10 @@ import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.ObsidianSnackbar
-import com.wtmt.voicechanger.ui.components.PulsingStatusDot
 import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
-import com.wtmt.voicechanger.ui.components.liquidGlassRimBrush
-import com.wtmt.voicechanger.ui.components.liquidGlassSheenBrush
 import com.wtmt.voicechanger.ui.screens.AboutSubScreen
 import com.wtmt.voicechanger.ui.screens.GameFilesScreen
 import com.wtmt.voicechanger.ui.screens.PacksScreen
@@ -313,17 +313,25 @@ class MainActivity : ComponentActivity() {
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val topBarHeightDp = 58.dp
                 val topBarHeightPx = with(density) { topBarHeightDp.toPx() }
-                var topBarOffsetPx by remember { mutableFloatStateOf(0f) }
+                var contentScrolledPx by remember { mutableFloatStateOf(0f) }
+                val topBarOffsetPx = (-contentScrolledPx).coerceIn(-topBarHeightPx, 0f)
 
                 LaunchedEffect(selectedTab, workshopSubTab) {
-                    topBarOffsetPx = 0f
+                    contentScrolledPx = 0f
                 }
 
                 val topBarScrollConnection = remember(topBarHeightPx) {
                     object : NestedScrollConnection {
-                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                            val newOffset = (topBarOffsetPx + available.y).coerceIn(-topBarHeightPx, 0f)
-                            topBarOffsetPx = newOffset
+                        override fun onPostScroll(
+                            consumed: Offset,
+                            available: Offset,
+                            source: NestedScrollSource
+                        ): Offset {
+                            contentScrolledPx = if (available.y > 0f) {
+                                0f
+                            } else {
+                                (contentScrolledPx - consumed.y).coerceAtLeast(0f)
+                            }
                             return Offset.Zero
                         }
                     }
@@ -409,25 +417,42 @@ class MainActivity : ComponentActivity() {
                                     AppTab.WORKSHOP -> {
                                         val workshopTopPadding = (topContentInset + with(density) { topBarOffsetPx.toDp() })
                                             .coerceAtLeast(statusBarTop + 4.dp)
+                                        val pagerState = rememberPagerState(
+                                            initialPage = workshopSubTab.ordinal,
+                                            pageCount = { WorkshopSubTab.entries.size }
+                                        )
+                                        LaunchedEffect(workshopSubTab) {
+                                            if (pagerState.currentPage != workshopSubTab.ordinal) {
+                                                pagerState.animateScrollToPage(workshopSubTab.ordinal)
+                                            }
+                                        }
+                                        LaunchedEffect(pagerState.settledPage) {
+                                            val settledTab = WorkshopSubTab.entries[pagerState.settledPage]
+                                            if (settledTab != workshopSubTab) {
+                                                viewModel.selectWorkshopSubTab(settledTab)
+                                            }
+                                        }
+                                        val pagerFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                            .coerceIn(0f, (WorkshopSubTab.entries.size - 1).toFloat())
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(top = workshopTopPadding, bottom = bottomContentInset)
                                         ) {
-                                        ObsidianSegmentedBar(
-                                            items = WorkshopSubTab.entries,
-                                            selected = workshopSubTab,
-                                            labelOf = { it.label },
-                                            onSelect = { viewModel.selectWorkshopSubTab(it) },
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                        )
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            Crossfade(
-                                                targetState = workshopSubTab,
-                                                animationSpec = tween(durationMillis = 160),
-                                                label = "workshop_subtab_crossfade"
-                                            ) { currentSubTab ->
-                                                when (currentSubTab) {
+                                            ObsidianSegmentedBar(
+                                                items = WorkshopSubTab.entries,
+                                                selected = workshopSubTab,
+                                                labelOf = { it.label },
+                                                onSelect = { viewModel.selectWorkshopSubTab(it) },
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                                pageFraction = pagerFraction
+                                            )
+                                            HorizontalPager(
+                                                state = pagerState,
+                                                beyondViewportPageCount = 1,
+                                                modifier = Modifier.weight(1f)
+                                            ) { page ->
+                                                when (WorkshopSubTab.entries[page]) {
                                                     WorkshopSubTab.PC_ADAPTER -> PcAdapterScreen(
                                                         session = pcSession,
                                                         isStorageReady = storageOverview.isReady,
@@ -469,7 +494,6 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                             }
-                                        }
                                         }
                                     }
 
@@ -554,18 +578,26 @@ class MainActivity : ComponentActivity() {
                                 )
                         )
 
-                        // Layer 2.5: Single shared scroll-away TopBar (pixel-locked across tabs, slides away on scroll)
+                        // Layer 2.5: Single shared scroll-away TopBar (clipped cleanly beneath system status bar)
                         val topBarAlpha = (1f + topBarOffsetPx / topBarHeightPx).coerceIn(0f, 1f)
-                        SharedScrollAwayTopBar(
-                            selectedTab = selectedTab,
-                            storageOverview = storageOverview,
-                            onHelpClick = { showGuideSheet = true },
-                            onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .offset { IntOffset(0, topBarOffsetPx.roundToInt()) }
-                                .graphicsLayer { alpha = topBarAlpha }
-                        )
+                                .statusBarsPadding()
+                                .fillMaxWidth()
+                                .height(topBarHeightDp)
+                                .clipToBounds()
+                        ) {
+                            SharedScrollAwayTopBar(
+                                selectedTab = selectedTab,
+                                storageOverview = storageOverview,
+                                onHelpClick = { showGuideSheet = true },
+                                onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                                modifier = Modifier
+                                    .offset { IntOffset(0, topBarOffsetPx.roundToInt()) }
+                                    .graphicsLayer { alpha = topBarAlpha }
+                            )
+                        }
 
                         // Layer 3: Floating Liquid Glass Bottom Dock (or Classic Docked Bar)
                         LiquidBottomNavigation(
@@ -786,7 +818,6 @@ private fun SharedScrollAwayTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
             .height(58.dp)
             .padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -803,8 +834,7 @@ private fun SharedScrollAwayTopBar(
             Text(
                 text = title,
                 fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
+                fontWeight = FontWeight.SemiBold,
                 color = WtmColors.TextPrimary
             )
         }
@@ -840,7 +870,12 @@ private fun SharedScrollAwayTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                PulsingStatusDot(color = statusColor, isPulsing = true)
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
+                )
                 Text(
                     text = statusText,
                     fontSize = 12.sp,
@@ -878,17 +913,15 @@ private fun LiquidBottomNavigation(
 
     if (floatingEnabled) {
         val dockBlurMod = if (liquidEnabled) {
-            Modifier
-                .hazeEffect(
-                    state = hazeState,
-                    style = HazeStyle(
-                        backgroundColor = WtmColors.BgDark,
-                        tint = HazeTint(WtmColors.BottomBarHazeTint),
-                        blurRadius = 28.dp,
-                        noiseFactor = 0.05f
-                    )
+            Modifier.hazeEffect(
+                state = hazeState,
+                style = HazeStyle(
+                    backgroundColor = WtmColors.BgDark,
+                    tint = HazeTint(WtmColors.BottomBarHazeTint),
+                    blurRadius = 28.dp,
+                    noiseFactor = 0.05f
                 )
-                .background(liquidGlassSheenBrush())
+            )
         } else {
             Modifier.background(WtmColors.SurfaceElevated.copy(alpha = 0.96f))
         }
@@ -912,10 +945,8 @@ private fun LiquidBottomNavigation(
                     .clip(ObsidianShapes.Pill)
                     .then(dockBlurMod)
                     .border(
-                        width = if (WtmColors.IsLight) 1.dp else 1.2.dp,
-                        brush = if (liquidEnabled) liquidGlassRimBrush() else Brush.linearGradient(
-                            listOf(WtmColors.BorderGlass, WtmColors.BorderSubtle)
-                        ),
+                        width = 0.75.dp,
+                        color = WtmColors.BorderSubtle,
                         shape = ObsidianShapes.Pill
                     )
                     .padding(5.dp)
@@ -924,114 +955,96 @@ private fun LiquidBottomNavigation(
                 val indicatorOffset by animateDpAsState(
                     targetValue = tabWidth * selectedIndex,
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
                     ),
                     label = "floating_dock_indicator"
                 )
+                val clampedIndicatorOffset = indicatorOffset.coerceIn(0.dp, (maxWidth - tabWidth).coerceAtLeast(0.dp))
 
-                // Sliding Liquid Glass Bubble Indicator (concentric with outer pill)
                 Box(
                     modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(tabWidth)
-                        .fillMaxHeight()
+                        .fillMaxSize()
                         .clip(ObsidianShapes.Pill)
-                        .background(
-                            if (WtmColors.IsLight) {
-                                Brush.verticalGradient(
-                                    listOf(
-                                        WtmColors.TechYellow.copy(alpha = 0.13f),
-                                        WtmColors.TechYellow.copy(alpha = 0.08f)
-                                    )
-                                )
-                            } else if (liquidEnabled) {
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.20f),
-                                        Color.White.copy(alpha = 0.08f)
-                                    )
-                                )
-                            } else {
-                                Brush.verticalGradient(
-                                    listOf(WtmColors.SurfaceHighlight, WtmColors.SurfaceHighlight)
-                                )
-                            }
-                        )
-                        .border(
-                            width = if (WtmColors.IsLight) 0.75.dp else 1.dp,
-                            brush = if (WtmColors.IsLight) {
-                                Brush.linearGradient(
-                                    listOf(
-                                        WtmColors.TechYellow.copy(alpha = 0.28f),
-                                        WtmColors.TechYellow.copy(alpha = 0.14f)
-                                    )
-                                )
-                            } else if (liquidEnabled) {
-                                liquidGlassRimBrush(WtmColors.TechYellow)
-                            } else {
-                                Brush.linearGradient(listOf(WtmColors.BorderBright, WtmColors.BorderSubtle))
-                            },
-                            shape = ObsidianShapes.Pill
-                        )
-                )
+                ) {
+                    // Sliding clean pill indicator clamped inside outer track
+                    Box(
+                        modifier = Modifier
+                            .offset(x = clampedIndicatorOffset)
+                            .width(tabWidth)
+                            .fillMaxHeight()
+                            .clip(ObsidianShapes.Pill)
+                            .background(
+                                if (WtmColors.IsLight) {
+                                    WtmColors.TechYellow.copy(alpha = 0.12f)
+                                } else {
+                                    Color.White.copy(alpha = 0.12f)
+                                }
+                            )
+                            .border(
+                                width = 0.5.dp,
+                                color = WtmColors.BorderSubtle,
+                                shape = ObsidianShapes.Pill
+                            )
+                    )
 
-                Row(modifier = Modifier.fillMaxSize()) {
-                    tabs.forEach { spec ->
-                        val isSelected = spec.tab == selectedTab
-                        val interaction = remember { MutableInteractionSource() }
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.06f else 1.0f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "dock_icon_scale"
-                        )
-                        val iconTint by animateColorAsState(
-                            targetValue = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
-                            animationSpec = tween(durationMillis = 180),
-                            label = "dock_icon_tint"
-                        )
-                        val labelColor by animateColorAsState(
-                            targetValue = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
-                            animationSpec = tween(durationMillis = 180),
-                            label = "dock_label_color"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable(
-                                    interactionSource = interaction,
-                                    indication = null
-                                ) { onSelectTab(spec.tab) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        tabs.forEach { spec ->
+                            val isSelected = spec.tab == selectedTab
+                            val interaction = remember { MutableInteractionSource() }
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (isSelected) 1.06f else 1.0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "dock_icon_scale"
+                            )
+                            val iconTint by animateColorAsState(
+                                targetValue = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "dock_icon_tint"
+                            )
+                            val labelColor by animateColorAsState(
+                                targetValue = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "dock_label_color"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = null
+                                    ) { onSelectTab(spec.tab) },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = spec.icon,
-                                    contentDescription = spec.tab.label,
-                                    tint = iconTint,
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .scale(iconScale)
-                                )
-                                Text(
-                                    text = spec.tab.label,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.Center,
-                                    style = TextStyle(
-                                        fontSize = 10.5.sp,
-                                        lineHeight = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = labelColor,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                                ) {
+                                    Icon(
+                                        imageVector = spec.icon,
+                                        contentDescription = spec.tab.label,
+                                        tint = iconTint,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .scale(iconScale)
                                     )
-                                )
+                                    Text(
+                                        text = spec.tab.label,
+                                        maxLines = 1,
+                                        textAlign = TextAlign.Center,
+                                        style = TextStyle(
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = labelColor,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -1060,7 +1073,7 @@ private fun LiquidBottomNavigation(
                 .then(dockedBg)
                 .navigationBarsPadding()
         ) {
-            HorizontalDivider(color = WtmColors.BorderSubtle)
+            HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1103,7 +1116,7 @@ private fun LiquidBottomNavigation(
                                 style = TextStyle(
                                     fontSize = 11.sp,
                                     lineHeight = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                                 )
@@ -1164,7 +1177,7 @@ private fun UpdateAvailableBottomSheet(
                         text = release.releaseTitle,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = WtmColors.TechYellow
+                        color = WtmColors.TextPrimary
                     )
                     Text(
                         text = release.releaseNotes,

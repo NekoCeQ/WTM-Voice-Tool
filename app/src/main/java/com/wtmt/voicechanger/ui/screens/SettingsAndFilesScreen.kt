@@ -178,7 +178,7 @@ fun SettingsScreen(
                 subtitle = "直接在下方点选要使用的权限；若当前所选权限不可用将在框内提示原因",
                 trailing = {
                     IconButton(onClick = onRefreshAll) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TechYellow)
+                        Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TextSecondary)
                     }
                 }
             )
@@ -344,7 +344,7 @@ fun SettingsScreen(
                             )
                             StatusPill(
                                 text = config.themeMode.label,
-                                color = WtmColors.ElectricCyan
+                                color = WtmColors.TextSecondary
                             )
                         }
                         ObsidianSegmentedBar(
@@ -429,7 +429,7 @@ fun SettingsScreen(
                                     Text(
                                         text = preset.label,
                                         style = WtmTextStyles.CompactLabel,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (selected) WtmColors.TextPrimary else WtmColors.TextSecondary
                                     )
                                 }
@@ -497,12 +497,12 @@ fun SettingsScreen(
                                 text = if (showPathEditor) "收起" else "修改路径",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = WtmColors.TechYellow
+                                color = WtmColors.TextSecondary
                             )
                             Icon(
                                 imageVector = if (showPathEditor) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 contentDescription = null,
-                                tint = WtmColors.TechYellow,
+                                tint = WtmColors.TextSecondary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -518,7 +518,7 @@ fun SettingsScreen(
                         Text(
                             text = config.resolvedSoundDir,
                             style = WtmTextStyles.PathMono,
-                            color = WtmColors.ElectricCyan
+                            color = WtmColors.TextSecondary
                         )
                     }
 
@@ -705,13 +705,13 @@ fun SettingsScreen(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(WtmColors.TechYellow.copy(alpha = 0.14f)),
+                            .background(if (updateState.availableRelease != null) WtmColors.TechYellow.copy(alpha = 0.14f) else WtmColors.SurfaceHighlight),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = null,
-                            tint = WtmColors.TechYellow,
+                            tint = if (updateState.availableRelease != null) WtmColors.TechYellow else WtmColors.TextSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -761,7 +761,7 @@ fun SettingsScreen(
             onDismissRequest = { confirmClearBackup = false },
             shape = ObsidianShapes.CardLarge,
             containerColor = WtmColors.SurfaceElevated,
-            title = { Text("确认清空原版备份库？", fontWeight = FontWeight.Bold) },
+            title = { Text("确认清空原版备份库？", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
                     "清空后将无法使用「还原原版」恢复之前的游戏语音文件，请确保当前游戏为原版或已自行备份。",
@@ -776,7 +776,7 @@ fun SettingsScreen(
                         onClearBackupVault()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertCrimson)
-                ) { Text("确认清空", fontWeight = FontWeight.Bold) }
+                ) { Text("确认清空", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearBackup = false }) { Text("取消") }
@@ -847,7 +847,7 @@ private fun DiagnosticLogPreviewSheet(
                     "暂无日志文件"
                 },
                 icon = Icons.Rounded.BugReport,
-                iconTint = WtmColors.TechYellow,
+                iconTint = WtmColors.TextSecondary,
                 trailing = if (logStats.hasCrashLog) {
                     { StatusPill(text = "含闪退记录", color = WtmColors.AlertCrimson) }
                 } else null,
@@ -909,7 +909,7 @@ private fun DiagnosticLogPreviewSheet(
                         Text(
                             text = if (confirmClear) "确认清空" else "清空",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (confirmClear) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (confirmClear) FontWeight.SemiBold else FontWeight.Medium,
                             color = WtmColors.AlertCrimson
                         )
                     }
@@ -974,7 +974,7 @@ private fun WirelessAdbProviderCard(
                     Icon(
                         imageVector = Icons.Rounded.WifiTethering,
                         contentDescription = null,
-                        tint = if (isReady) WtmColors.SignalGreen else WtmColors.TechYellow,
+                        tint = if (isReady) WtmColors.SignalGreen else WtmColors.TextSecondary,
                         modifier = Modifier.size(17.dp)
                     )
                     Text(

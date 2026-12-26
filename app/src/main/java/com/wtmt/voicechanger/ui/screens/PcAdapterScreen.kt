@@ -120,14 +120,14 @@ fun PcAdapterScreen(
                         Icon(
                             Icons.Rounded.AutoFixHigh,
                             contentDescription = null,
-                            tint = WtmColors.ElectricCyan,
+                            tint = WtmColors.TextSecondary,
                             modifier = Modifier.size(28.dp)
                         )
                         Column {
                             Text(
                                 text = "PC 端游语音包一键转手游",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.TextPrimary
                             )
                             Text(
@@ -296,7 +296,7 @@ fun PcAdapterScreen(
                                 Text(
                                     text = session.sourceName,
                                     fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = WtmColors.TextPrimary
                                 )
                                 Text(
@@ -563,7 +563,7 @@ fun PcAdapterScreen(
                         }
 
                         session.pooledSfxNotice?.let { notice ->
-                            val tint = WtmColors.ElectricCyan
+                            val tint = WtmColors.TextSecondary
                             Surface(
                                 shape = ObsidianShapes.ButtonCompact,
                                 color = tint.copy(alpha = 0.11f),
@@ -697,12 +697,12 @@ fun PcAdapterScreen(
                     Icon(
                         imageVector = Icons.Rounded.Info,
                         contentDescription = null,
-                        tint = WtmColors.ElectricCyan
+                        tint = WtmColors.TextSecondary
                     )
                     Text(
                         text = "检测到已是完好的手游已适配语音包",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = WtmColors.TextPrimary
                     )
                 }
@@ -928,21 +928,21 @@ private fun BankMappingCard(
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowForward,
                         contentDescription = null,
-                        tint = WtmColors.TechYellow,
+                        tint = WtmColors.TextSecondary,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = item.targetRelativePath,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = WtmColors.TextPrimary,
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
                         Icons.Rounded.Edit,
                         contentDescription = "修改目标名",
-                        tint = WtmColors.ElectricCyan,
+                        tint = WtmColors.TextSecondary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -972,7 +972,7 @@ private fun BankMappingCard(
                 }
 
                 if (item.note.isNotBlank()) {
-                    Text(text = item.note, fontSize = 11.sp, color = WtmColors.TechYellow)
+                    Text(text = item.note, fontSize = 11.sp, color = WtmColors.TextSecondary)
                 }
             }
         }

@@ -93,7 +93,7 @@ fun FirstLaunchDisclaimerDialog(
                 .padding(horizontal = 20.dp),
             shape = ObsidianShapes.CardLarge,
             color = WtmColors.SurfaceElevated,
-            border = BorderStroke(1.dp, WtmColors.TechYellow.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, WtmColors.BorderGlass),
             shadowElevation = 16.dp
         ) {
             Column(
@@ -110,14 +110,14 @@ fun FirstLaunchDisclaimerDialog(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(WtmColors.TechYellow.copy(alpha = 0.14f))
-                            .border(1.dp, WtmColors.TechYellow.copy(alpha = 0.4f), CircleShape),
+                            .background(WtmColors.SurfaceHighlight)
+                            .border(0.75.dp, WtmColors.BorderSubtle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.VerifiedUser,
                             contentDescription = null,
-                            tint = WtmColors.TechYellow,
+                            tint = WtmColors.TextSecondary,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -125,7 +125,7 @@ fun FirstLaunchDisclaimerDialog(
                         Text(
                             text = "使用前免责声明",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = WtmColors.TextPrimary
                         )
                         Text(

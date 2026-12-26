@@ -2,7 +2,6 @@ package com.wtmt.voicechanger.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -60,7 +59,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -89,9 +87,6 @@ import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmSpacing
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 fun formatFileSize(bytes: Long): String {
     if (bytes < 0) return "0 B"
@@ -115,77 +110,10 @@ fun formatDuration(seconds: Double): String {
     }
 }
 
-/**
- * Directional Liquid Glass specular rim brush (bright top-left specular edge -> soft middle -> refracted bottom-right).
- */
-fun liquidGlassRimBrush(accent: Color? = null): Brush {
-    val isLight = WtmColors.IsLight
-    return if (accent != null) {
-        if (isLight) {
-            Brush.linearGradient(
-                colors = listOf(
-                    accent.copy(alpha = 0.48f),
-                    accent.copy(alpha = 0.26f),
-                    accent.copy(alpha = 0.20f),
-                    accent.copy(alpha = 0.36f)
-                )
-            )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.45f),
-                    accent.copy(alpha = 0.55f),
-                    accent.copy(alpha = 0.16f),
-                    Color.White.copy(alpha = 0.25f)
-                )
-            )
-        }
-    } else {
-        if (isLight) {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF0F172A).copy(alpha = 0.11f),
-                    Color(0xFF0F172A).copy(alpha = 0.06f),
-                    Color(0xFF0F172A).copy(alpha = 0.08f),
-                    Color(0xFF0F172A).copy(alpha = 0.13f)
-                )
-            )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.34f),
-                    Color.White.copy(alpha = 0.08f),
-                    Color.White.copy(alpha = 0.05f),
-                    Color.White.copy(alpha = 0.20f)
-                )
-            )
-        }
-    }
-}
-
-fun liquidGlassSheenBrush(): Brush = if (WtmColors.IsLight) {
-    Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.22f),
-            Color.Transparent,
-            Color.White.copy(alpha = 0.06f)
-        )
-    )
-} else {
-    Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.07f),
-            Color.Transparent,
-            Color.White.copy(alpha = 0.02f)
-        )
-    )
-}
-
 val LocalLiquidGlassEnabled = compositionLocalOf { true }
 
 /**
- * Living Liquid Glass ambient canvas with gently drifting luminous orbs behind the frosted surfaces.
- * Falls back to a static low-power obsidian glow when Liquid Glass is turned off in Settings.
+ * Ambient obsidian canvas with a subtle static top glow when Liquid Glass is enabled.
  */
 @Composable
 fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
@@ -200,29 +128,18 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
         return
     }
 
-    val transition = rememberInfiniteTransition(label = "horizon_glow_ambient")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "horizon_phase"
-    )
-    val glowColor = WtmColors.TechYellow.copy(alpha = if (isLight) 0.16f else 0.22f)
+    val glowColor = WtmColors.TechYellow.copy(alpha = if (isLight) 0.06f else 0.08f)
 
-    // Clean neutral canvas with a wide, gently breathing top horizon glow (no dots)
     Canvas(
         modifier = modifier
             .fillMaxSize()
             .background(WtmColors.BgDark)
     ) {
         val center = Offset(
-            x = size.width * (0.50f + 0.16f * cos(phase)),
-            y = size.height * (-0.04f + 0.02f * sin(phase))
+            x = size.width * 0.5f,
+            y = -size.width * 0.15f
         )
-        val radius = size.width * (0.95f + 0.08f * sin(phase))
+        val radius = size.width * 1.1f
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(glowColor, Color.Transparent),
@@ -236,41 +153,9 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
 }
 
 /**
- * Subtle top-lit rim brush for frosted glass: crisp whisper of light on the top edge that fades down the sides.
- */
-fun frostedTopRimBrush(accent: Color? = null): Brush {
-    val isLight = WtmColors.IsLight
-    return if (accent != null) {
-        Brush.verticalGradient(
-            colors = listOf(
-                accent.copy(alpha = if (isLight) 0.45f else 0.52f),
-                accent.copy(alpha = if (isLight) 0.18f else 0.22f),
-                accent.copy(alpha = if (isLight) 0.12f else 0.14f)
-            )
-        )
-    } else if (isLight) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.92f),
-                Color(0x12000000),
-                Color(0x1C000000)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.07f),
-                Color.White.copy(alpha = 0.03f)
-            )
-        )
-    }
-}
-
-/**
  * Refined card surface:
- * - Liquid Glass ON: translucent frosted graphite/white fill with razor-thin 0.75dp top-lit rim (zero plastic face sheen).
- * - Liquid Glass OFF: pure matte surface with clean 0.75dp hairline border.
+ * - Liquid Glass ON: high-opacity frosted graphite/white fill with uniform 0.75dp border.
+ * - Liquid Glass OFF: solid matte surface with uniform 0.75dp border.
  * Supports thicker solid accent borders (borderWidth > 1.dp) for selected state.
  */
 @Composable
@@ -283,15 +168,13 @@ fun GlassCard(
     content: @Composable () -> Unit
 ) {
     val liquidEnabled = LocalLiquidGlassEnabled.current
-    val isLight = WtmColors.IsLight
-    val isCustomAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
+    val isAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
 
     val resolvedFill = if (liquidEnabled) {
-        when {
-            isLight -> containerColor.copy(alpha = 0.82f)
-            containerColor == WtmColors.SurfaceGlass -> WtmColors.SurfaceGlass
-            containerColor == WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceGlassElevated
-            else -> containerColor.copy(alpha = 0.66f)
+        when (containerColor) {
+            WtmColors.SurfaceGlass -> WtmColors.SurfaceGlass
+            WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceGlassElevated
+            else -> containerColor
         }
     } else {
         when (containerColor) {
@@ -302,12 +185,8 @@ fun GlassCard(
     }
 
     val resolvedBorder = when {
-        borderWidth > 1.dp -> BorderStroke(borderWidth, borderColor)
-        liquidEnabled -> BorderStroke(
-            0.75.dp,
-            frostedTopRimBrush(if (isCustomAccentBorder) borderColor else null)
-        )
-        isCustomAccentBorder -> BorderStroke(0.75.dp, borderColor.copy(alpha = if (isLight) 0.36f else 0.45f))
+        borderWidth > 1.dp -> BorderStroke(1.5.dp, borderColor)
+        isAccentBorder -> BorderStroke(1.dp, borderColor.copy(alpha = 0.5f))
         else -> BorderStroke(0.75.dp, WtmColors.BorderSubtle)
     }
 
@@ -323,7 +202,7 @@ fun GlassCard(
 }
 
 /**
- * Clean primary CTA button without fake plastic top-edge glint.
+ * Clean solid-accent primary CTA button with native ripple and zero gradient/shadow.
  */
 @Composable
 fun ObsidianGradientButton(
@@ -334,62 +213,47 @@ fun ObsidianGradientButton(
     enabled: Boolean = true,
     height: Dp = 50.dp
 ) {
-    val bgBrush = if (enabled) {
-        Brush.horizontalGradient(listOf(WtmColors.GoldStart, WtmColors.GoldEnd))
-    } else {
-        Brush.horizontalGradient(listOf(WtmColors.SurfaceHighlight, WtmColors.SurfaceHighlight))
-    }
+    val container = if (enabled) WtmColors.TechYellow else WtmColors.SurfaceHighlight
     val contentColor = if (enabled) WtmColors.OnAccent else WtmColors.TextMuted
 
-    val isLight = WtmColors.IsLight
-    val shadowMod = if (isLight && enabled) {
-        Modifier.shadow(
-            elevation = 3.dp,
-            shape = ObsidianShapes.ButtonPrimary,
-            ambientColor = WtmColors.TechYellow.copy(alpha = 0.16f),
-            spotColor = WtmColors.TechYellow.copy(alpha = 0.20f)
-        )
-    } else {
-        Modifier
-    }
-
-    Box(
-        modifier = modifier
-            .height(height)
-            .then(shadowMod)
-            .clip(ObsidianShapes.ButtonPrimary)
-            .background(bgBrush)
-            .alpha(if (enabled) 1f else 0.65f)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(height),
+        shape = ObsidianShapes.ButtonPrimary,
+        color = container,
+        contentColor = contentColor,
+        shadowElevation = 0.dp
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 16.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(20.dp)
+        Box(contentAlignment = Alignment.Center) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = text,
+                    color = contentColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = text,
-                color = contentColor,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
 
 /**
- * Clean matte pill segmented switcher with spring-animated sliding capsule and no click ripple mask.
+ * Clean matte pill segmented switcher with optional live pager fraction sync.
  */
 @Composable
 fun <T> ObsidianSegmentedBar(
@@ -397,7 +261,8 @@ fun <T> ObsidianSegmentedBar(
     selected: T,
     labelOf: (T) -> String,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pageFraction: Float? = null
 ) {
     val selectedIndex = items.indexOf(selected).coerceAtLeast(0)
     val isLight = WtmColors.IsLight
@@ -408,11 +273,10 @@ fun <T> ObsidianSegmentedBar(
             .height(44.dp)
             .clip(ObsidianShapes.Pill)
             .background(if (isLight) WtmColors.SurfaceHighlight.copy(alpha = 0.85f) else WtmColors.SurfaceDark)
-            .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.Pill)
             .padding(4.dp)
     ) {
         val segmentWidth = maxWidth / items.size.coerceAtLeast(1)
-        val indicatorOffset by animateDpAsState(
+        val animatedOffset by animateDpAsState(
             targetValue = segmentWidth * selectedIndex,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
@@ -420,6 +284,11 @@ fun <T> ObsidianSegmentedBar(
             ),
             label = "seg_offset"
         )
+        val indicatorOffset = if (pageFraction != null) {
+            segmentWidth * pageFraction.coerceIn(0f, (items.size - 1).coerceAtLeast(0).toFloat())
+        } else {
+            animatedOffset
+        }
 
         // Clean matte sliding pill
         Box(
@@ -441,9 +310,6 @@ fun <T> ObsidianSegmentedBar(
                 )
                 .clip(ObsidianShapes.Pill)
                 .background(if (isLight) Color.White else WtmColors.SurfaceHighlight)
-                .then(
-                    if (isLight) Modifier else Modifier.border(0.75.dp, WtmColors.BorderGlass, ObsidianShapes.Pill)
-                )
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -464,8 +330,8 @@ fun <T> ObsidianSegmentedBar(
                     Text(
                         text = labelOf(item),
                         fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) WtmColors.TextPrimary else WtmColors.TextSecondary
                     )
                 }
             }
@@ -530,6 +396,15 @@ fun PulsingStatusDot(
     isPulsing: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    if (!isPulsing) {
+        Box(
+            modifier = modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        return
+    }
     val transition = rememberInfiniteTransition(label = "pulse_dot")
     val alpha by transition.animateFloat(
         initialValue = 0.4f,
@@ -541,7 +416,7 @@ fun PulsingStatusDot(
         modifier = modifier
             .size(8.dp)
             .clip(CircleShape)
-            .background(color.copy(alpha = if (isPulsing) alpha else 1f))
+            .background(color.copy(alpha = alpha))
     )
 }
 
@@ -551,11 +426,10 @@ fun StatusPill(
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    val isLight = WtmColors.IsLight
     Box(
         modifier = modifier
             .clip(ObsidianShapes.Pill)
-            .background(color.copy(alpha = if (isLight) 0.11f else 0.14f))
+            .background(color.copy(alpha = 0.12f))
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Text(
@@ -585,7 +459,7 @@ fun SectionHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = WtmColors.TextPrimary
             )
             if (!subtitle.isNullOrBlank()) {
@@ -732,14 +606,14 @@ fun BusyOverlayDialog(
                     Text(
                         text = task.title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = WtmColors.TextPrimary
                     )
                     if (task.progress in 0f..1f) {
                         Text(
                             text = "${(task.progress * 100).toInt()}%",
                             fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
                             color = WtmColors.TechYellow
                         )
@@ -861,7 +735,7 @@ fun EmptyStateCard(
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
-    iconTint: Color = WtmColors.TechYellow,
+    iconTint: Color = WtmColors.TextSecondary,
     titleColor: Color = WtmColors.TextPrimary,
     actionLabel: String? = null,
     actionIcon: ImageVector? = null,
@@ -893,7 +767,7 @@ fun EmptyStateCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = titleColor,
                 textAlign = TextAlign.Center
             )
@@ -938,15 +812,6 @@ fun CircularCloseButton(
 ) {
     val isLight = WtmColors.IsLight
     val bgColor = if (isLight) Color.Black.copy(alpha = 0.045f) else Color.White.copy(alpha = 0.06f)
-    val rimBrush = if (isLight) {
-        Brush.verticalGradient(
-            listOf(Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.08f))
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f))
-        )
-    }
     val iconTint = WtmColors.TextPrimary.copy(alpha = if (isLight) 0.78f else 0.80f)
     val interactionSource = remember { MutableInteractionSource() }
 
@@ -965,7 +830,7 @@ fun CircularCloseButton(
                 .size(32.dp)
                 .clip(CircleShape)
                 .background(bgColor)
-                .border(1.dp, rimBrush, CircleShape),
+                .border(0.75.dp, WtmColors.BorderSubtle, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -983,7 +848,7 @@ fun SheetHeader(
     title: String,
     subtitle: String? = null,
     icon: ImageVector? = null,
-    iconTint: Color = WtmColors.TechYellow,
+    iconTint: Color = WtmColors.TextSecondary,
     trailing: (@Composable () -> Unit)? = null,
     onClose: () -> Unit,
     closeContentDescription: String = "关闭",
@@ -1009,7 +874,7 @@ fun SheetHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = WtmColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

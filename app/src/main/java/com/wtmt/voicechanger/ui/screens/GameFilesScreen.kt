@@ -127,23 +127,23 @@ fun GameFilesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = WtmColors.TechYellow)
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = WtmColors.TextSecondary)
                             Text(
                                 text = "游戏音频目录",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.TextPrimary
                             )
                         }
                         IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = WtmColors.TechYellow)
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = WtmColors.TextSecondary)
                         }
                     }
 
                     Text(
                         text = config.resolvedSoundDir,
                         style = WtmTextStyles.PathMono,
-                        color = WtmColors.ElectricCyan
+                        color = WtmColors.TextSecondary
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -153,7 +153,7 @@ fun GameFilesScreen(
                         )
                         StatusPill(
                             text = formatFileSize(totalSize),
-                            color = WtmColors.ElectricCyan
+                            color = WtmColors.TextSecondary
                         )
                     }
                 }
@@ -284,7 +284,7 @@ fun GameFilesScreen(
                                 Icon(
                                     Icons.Rounded.GraphicEq,
                                     contentDescription = null,
-                                    tint = WtmColors.TechYellow,
+                                    tint = WtmColors.TextSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -316,7 +316,7 @@ fun GameFilesScreen(
                         text = item.entry.name,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = WtmColors.TextPrimary
                     )
                     Text(
@@ -331,7 +331,7 @@ fun GameFilesScreen(
                         icon = Icons.Rounded.GraphicEq,
                         title = "送入自制工坊解析与编辑",
                         subtitle = "查看所有语音槽位、试听或替换为自定义音频",
-                        tint = WtmColors.TechYellow,
+                        tint = WtmColors.TextSecondary,
                         onClick = {
                             selectedItem = null
                             onOpenInStudio(item.entry)
@@ -342,7 +342,7 @@ fun GameFilesScreen(
                     icon = Icons.Rounded.Share,
                     title = "提取并分享此文件",
                     subtitle = "导出到手机或分享给其他设备",
-                    tint = WtmColors.ElectricCyan,
+                    tint = WtmColors.TextSecondary,
                     onClick = {
                         selectedItem = null
                         onExportFile(item.entry)

@@ -2,16 +2,10 @@ package com.wtmt.voicechanger.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,7 +61,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
@@ -98,7 +91,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -128,7 +120,6 @@ import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
 import com.wtmt.voicechanger.ui.components.EmptyStateCard
 import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.GlassCard
-import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.PackCategoryIndicatorRow
 import com.wtmt.voicechanger.ui.components.PulsingStatusDot
@@ -201,16 +192,14 @@ fun PacksScreen(
     var firstLaunchGuidePack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
     var corruptedLaunchGuardPack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
     var confirmDismissHeroFlowTip by remember { mutableStateOf(false) }
-    var packSearchQuery by remember { mutableStateOf("") }
-    var packCategoryFilter by remember { mutableStateOf(0) } // 0=全部 1=车组语音 2=炮声音效
+    var packCategoryFilter by remember { mutableStateOf(0) } // 0=全部 1=车组语音 2=音效包
     var integrityBannerDismissedSession by remember { mutableStateOf(false) }
 
-    val filteredPacks = remember(packs, packSearchQuery, packCategoryFilter) {
-        val q = packSearchQuery.trim().lowercase()
-        packs.filter { pack ->
-            val matchCat = if (packs.size < 4) {
-                true
-            } else {
+    val filteredPacks = remember(packs, packCategoryFilter) {
+        if (packs.size < 4) {
+            packs
+        } else {
+            packs.filter { pack ->
                 val isCannonOnly = PackContentDetector.isCannonOnlyPack(pack)
                 when (packCategoryFilter) {
                     1 -> !isCannonOnly
@@ -218,11 +207,6 @@ fun PacksScreen(
                     else -> true
                 }
             }
-            val matchQuery = q.isEmpty() || packs.size < 5 ||
-                pack.name.lowercase().contains(q) ||
-                pack.author.lowercase().contains(q) ||
-                pack.description.lowercase().contains(q)
-            matchCat && matchQuery
         }
     }
 
@@ -396,13 +380,14 @@ fun PacksScreen(
                                         HotSwapStage.REPLACED -> WtmColors.SignalGreen
                                         HotSwapStage.ERROR -> WtmColors.AlertCrimson
                                         else -> WtmColors.TechYellow
-                                    }
+                                    },
+                                    isPulsing = hotSwapStatus.stage != HotSwapStage.ERROR
                                 )
                                 Column {
                                     Text(
                                         text = "后台守护中 · ${hotSwapStatus.packName}",
                                         fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = WtmColors.TechYellow,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -463,7 +448,7 @@ fun PacksScreen(
         // 3. Voice Packs Section Header
         item {
             SectionHeader(
-                title = if ((packs.size >= 4 && packCategoryFilter != 0) || (packs.size >= 5 && packSearchQuery.isNotBlank())) {
+                title = if (packs.size >= 4 && packCategoryFilter != 0) {
                     "我的语音包 (${filteredPacks.size}/${packs.size})"
                 } else {
                     "我的语音包 (${packs.size})"
@@ -489,7 +474,7 @@ fun PacksScreen(
                         Text(
                             text = "导入",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = WtmColors.TechYellow
                         )
                     }
@@ -527,30 +512,9 @@ fun PacksScreen(
                             selected = packCategoryFilter == 2,
                             onClick = { packCategoryFilter = 2 },
                             shape = ObsidianShapes.Pill,
-                            label = { Text("炮声音效 ($cannonOnlyCount)", fontSize = 11.5.sp) }
+                            label = { Text("音效包 ($cannonOnlyCount)", fontSize = 11.5.sp) }
                         )
                     }
-                }
-            }
-
-            if (packs.size >= 5) {
-                item {
-                    OutlinedTextField(
-                        value = packSearchQuery,
-                        onValueChange = { packSearchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("筛选语音包名称或备注...") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (packSearchQuery.isNotEmpty()) {
-                                IconButton(onClick = { packSearchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清空")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = ObsidianShapes.InputField
-                    )
                 }
             }
 
@@ -558,11 +522,7 @@ fun PacksScreen(
                 item {
                     GlassCard {
                         Text(
-                            text = if (packSearchQuery.isNotBlank()) {
-                                "未找到匹配「$packSearchQuery」的语音包。"
-                            } else {
-                                "当前分类下暂无语音包，可切换「全部」查看。"
-                            },
+                            text = "当前分类下暂无语音包，可切换「全部」查看。",
                             modifier = Modifier.padding(18.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary
@@ -612,7 +572,7 @@ fun PacksScreen(
                 Text(
                     text = "导入语音包",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = WtmColors.TextPrimary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
@@ -630,7 +590,7 @@ fun PacksScreen(
                     icon = Icons.Rounded.AudioFile,
                     title = "导入单个或多个 .bank 文件",
                     subtitle = "直接组合为一套本地语音包",
-                    tint = WtmColors.ElectricCyan,
+                    tint = WtmColors.TextSecondary,
                     onClick = {
                         showImportSheet = false
                         onImportBanks()
@@ -682,7 +642,7 @@ fun PacksScreen(
                             "检测到 PC 端游语音包特征"
                         },
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = if (prompt.hint.hasCorruptedBank) WtmColors.AlertCrimson else WtmColors.TextPrimary
                     )
                 }
@@ -737,7 +697,7 @@ fun PacksScreen(
                 Text(
                     text = "建议开启悬浮窗权限",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = WtmColors.TextPrimary
                 )
                 Text(
@@ -793,7 +753,7 @@ fun PacksScreen(
                     title = "首次启动必看：大厅替换步骤",
                     subtitle = "本次提示仅展示一次，以后点击启动将直接执行",
                     icon = Icons.Rounded.RocketLaunch,
-                    iconTint = WtmColors.TechYellow,
+                    iconTint = WtmColors.TextSecondary,
                     onClose = { firstLaunchGuidePack = null }
                 )
 
@@ -937,7 +897,7 @@ fun PacksScreen(
                                 Text(
                                     text = "由旧版适配引擎生成 · 建议重新适配",
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = amberColor
                                 )
                             }
@@ -1004,7 +964,7 @@ fun PacksScreen(
                         icon = Icons.Rounded.Tune,
                         title = "查看包含文件 / 送入自制工坊",
                         subtitle = "预览 Bank 信息或二次编辑语音槽位",
-                        tint = WtmColors.ElectricCyan,
+                        tint = WtmColors.TextSecondary,
                         onClick = {
                             menuPack = null
                             inspectingPack = pack
@@ -1110,7 +1070,7 @@ fun PacksScreen(
             onDismissRequest = { confirmDirectApplyPack = null },
             shape = ObsidianShapes.CardLarge,
             containerColor = WtmColors.SurfaceElevated,
-            title = { Text("立即写入「${pack.name}」？", fontWeight = FontWeight.Bold) },
+            title = { Text("立即写入「${pack.name}」？", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
                     "注意：仅建议在你已经进入游戏主界面后直接写入；若在开游戏前替换，开屏完整性检测会重新下载原版。\n\n将写入 ${pack.files.size} 个文件 (${formatFileSize(pack.totalSize)})。",
@@ -1126,7 +1086,7 @@ fun PacksScreen(
                         onApplyPack(pack.id)
                     }
                 ) {
-                    Text("确认写入", fontWeight = FontWeight.Bold)
+                    Text("确认写入", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -1140,7 +1100,7 @@ fun PacksScreen(
             onDismissRequest = { confirmDismissHeroFlowTip = false },
             shape = ObsidianShapes.CardLarge,
             containerColor = WtmColors.SurfaceElevated,
-            title = { Text("永久关闭主卡片提示？", fontWeight = FontWeight.Bold) },
+            title = { Text("永久关闭主卡片提示？", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
                     "关闭后首页主卡片不再显示该步骤条。\n\n你随时可以点击顶部右上角「?」帮助按钮，或在「设置 → 关于与更新 → 使用指引与常见问题」中重新查看完整操作步骤与排障说明。",
@@ -1156,7 +1116,7 @@ fun PacksScreen(
                         onDismissHeroFlowTipPermanently()
                     }
                 ) {
-                    Text("永久关闭", fontWeight = FontWeight.Bold)
+                    Text("永久关闭", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -1170,7 +1130,7 @@ fun PacksScreen(
             onDismissRequest = { confirmRestore = false },
             shape = ObsidianShapes.CardLarge,
             containerColor = WtmColors.SurfaceElevated,
-            title = { Text("一键还原原版语音？", fontWeight = FontWeight.Bold) },
+            title = { Text("一键还原原版语音？", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
                     "将从本地备份库恢复 ${backupManifest.entries.size} 个原版文件，并清理 ${backupManifest.addedFiles.size} 个新增文件。",
@@ -1186,7 +1146,7 @@ fun PacksScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertCrimson)
                 ) {
-                    Text("立即还原", fontWeight = FontWeight.Bold)
+                    Text("立即还原", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -1297,7 +1257,7 @@ fun PacksScreen(
             onDismissRequest = { deletingPack = null },
             shape = ObsidianShapes.CardLarge,
             containerColor = WtmColors.SurfaceElevated,
-            title = { Text("删除「${pack.name}」？", fontWeight = FontWeight.Bold) },
+            title = { Text("删除「${pack.name}」？", fontWeight = FontWeight.SemiBold) },
             text = { Text("仅删除本地语音包库中的文件，不会影响原版备份库。", style = MaterialTheme.typography.bodySmall) },
             confirmButton = {
                 Button(
@@ -1308,7 +1268,7 @@ fun PacksScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = WtmColors.AlertCrimson)
                 ) {
-                    Text("删除", fontWeight = FontWeight.Bold)
+                    Text("删除", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -1383,12 +1343,6 @@ private fun LauncherHeroCard(
                     )
                 )
         ) {
-            if (LocalLiquidGlassEnabled.current) {
-                HeroPrecisionDotLayer(
-                    accentColor = if (isActiveNow) WtmColors.SignalGreen else WtmColors.TechYellow,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
             Column(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1457,7 +1411,7 @@ private fun LauncherHeroCard(
                                     "当前游戏目录已替换：「$activeCombinedName」"
                                 },
                                 fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = WtmColors.SignalGreen,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1520,8 +1474,7 @@ private fun LauncherHeroCard(
                             text = primaryPack?.name ?: "尚未导入任何语音包",
                             fontSize = 26.sp,
                             lineHeight = 32.sp,
-                            letterSpacing = (-0.5).sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = WtmColors.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1567,7 +1520,7 @@ private fun LauncherHeroCard(
                                 Icon(
                                     imageVector = Icons.Rounded.HelpOutline,
                                     contentDescription = "查看指引",
-                                    tint = WtmColors.TechYellow,
+                                    tint = WtmColors.TextSecondary,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -1697,41 +1650,6 @@ private fun LauncherHeroCard(
 }
 
 @Composable
-private fun HeroPrecisionDotLayer(
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val isLight = WtmColors.IsLight
-    val transition = rememberInfiniteTransition(label = "hero_dot_sweep")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "hero_sweep_phase"
-    )
-    val sweepColor = accentColor.copy(alpha = if (isLight) 0.11f else 0.16f)
-
-    Canvas(modifier = modifier) {
-        val sweepCenter = Offset(
-            x = size.width * (0.55f + 0.30f * kotlin.math.cos(phase.toDouble()).toFloat()),
-            y = size.height * 0.12f
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(sweepColor, Color.Transparent),
-                center = sweepCenter,
-                radius = size.width * 0.65f
-            ),
-            radius = size.width * 0.65f,
-            center = sweepCenter
-        )
-    }
-}
-
-@Composable
 private fun HeroStackedSlotRow(
     slotLabel: String,
     slotColor: Color,
@@ -1743,8 +1661,7 @@ private fun HeroStackedSlotRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(ObsidianShapes.CardMedium)
-            .background(if (WtmColors.IsLight) WtmColors.BgDark.copy(alpha = 0.75f) else WtmColors.SurfaceElevated)
-            .border(1.dp, slotColor.copy(alpha = if (WtmColors.IsLight) 0.35f else 0.45f), ObsidianShapes.CardMedium)
+            .background(if (WtmColors.IsLight) WtmColors.BgDark else WtmColors.SurfaceElevated)
             .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1757,7 +1674,7 @@ private fun HeroStackedSlotRow(
             Text(
                 text = packName,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = WtmColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1798,9 +1715,9 @@ private fun SelectableVoicePackRow(
     modifier: Modifier = Modifier
 ) {
     val sourceColor = when (pack.sourceType) {
-        PackSourceType.MOBILE_IMPORT -> WtmColors.ElectricCyan
-        PackSourceType.PC_ADAPTED -> WtmColors.PurpleTag
-        PackSourceType.CUSTOM_STUDIO -> WtmColors.TechYellow
+        PackSourceType.MOBILE_IMPORT -> WtmColors.TextSecondary
+        PackSourceType.PC_ADAPTED -> WtmColors.TextSecondary
+        PackSourceType.CUSTOM_STUDIO -> WtmColors.TextSecondary
     }
     val coveredSummary = remember(pack.id, pack.files) {
         PcVoicePackAdapter.summarizePackCoveredLanguages(pack.files.map { it.relativePath })
@@ -1888,7 +1805,7 @@ private fun SelectableVoicePackRow(
                     Text(
                         text = pack.name,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = WtmColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1956,7 +1873,7 @@ private fun EditPackDialog(
         onDismissRequest = onDismiss,
         shape = ObsidianShapes.CardLarge,
         containerColor = WtmColors.SurfaceElevated,
-        title = { Text("编辑语音包信息", fontWeight = FontWeight.Bold) },
+        title = { Text("编辑语音包信息", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1970,7 +1887,7 @@ private fun EditPackDialog(
         },
         confirmButton = {
             Button(shape = ObsidianShapes.ButtonCompact, onClick = { onSave(name, author, version, desc) }) {
-                Text("保存", fontWeight = FontWeight.Bold)
+                Text("保存", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
@@ -2062,7 +1979,7 @@ private fun VolumeBoostBottomSheet(
                 title = "语音包音量增强",
                 subtitle = pack.name,
                 icon = Icons.Rounded.VolumeUp,
-                iconTint = WtmColors.TechYellow,
+                iconTint = WtmColors.TextSecondary,
                 trailing = if (nativeReady) {
                     { StatusPill(text = "原生加速", color = WtmColors.SignalGreen) }
                 } else null,
@@ -2436,7 +2353,7 @@ private fun UnofficialBuildNoticeCard(
                 Text(
                     text = "非官方签名构建提醒",
                     fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = WtmColors.AlertCrimson,
                     modifier = Modifier.weight(1f)
                 )
@@ -2497,7 +2414,7 @@ private fun QuickStartChecklistCard(
     var expanded by remember { mutableStateOf(doneCount < 3) }
 
     GlassCard(
-        borderColor = WtmColors.ElectricCyan.copy(alpha = 0.35f),
+        borderColor = WtmColors.BorderSubtle,
         containerColor = WtmColors.SurfaceElevated,
         shape = ObsidianShapes.CardMedium
     ) {
@@ -2520,10 +2437,10 @@ private fun QuickStartChecklistCard(
                     Text(
                         text = "快速配置",
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = WtmColors.TextPrimary
                     )
-                    StatusPill(text = "$doneCount / 3", color = WtmColors.ElectricCyan)
+                    StatusPill(text = "$doneCount / 3", color = WtmColors.TextSecondary)
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2646,11 +2563,11 @@ private fun QuickStartChecklistCard(
                             Icon(
                                 Icons.Rounded.HelpOutline,
                                 contentDescription = null,
-                                tint = WtmColors.TechYellow,
+                                tint = WtmColors.TextSecondary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("完整指南", fontSize = 11.5.sp, color = WtmColors.TechYellow)
+                            Text("完整指南", fontSize = 11.5.sp, color = WtmColors.TextSecondary)
                         }
                         TextButton(
                             onClick = onDismiss,
@@ -2774,15 +2691,14 @@ private fun FirstLaunchStepLine(
             modifier = Modifier
                 .size(22.dp)
                 .clip(CircleShape)
-                .background(WtmColors.TechYellow.copy(alpha = 0.16f))
-                .border(1.dp, WtmColors.TechYellow.copy(alpha = 0.45f), CircleShape),
+                .background(WtmColors.SurfaceHighlight),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = step,
                 fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = WtmColors.TechYellow
+                fontWeight = FontWeight.SemiBold,
+                color = WtmColors.TextSecondary
             )
         }
         Column(
@@ -2843,7 +2759,7 @@ private fun CorruptedBankBottomSheet(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = WtmColors.AlertCrimson
                 )
             }

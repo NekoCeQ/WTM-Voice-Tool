@@ -770,11 +770,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _busyTask.value = null
             res.onSuccess { pack ->
-                selectPackAutoSlot(pack)
-                val catHint = PackContentDetector.formatSummary(
-                    PackContentDetector.detectFromPackFiles(pack.files)
-                )?.let { " · 包含：$it" }.orEmpty()
-                toast("已导入「${pack.name}」(${pack.files.size} 个文件$catHint)")
+                handleImportedPackSuccess(pack)
             }.onFailure { e ->
                 toast("导入失败: ${e.message}")
             }
@@ -1761,7 +1757,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _studioState.value
         val srcFile = state.sourceFile ?: return
         val bankInfo = state.bankInfo ?: return
-        if (state.replacements.isEmpty() && !state.volumeBoost.isActive) {
+        if (state.totalReplacedAcrossBlocks == 0 && !state.volumeBoost.isActive) {
             toast("请至少替换 1 条语音或选择音量增强后再打包")
             return
         }
@@ -1774,36 +1770,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cleanTargetPreview = targetRelPath.trim().ifEmpty { state.sourceFileName.ifBlank { srcFile.name } }
         val useFixedOffset = state.isPreloadedBank || isPreloadedBankName(cleanTargetPreview, state.sourceFileName)
         val effectiveOutputMode = if (useFixedOffset) Fsb5Mode.FADPCM else state.outputMode
+        val draftByBlockSnapshot = state.replacementsByBlock
+            .filterValues { it.isNotEmpty() }
+            .mapValues { (_, slotMap) -> slotMap.toMap() }
+        val targetBlockIndices = if (state.volumeBoost.isActive) {
+            bankInfo.fsb5Blocks.indices.filter { blkIdx ->
+                val blk = bankInfo.fsb5Blocks[blkIdx]
+                val hasEdits = !draftByBlockSnapshot[blkIdx].isNullOrEmpty()
+                hasEdits || (blk.samples.isNotEmpty() && (!useFixedOffset || blk.mode == Fsb5Mode.FADPCM))
+            }
+        } else {
+            draftByBlockSnapshot.keys.sorted()
+        }
+        val editedBlockCount = draftByBlockSnapshot.size
         activeCancellableJob = viewModelScope.launch {
             _busyTask.value = BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f, cancellable = true)
             val repackRes = withContext(Dispatchers.IO) {
                 val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
-                val draftMap = state.replacements
-                val activeBlockMode = state.activeBlock?.mode
+                val needsVorbisDecoder = !useFixedOffset && targetBlockIndices.any { blkIdx ->
+                    bankInfo.fsb5Blocks.getOrNull(blkIdx)?.mode == Fsb5Mode.VORBIS
+                }
                 val vorbisDecoderFactory: (() -> SampleDecoderSession)? =
-                    if (!useFixedOffset && activeBlockMode == Fsb5Mode.VORBIS) {
+                    if (needsVorbisDecoder) {
                         FsbVorbisRebuilder.ensureLoaded(app)
                         val factory: () -> SampleDecoderSession = { FsbVorbisBatchDecoder() }
                         factory
                     } else null
 
-                FmodBankRepacker.repackBank(
+                FmodBankRepacker.repackMultipleBlocks(
                     sourceBankFile = srcFile,
                     bankInfo = bankInfo,
-                    targetBlockIndex = state.selectedBlockIndex,
-                    replacements = emptyMap(),
-                    replacementLoader = { slotIdx ->
-                        val replacement = draftMap[slotIdx]
+                    targetBlockIndices = targetBlockIndices,
+                    replacementLoaderByBlock = { blkIdx, slotIdx ->
+                        val replacement = draftByBlockSnapshot[blkIdx]?.get(slotIdx)
                         if (replacement == null) {
                             null
                         } else {
                             val wavFile = replacement.draftWavFile
                             if (!wavFile.exists() || wavFile.length() <= 0L) {
-                                error("草稿音频文件缺失：槽位 #${slotIdx + 1}（${replacement.sourceFileName}）")
+                                error("草稿音频文件缺失：块 #${blkIdx + 1} 槽位 #${slotIdx + 1}（${replacement.sourceFileName}）")
                             }
                             AudioDecoder.decodeFile(wavFile).getOrThrow()
                         }
                     },
+                    hasReplacementsInBlock = { blkIdx -> !draftByBlockSnapshot[blkIdx].isNullOrEmpty() },
                     outputMode = effectiveOutputMode,
                     outputFile = outTmp,
                     volumeBoost = state.volumeBoost,
@@ -1834,11 +1844,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val cleanTarget = cleanTargetPreview
                 val boostNote = if (state.volumeBoost.isActive) " · 音量增强: ${state.volumeBoost.shortLabel}" else ""
                 val inPlaceNote = if (useFixedOffset) " · 原位等长替换（保持偏移不变）" else ""
+                val multiBlockNote = if (editedBlockCount > 1) "，覆盖 $editedBlockCount 个块" else ""
                 val displaySrcName = state.sourceFileName.ifBlank { srcFile.name }
                 val saveRes = repository.createPackFromStagedFiles(
                     name = packName.trim().ifEmpty { "自制_${cleanTarget.substringBeforeLast('.')}" },
                     author = "自制工坊",
-                    description = "基于 $displaySrcName 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条，保留 ${result.preservedCount} 条）$boostNote$inPlaceNote",
+                    description = "基于 $displaySrcName 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条$multiBlockNote，保留 ${result.preservedCount} 条）$boostNote$inPlaceNote",
                     sourceType = PackSourceType.CUSTOM_STUDIO,
                     stagedMap = mapOf(cleanTarget to result.outputFile),
                     onProgress = { p, msg ->

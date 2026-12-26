@@ -82,6 +82,7 @@ data class AppConfig(
 class ConfigStore(context: Context) {
     private val prefs = context.getSharedPreferences("wtm_voice_config", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val configLock = Any()
 
     private val _config = MutableStateFlow(load())
     val config: StateFlow<AppConfig> = _config.asStateFlow()
@@ -94,9 +95,11 @@ class ConfigStore(context: Context) {
     }
 
     fun update(transform: (AppConfig) -> AppConfig) {
-        val next = transform(_config.value)
-        _config.value = next
-        prefs.edit().putString(KEY_CONFIG_JSON, json.encodeToString(next)).apply()
+        synchronized(configLock) {
+            val next = transform(_config.value)
+            _config.value = next
+            prefs.edit().putString(KEY_CONFIG_JSON, json.encodeToString(next)).apply()
+        }
     }
 
     companion object {

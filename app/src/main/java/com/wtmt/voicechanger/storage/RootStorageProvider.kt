@@ -144,15 +144,18 @@ class RootStorageProvider : StorageProvider {
             runCatching {
                 val safeSrc = PathSafetyGuard.validateGameSoundPath(gameSourcePath).getOrThrow()
                 localDest.parentFile?.mkdirs()
+                val tmpLocal = File(localDest.parentFile, ".tmp_root_get_${System.nanoTime()}_${localDest.name}")
                 val uid = Process.myUid()
                 val cmd = """
                     if [ -L ${quote(safeSrc)} ]; then exit 91; fi &&
-                    cp -f ${quote(safeSrc)} ${quote(localDest.absolutePath)} &&
-                    chown $uid:$uid ${quote(localDest.absolutePath)} 2>/dev/null;
-                    chmod 0644 ${quote(localDest.absolutePath)}
+                    cp -f ${quote(safeSrc)} ${quote(tmpLocal.absolutePath)} &&
+                    (chown $uid:$uid ${quote(tmpLocal.absolutePath)} 2>/dev/null || true) &&
+                    chmod 0644 ${quote(tmpLocal.absolutePath)} &&
+                    mv -f ${quote(tmpLocal.absolutePath)} ${quote(localDest.absolutePath)}
                 """.trimIndent()
                 val res = Shell.cmd(cmd).exec()
                 if (!res.isSuccess || !localDest.exists()) {
+                    Shell.cmd("rm -f ${quote(tmpLocal.absolutePath)}").exec()
                     if (res.code == 91) error("安全拦截：禁止读取符号链接目标 ($safeSrc)")
                     error("Root 读取失败 (code=${res.code}): ${res.err.joinToString("\n")}")
                 }

@@ -170,7 +170,7 @@ class AdbPairingService : Service() {
             if (actRes.isSuccess) {
                 postResultNotification(
                     title = "内置无线 ADB 配对并激活成功",
-                    text = "离线保活守护进程已启动，现在可以关闭「无线调试」并返回 WTMVoiceTool 使用"
+                    text = "离线保活守护进程已启动，请保持「无线调试」开启，直接断开 Wi-Fi 切流量即可返回使用"
                 )
                 stopPairingSafely()
             } else {

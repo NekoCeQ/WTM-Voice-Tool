@@ -168,12 +168,24 @@ class SafStorageProvider(
             runCatching {
                 val doc = resolveDoc(gameSourcePath) ?: error("SAF 找不到文件: $gameSourcePath")
                 localDest.parentFile?.mkdirs()
-                val input = context.contentResolver.openInputStream(doc.uri)
-                    ?: error("SAF 无法打开输入流")
-                input.use { ins ->
-                    FileOutputStream(localDest).use { out ->
-                        ins.copyTo(out, 64 * 1024)
+                val tmpLocal = File(localDest.parentFile, ".tmp_saf_get_${System.nanoTime()}_${localDest.name}")
+                try {
+                    val input = context.contentResolver.openInputStream(doc.uri)
+                        ?: error("SAF 无法打开输入流")
+                    input.use { ins ->
+                        FileOutputStream(tmpLocal).use { out ->
+                            ins.copyTo(out, 64 * 1024)
+                            out.flush()
+                            runCatching { out.fd.sync() }
+                        }
                     }
+                    if (!tmpLocal.renameTo(localDest)) {
+                        tmpLocal.copyTo(localDest, overwrite = true)
+                        tmpLocal.delete()
+                    }
+                } catch (t: Throwable) {
+                    runCatching { tmpLocal.delete() }
+                    throw t
                 }
                 Unit
             }

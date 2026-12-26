@@ -426,12 +426,14 @@ object FmodBankRepacker {
         volumeBoost: VolumeBoostPreset,
         externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
         externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
+        preserveFixedOffsets: Boolean = false,
         isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<Int> = runCatching {
         val initialInfo = FmodBankParser.parse(sourceBankFile).getOrThrow()
-        val blockIndices = initialInfo.fsb5Blocks.indices.filter {
-            initialInfo.fsb5Blocks[it].samples.isNotEmpty()
+        val blockIndices = initialInfo.fsb5Blocks.indices.filter { idx ->
+            val blk = initialInfo.fsb5Blocks[idx]
+            blk.samples.isNotEmpty() && (!preserveFixedOffsets || blk.mode == Fsb5Mode.FADPCM)
         }
         if (blockIndices.isEmpty()) {
             outputFile.parentFile?.mkdirs()
@@ -439,15 +441,81 @@ object FmodBankRepacker {
             return@runCatching 0
         }
 
+        val res = repackMultipleBlocks(
+            sourceBankFile = sourceBankFile,
+            bankInfo = initialInfo,
+            targetBlockIndices = blockIndices,
+            replacementsByBlock = emptyMap(),
+            outputMode = outputMode,
+            outputFile = outputFile,
+            volumeBoost = volumeBoost,
+            externalSampleDecoder = externalSampleDecoder,
+            externalSampleDecoderFactory = externalSampleDecoderFactory,
+            preserveFixedOffsets = preserveFixedOffsets,
+            isCancelled = isCancelled,
+            onProgress = onProgress
+        ).getOrThrow()
+        res.preservedCount
+    }
+
+    /**
+     * Chained multi-block repack helper used by both whole-bank volume boost and Studio multi-block
+     * editing. Each target FSB5 block is repacked sequentially into a temporary file, writing the
+     * final block directly to [outputFile].
+     *
+     * When [preserveFixedOffsets] is true, non-FADPCM blocks with NO replacements are skipped so
+     * preloaded Vorbis BGM blocks remain untouched, while non-FADPCM blocks WITH replacements are
+     * passed through to [repackBank] so they fail loudly instead of silently dropping user edits.
+     */
+    fun repackMultipleBlocks(
+        sourceBankFile: File,
+        bankInfo: FmodBankInfo,
+        targetBlockIndices: List<Int>,
+        replacementsByBlock: Map<Int, Map<Int, DecodedAudio>> = emptyMap(),
+        replacementLoaderByBlock: ((Int, Int) -> DecodedAudio?)? = null,
+        hasReplacementsInBlock: (Int) -> Boolean = { blkIdx -> !replacementsByBlock[blkIdx].isNullOrEmpty() },
+        outputMode: Fsb5Mode,
+        outputFile: File,
+        volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
+        externalSampleDecoder: ((Fsb5SampleInfo, ByteArray) -> DecodedAudio?)? = null,
+        externalSampleDecoderFactory: (() -> SampleDecoderSession)? = null,
+        preserveFixedOffsets: Boolean = false,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): Result<BankRepackResult> = runCatching {
+        val orderedBlocks = targetBlockIndices
+            .distinct()
+            .sorted()
+            .filter { blkIdx ->
+                val blk = bankInfo.fsb5Blocks.getOrNull(blkIdx)
+                    ?: error("目标 FSB5 数据块不存在: #$blkIdx")
+                val hasEdits = hasReplacementsInBlock(blkIdx)
+                !preserveFixedOffsets || blk.mode == Fsb5Mode.FADPCM || hasEdits
+            }
+        if (orderedBlocks.isEmpty()) {
+            outputFile.parentFile?.mkdirs()
+            sourceBankFile.copyTo(outputFile, overwrite = true)
+            val totalPreserved = bankInfo.fsb5Blocks.sumOf { it.samples.size }
+            return@runCatching BankRepackResult(
+                outputFile = outputFile,
+                replacedCount = 0,
+                preservedCount = totalPreserved,
+                silenceFallbackCount = 0,
+                outputMode = outputMode
+            )
+        }
+
         var currentInput = sourceBankFile
-        var currentInfo = initialInfo
-        var totalTracks = 0
+        var currentInfo = bankInfo
+        var totalReplaced = 0
+        var totalPreserved = 0
+        var totalSilenceFallback = 0
         val tempFiles = mutableListOf<File>()
 
         try {
-            blockIndices.forEachIndexed { pos, blkIdx ->
+            orderedBlocks.forEachIndexed { pos, blkIdx ->
                 if (isCancelled()) throw CancellationException("操作已终止")
-                val isLast = pos == blockIndices.lastIndex
+                val isLast = pos == orderedBlocks.lastIndex
                 val stepOut = if (isLast) {
                     outputFile
                 } else {
@@ -455,26 +523,33 @@ object FmodBankRepacker {
                         tempFiles.add(it)
                     }
                 }
-                val baseP = pos.toFloat() / blockIndices.size
-                val span = 1f / blockIndices.size
+                val baseP = pos.toFloat() / orderedBlocks.size
+                val span = 1f / orderedBlocks.size
+                val blockLoader: ((Int) -> DecodedAudio?)? = replacementLoaderByBlock?.let { loader ->
+                    { slotIdx -> loader(blkIdx, slotIdx) }
+                }
 
                 val res = repackBank(
                     sourceBankFile = currentInput,
                     bankInfo = currentInfo,
                     targetBlockIndex = blkIdx,
-                    replacements = emptyMap(),
+                    replacements = replacementsByBlock[blkIdx].orEmpty(),
                     outputMode = outputMode,
                     outputFile = stepOut,
                     volumeBoost = volumeBoost,
                     externalSampleDecoder = externalSampleDecoder,
                     externalSampleDecoderFactory = externalSampleDecoderFactory,
+                    preserveFixedOffsets = preserveFixedOffsets,
+                    replacementLoader = blockLoader,
                     isCancelled = isCancelled,
                     onProgress = { subP, subMsg ->
                         onProgress(baseP + span * subP, subMsg)
                     }
                 ).getOrThrow()
 
-                totalTracks += res.preservedCount
+                totalReplaced += res.replacedCount
+                totalPreserved += res.preservedCount
+                totalSilenceFallback += res.silenceFallbackCount
                 if (!isLast) {
                     currentInput = stepOut
                     currentInfo = FmodBankParser.parse(currentInput).getOrThrow()
@@ -483,7 +558,13 @@ object FmodBankRepacker {
         } finally {
             tempFiles.forEach { runCatching { it.delete() } }
         }
-        totalTracks
+        BankRepackResult(
+            outputFile = outputFile,
+            replacedCount = totalReplaced,
+            preservedCount = totalPreserved,
+            silenceFallbackCount = totalSilenceFallback,
+            outputMode = outputMode
+        )
     }
 
     private data class PoolSampleEntry(

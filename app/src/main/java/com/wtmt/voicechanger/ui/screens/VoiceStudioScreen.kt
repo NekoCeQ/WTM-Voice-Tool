@@ -528,13 +528,13 @@ fun VoiceStudioScreen(
                             )
                         }
                         ObsidianGradientButton(
-                            text = if (studioState.replacements.isNotEmpty()) {
-                                "重打包 (${studioState.replacements.size})"
+                            text = if (studioState.totalReplacedAcrossBlocks > 0) {
+                                "重打包 (${studioState.totalReplacedAcrossBlocks})"
                             } else {
                                 "重打包 / 增强"
                             },
                             onClick = { showRepackSheet = true },
-                            enabled = block.samples.isNotEmpty(),
+                            enabled = block.samples.isNotEmpty() || studioState.totalReplacedAcrossBlocks > 0,
                             height = 40.dp
                         )
                     }
@@ -626,12 +626,15 @@ fun VoiceStudioScreen(
                     fontWeight = FontWeight.Bold,
                     color = WtmColors.TextPrimary
                 )
+                val editedBlockCount = studioState.replacementsByBlock.count { it.value.isNotEmpty() }
                 Text(
                     text = buildString {
-                        if (studioState.bankInfo.fsb5Blocks.size > 1) {
-                            append("当前仅打包 FSB #${studioState.selectedBlockIndex + 1} · ")
+                        if (editedBlockCount > 1) {
+                            append("覆盖 $editedBlockCount 个音频块 · ")
+                        } else if (studioState.bankInfo.fsb5Blocks.size > 1 && studioState.volumeBoost.isActive) {
+                            append("覆盖全部兼容音频块 · ")
                         }
-                        append("输出格式：${studioState.outputMode.label} · 替换 ${studioState.replacements.size} 条语音 · 音量：${studioState.volumeBoost.shortLabel}")
+                        append("输出格式：${studioState.outputMode.label} · 替换 ${studioState.totalReplacedAcrossBlocks} 条语音 · 音量：${studioState.volumeBoost.shortLabel}")
                         if (studioState.isPreloadedBank) append(" · 原位等长")
                     },
                     fontSize = 12.sp,
@@ -684,7 +687,7 @@ fun VoiceStudioScreen(
                 )
                 ObsidianGradientButton(
                     text = "开始打包并存入首页",
-                    enabled = studioState.replacements.isNotEmpty() || studioState.volumeBoost.isActive,
+                    enabled = studioState.totalReplacedAcrossBlocks > 0 || studioState.volumeBoost.isActive,
                     onClick = {
                         showRepackSheet = false
                         onRepackAndSave(packName, targetRel)

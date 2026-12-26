@@ -617,9 +617,7 @@ class PcVoicePackAdapter(
                 )
 
                 val targetFileName = target.substringAfterLast('/')
-                val isPreloadedLobbyBank =
-                    targetFileName.equals("mobile_base.assets.bank", ignoreCase = true) ||
-                        targetFileName.equals("mobile.assets.bank", ignoreCase = true)
+                val isPreloadedLobbyBank = PreloadedBankGuard.isPreloadedBankPath(target)
                 var producedFile: File? = item.sourceFile
                 var matchScore = 0
                 var didInPlaceBoost = false
@@ -745,9 +743,7 @@ class PcVoicePackAdapter(
                 }
 
                 val targetFileName = target.substringAfterLast('/')
-                val isPreloadedLobbyBank =
-                    targetFileName.equals("mobile_base.assets.bank", ignoreCase = true) ||
-                        targetFileName.equals("mobile.assets.bank", ignoreCase = true)
+                val isPreloadedLobbyBank = PreloadedBankGuard.isPreloadedBankPath(target)
 
                 onProgress(
                     baseP,

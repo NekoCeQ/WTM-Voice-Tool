@@ -118,6 +118,11 @@ class StorageManager(
     fun selectExplicitMode(mode: AccessMode) {
         if (mode == AccessMode.AUTO || mode !in providers) return
         configStore.update { it.copy(preferredAccessMode = mode) }
+        // Invalidate stale active provider immediately so callers never hit the previous engine before refresh
+        _overview.value = _overview.value.copy(
+            selectedMode = mode,
+            activeProviderMode = null
+        )
     }
 
     suspend fun requestRootAndRefresh(): StorageOverview {

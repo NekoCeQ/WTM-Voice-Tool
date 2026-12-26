@@ -216,6 +216,11 @@ object PreloadedBankGuard {
         "mobile.assets.bank"
     )
 
+    fun isPreloadedBankPath(path: String): Boolean {
+        val fileName = path.replace('\\', '/').substringAfterLast('/').lowercase()
+        return fileName in PRELOADED_BANK_NAMES
+    }
+
     fun buildReferenceSizes(
         backupManifest: BackupManifest,
         gameFiles: List<GameFileEntry>,
@@ -224,14 +229,14 @@ object PreloadedBankGuard {
         val map = LinkedHashMap<String, Long>()
         backupManifest.entries.values.forEach { entry ->
             val fileName = entry.relativePath.replace('\\', '/').substringAfterLast('/').lowercase()
-            if (fileName in PRELOADED_BANK_NAMES && entry.originalSize > 0L) {
+            if (isPreloadedBankPath(fileName) && entry.originalSize > 0L) {
                 map[fileName] = entry.originalSize
             }
         }
         if (!hasActivePack) {
             gameFiles.forEach { gf ->
                 val fileName = gf.relativePath.replace('\\', '/').substringAfterLast('/').lowercase()
-                if (fileName in PRELOADED_BANK_NAMES && gf.size > 0L && fileName !in map) {
+                if (isPreloadedBankPath(fileName) && gf.size > 0L && fileName !in map) {
                     map[fileName] = gf.size
                 }
             }

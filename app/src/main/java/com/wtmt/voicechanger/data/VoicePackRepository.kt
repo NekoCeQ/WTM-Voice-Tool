@@ -65,6 +65,11 @@ class VoicePackRepository(
         _backupManifest.value = readBackupManifest()
     }
 
+    fun hasPendingInstalledFiles(): Boolean {
+        val m = _backupManifest.value
+        return m.installedFileHashes.isNotEmpty() || m.addedFiles.isNotEmpty()
+    }
+
     private fun readPacksFromDisk(): List<VoicePack> {
         val dirs = packsRoot.listFiles()?.filter { it.isDirectory } ?: return emptyList()
         return dirs.mapNotNull { dir ->
@@ -75,15 +80,42 @@ class VoicePackRepository(
     }
 
     private fun readBackupManifest(): BackupManifest {
-        if (!backupManifestFile.exists()) return BackupManifest()
-        return runCatching {
-            json.decodeFromString<BackupManifest>(backupManifestFile.readText())
-        }.getOrDefault(BackupManifest())
+        val backupCopy = File(backupManifestFile.parentFile, "${backupManifestFile.name}.bak")
+        if (backupManifestFile.exists()) {
+            runCatching {
+                return json.decodeFromString<BackupManifest>(backupManifestFile.readText())
+            }
+        }
+        if (backupCopy.exists()) {
+            runCatching {
+                return json.decodeFromString<BackupManifest>(backupCopy.readText())
+            }
+        }
+        return BackupManifest()
     }
 
     private fun saveBackupManifest(manifest: BackupManifest) {
         backupManifestFile.parentFile?.mkdirs()
-        backupManifestFile.writeText(json.encodeToString(manifest))
+        val encoded = json.encodeToString(manifest)
+        val tmpFile = File(backupManifestFile.parentFile, ".${backupManifestFile.name}.tmp_${System.nanoTime()}")
+        val bakFile = File(backupManifestFile.parentFile, "${backupManifestFile.name}.bak")
+        try {
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(encoded.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (backupManifestFile.exists()) {
+                runCatching { backupManifestFile.copyTo(bakFile, overwrite = true) }
+            }
+            if (!tmpFile.renameTo(backupManifestFile)) {
+                tmpFile.copyTo(backupManifestFile, overwrite = true)
+                tmpFile.delete()
+            }
+        } catch (t: Throwable) {
+            runCatching { tmpFile.delete() }
+            throw t
+        }
         _backupManifest.value = manifest
     }
 
@@ -448,6 +480,7 @@ class VoicePackRepository(
 
                     val parsed = FmodBankParser.parse(srcFile).getOrNull()
                     if (parsed != null && parsed.totalSubsounds > 0) {
+                        val isPreloadedBank = PreloadedBankGuard.isPreloadedBankPath(safeRel)
                         val tracks = FmodBankRepacker.repackAllAudioBlocks(
                             sourceBankFile = srcFile,
                             outputMode = Fsb5Mode.FADPCM,
@@ -455,6 +488,7 @@ class VoicePackRepository(
                             volumeBoost = preset,
                             externalSampleDecoder = externalSampleDecoder,
                             externalSampleDecoderFactory = externalSampleDecoderFactory,
+                            preserveFixedOffsets = isPreloadedBank,
                             isCancelled = isCancelled,
                             onProgress = { subP, subMsg ->
                                 onProgress(
@@ -812,7 +846,7 @@ class VoicePackRepository(
                     }
                 }
                 val mergedEntries = mergedEntriesByLower.values.toList()
-                val newPackRelPaths = mergedEntries.map { it.second.relativePath }.toSet()
+                val newPackRelPaths = mergedEntries.map { it.second.relativePath }
                 var cleanedOldCount = 0
                 var backedUpCount = 0
                 var replacedCount = 0
@@ -820,7 +854,10 @@ class VoicePackRepository(
 
                 try {
                     // 1. Clean/restore any previously installed pack files that are NOT in the new combined set
-                    val staleRelPaths = updatedInstalled.keys.filter { it !in newPackRelPaths }
+                    val staleRelPaths = findStaleInstalledPathsIgnoreCase(
+                        installedKeys = updatedInstalled.keys,
+                        newPackRelPaths = newPackRelPaths
+                    )
                     staleRelPaths.forEachIndexed { idx, rel ->
                         val safeStaleRel = PathSafetyGuard.sanitizeRelativePath(rel) ?: return@forEachIndexed
                         onProgress(
@@ -828,15 +865,16 @@ class VoicePackRepository(
                             "清理旧语音包残留: $safeStaleRel"
                         )
                         val gamePath = "$targetRoot/$safeStaleRel"
-                        val backupEntry = updatedEntries[safeStaleRel]
-                        val backupFile = File(backupRoot, safeStaleRel)
+                        val backupPair = findBackupEntryIgnoreCase(updatedEntries, safeStaleRel)
+                        val backupEntry = backupPair?.second
+                        val backupFile = File(backupRoot, backupPair?.first ?: safeStaleRel)
                         if (backupEntry != null) {
                             verifyBackupFileIntegrity(backupFile, backupEntry).getOrThrow()
                             provider.copyToGame(backupFile, gamePath).getOrThrow()
                             cleanedOldCount++
-                        } else if (safeStaleRel in updatedAdded) {
+                        } else if (updatedAdded.any { it.equals(safeStaleRel, ignoreCase = true) }) {
                             provider.deleteGameFile(gamePath)
-                            updatedAdded.remove(safeStaleRel)
+                            updatedAdded.removeAll { it.equals(safeStaleRel, ignoreCase = true) }
                             cleanedOldCount++
                         }
                         updatedInstalled.remove(rel)
@@ -853,8 +891,9 @@ class VoicePackRepository(
 
                         val existsInGame = provider.exists(gamePath)
                         if (cfg.autoBackupBeforeApply && existsInGame) {
-                            val existingBackup = updatedEntries[safeRel]
-                            val existingBackupFile = File(backupRoot, safeRel)
+                            val existingBackupPair = findBackupEntryIgnoreCase(updatedEntries, safeRel)
+                            val existingBackup = existingBackupPair?.second
+                            val existingBackupFile = File(backupRoot, existingBackupPair?.first ?: safeRel)
                             val currentGameHash = provider.computeSha256(gamePath).getOrNull()
                             val shouldBackup = shouldBackupGameFile(
                                 relativePath = safeRel,
@@ -868,34 +907,48 @@ class VoicePackRepository(
                             if (shouldBackup) {
                                 onProgress(baseP, "备份原版: $safeRel")
                                 val backupDest = File(backupRoot, safeRel)
-                                provider.copyFromGame(gamePath, backupDest).getOrThrow()
-                                if (backupDest.length() > PathSafetyGuard.MAX_BACKUP_SINGLE_FILE_BYTES) {
-                                    backupDest.delete()
-                                    error("安全熔断：待备份文件「$safeRel」体积异常超过 512 MB，已中止替换")
-                                }
-                                val origHash = computeFileSha256(backupDest)
-                                // Double-check downloaded hash against known mod hashes before committing to original vault
-                                if (origHash in allKnownModHashes) {
-                                    backupDest.delete()
-                                } else {
-                                    updatedEntries[safeRel] = BackupEntry(
-                                        relativePath = safeRel,
-                                        originalSha256 = origHash,
-                                        originalSize = backupDest.length(),
-                                        backedUpAt = System.currentTimeMillis()
-                                    )
-                                    updatedAdded.remove(safeRel)
-                                    backedUpCount++
-                                    manifestDirty = true
+                                backupDest.parentFile?.mkdirs()
+                                val backupTmp = File(backupDest.parentFile, ".tmp_bak_${System.nanoTime()}_${backupDest.name}")
+                                try {
+                                    provider.copyFromGame(gamePath, backupTmp).getOrThrow()
+                                    if (backupTmp.length() > PathSafetyGuard.MAX_BACKUP_SINGLE_FILE_BYTES) {
+                                        error("安全熔断：待备份文件「$safeRel」体积异常超过 512 MB，已中止替换")
+                                    }
+                                    val origHash = computeFileSha256(backupTmp)
+                                    // Double-check downloaded hash against known mod hashes before committing to original vault
+                                    if (origHash in allKnownModHashes) {
+                                        backupTmp.delete()
+                                    } else {
+                                        if (!backupTmp.renameTo(backupDest)) {
+                                            backupTmp.copyTo(backupDest, overwrite = true)
+                                            backupTmp.delete()
+                                        }
+                                        if (existingBackupPair != null && existingBackupPair.first != safeRel) {
+                                            updatedEntries.remove(existingBackupPair.first)
+                                        }
+                                        updatedEntries[safeRel] = BackupEntry(
+                                            relativePath = safeRel,
+                                            originalSha256 = origHash,
+                                            originalSize = backupDest.length(),
+                                            backedUpAt = System.currentTimeMillis()
+                                        )
+                                        updatedAdded.removeAll { it.equals(safeRel, ignoreCase = true) }
+                                        backedUpCount++
+                                        manifestDirty = true
+                                    }
+                                } catch (t: Throwable) {
+                                    runCatching { backupTmp.delete() }
+                                    throw t
                                 }
                             }
-                        } else if (!existsInGame && safeRel !in updatedEntries) {
+                        } else if (!existsInGame && findBackupEntryIgnoreCase(updatedEntries, safeRel) == null) {
                             updatedAdded.add(safeRel)
                             manifestDirty = true
                         }
 
                         onProgress(baseP + 0.02f, "写入音频: $safeRel")
                         provider.copyToGame(localPackFile, gamePath).getOrThrow()
+                        updatedInstalled.keys.removeAll { it.equals(safeRel, ignoreCase = true) && it != safeRel }
                         updatedInstalled[safeRel] = pf.sha256
                         allKnownModHashes.add(pf.sha256)
                         replacedCount++
@@ -964,11 +1017,11 @@ class VoicePackRepository(
                         if (integrity.isSuccess) {
                             provider.copyToGame(backupFile, "$targetRoot/$safeRel").getOrThrow()
                             restoredCount++
-                            remainingInstalled.remove(safeRel)
+                            remainingInstalled.keys.removeAll { it.equals(safeRel, ignoreCase = true) }
                             manifestDirty = true
                         } else {
                             failedRestores.add(integrity.exceptionOrNull()?.message ?: "备份校验失败: $safeRel")
-                            if (safeRel !in remainingInstalled) {
+                            if (remainingInstalled.keys.none { it.equals(safeRel, ignoreCase = true) }) {
                                 remainingInstalled[safeRel] = "pending_restore_failed"
                                 manifestDirty = true
                             }
@@ -984,8 +1037,8 @@ class VoicePackRepository(
                             provider.deleteGameFile(gamePath).getOrThrow()
                             deletedAddedCount++
                         }
-                        remainingAdded.remove(rel)
-                        remainingInstalled.remove(safeRel)
+                        remainingAdded.removeAll { it.equals(safeRel, ignoreCase = true) }
+                        remainingInstalled.keys.removeAll { it.equals(safeRel, ignoreCase = true) }
                         manifestDirty = true
                         done++
                     }
@@ -1100,6 +1153,23 @@ class VoicePackRepository(
          * Prevents backup vault pollution across consecutive pack switches (Pack A -> Pack B without
          * restoring), added non-original files, or after clearing the backup vault while a pack is active.
          */
+        internal fun findBackupEntryIgnoreCase(
+            entries: Map<String, BackupEntry>,
+            relativePath: String
+        ): Pair<String, BackupEntry>? {
+            entries[relativePath]?.let { return relativePath to it }
+            val low = relativePath.lowercase()
+            return entries.entries.firstOrNull { it.key.lowercase() == low }?.let { it.key to it.value }
+        }
+
+        internal fun findStaleInstalledPathsIgnoreCase(
+            installedKeys: Set<String>,
+            newPackRelPaths: Collection<String>
+        ): List<String> {
+            val newLower = newPackRelPaths.map { it.lowercase() }.toSet()
+            return installedKeys.filter { it.lowercase() !in newLower }
+        }
+
         fun shouldBackupGameFile(
             relativePath: String,
             existingBackup: BackupEntry?,
@@ -1109,7 +1179,7 @@ class VoicePackRepository(
             knownModHashes: Set<String>
         ): Boolean {
             // Rule 1: Never back up a file we know was added by a voice pack and didn't exist originally
-            if (relativePath in addedFiles) return false
+            if (addedFiles.any { it.equals(relativePath, ignoreCase = true) }) return false
 
             // Rule 2: Never back up any file whose hash matches an installed or imported voice pack file
             if (!currentGameFileHash.isNullOrBlank() && currentGameFileHash in knownModHashes) {

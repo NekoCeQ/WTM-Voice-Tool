@@ -111,6 +111,8 @@ class HotSwapService : Service() {
                 val packName = intent?.getStringExtra(EXTRA_PACK_NAME).orEmpty()
                 val shouldLaunchGame = intent?.getBooleanExtra(EXTRA_LAUNCH_GAME, true) ?: true
                 if (resolvedIds.isEmpty()) {
+                    // Always satisfy startForeground contract on Android 8+ before stopping
+                    promoteToForeground()
                     stopSelfSafely()
                     return START_NOT_STICKY
                 }
@@ -123,6 +125,22 @@ class HotSwapService : Service() {
 
             ACTION_INJECT_NOW -> {
                 promoteToForeground()
+                if (currentPackIds.isEmpty() && currentPackId.isNullOrBlank()) {
+                    // Service was killed and recreated by notification tap; try recovering from active selection
+                    val cfg = app.configStore.current
+                    val fallbackIds = listOfNotNull(cfg.selectedPackId, cfg.selectedCannonPackId)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                    if (fallbackIds.isNotEmpty()) {
+                        currentPackIds = fallbackIds
+                        currentPackId = fallbackIds.first()
+                        currentPackName = "已选语音包"
+                    } else {
+                        Toast.makeText(this, "热替换会话已过期，请打开 App 重新启动", Toast.LENGTH_SHORT).show()
+                        stopSelfSafely()
+                        return START_NOT_STICKY
+                    }
+                }
                 triggerReplace()
             }
 

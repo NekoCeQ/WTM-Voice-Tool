@@ -320,7 +320,7 @@ fun SettingsScreen(
             Spacer(Modifier.size(2.dp))
             SectionHeader(
                 title = "外观与显示",
-                subtitle = "自定义主题强调色、液态玻璃与悬浮底栏，即时生效"
+                subtitle = "自定义主题强调色、底栏模糊与悬浮样式，即时生效"
             )
         }
 
@@ -440,15 +440,15 @@ fun SettingsScreen(
                     HorizontalDivider(color = WtmColors.BorderSubtle)
 
                     SettingsSwitchRow(
-                        title = "液态玻璃效果",
-                        subtitle = "开启实时背景折射模糊、动态呼吸流光与高光描边；关闭切换纯净低功耗纯色",
+                        title = "毛玻璃与背景微光",
+                        subtitle = "开启底栏实时背景模糊与顶部氛围微光；关闭切换纯净低功耗纯色",
                         checked = config.enableLiquidGlass,
                         onCheckedChange = onToggleLiquidGlass
                     )
                     HorizontalDivider(color = WtmColors.BorderSubtle)
                     SettingsSwitchRow(
                         title = "悬浮胶囊底栏",
-                        subtitle = "底栏悬空浮于内容之上并带弹簧液态滑块；关闭恢复经典贴底导航栏",
+                        subtitle = "底栏悬空浮于内容之上并带滑动胶囊指示器；关闭恢复经典贴底导航栏",
                         checked = config.enableFloatingBottomBar,
                         onCheckedChange = onToggleFloatingBottomBar
                     )

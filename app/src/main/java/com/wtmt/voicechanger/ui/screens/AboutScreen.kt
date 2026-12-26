@@ -102,7 +102,7 @@ private data class OpenSourceCredit(
 
 private val OPEN_SOURCE_CREDITS = listOf(
     OpenSourceCredit("Jetpack Compose & Material 3", "声明式 UI 框架与动效组件", "Apache-2.0"),
-    OpenSourceCredit("Haze", "Android 实时液态玻璃毛玻璃渲染", "Apache-2.0"),
+    OpenSourceCredit("Haze", "Android 实时毛玻璃模糊渲染", "Apache-2.0"),
     OpenSourceCredit("libsu", "Root 权限与挂载命名空间访问", "Apache-2.0"),
     OpenSourceCredit("Shizuku API", "免 Root Binder / UserService 权限通道", "Apache-2.0"),
     OpenSourceCredit("libadb-android", "内置无线 ADB TLS 配对与调试协议", "GPL-3.0"),

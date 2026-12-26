@@ -186,6 +186,7 @@ fun PcAdapterScreen(
                             .fillMaxWidth()
                             .clip(ObsidianShapes.ButtonCompact)
                             .background(WtmColors.SurfaceHighlight.copy(alpha = if (WtmColors.IsLight) 0.55f else 0.45f))
+                            .border(0.5.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

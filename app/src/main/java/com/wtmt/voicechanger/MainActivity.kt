@@ -84,9 +84,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -421,16 +424,40 @@ class MainActivity : ComponentActivity() {
                                             initialPage = workshopSubTab.ordinal,
                                             pageCount = { WorkshopSubTab.entries.size }
                                         )
-                                        LaunchedEffect(workshopSubTab) {
-                                            if (pagerState.currentPage != workshopSubTab.ordinal) {
-                                                pagerState.animateScrollToPage(workshopSubTab.ordinal)
+                                        var pendingTargetPage by remember { mutableStateOf<Int?>(null) }
+                                        var workshopTabTapTick by remember { mutableIntStateOf(0) }
+                                        val latestWorkshopSubTab by rememberUpdatedState(workshopSubTab)
+
+                                        LaunchedEffect(workshopSubTab, workshopTabTapTick) {
+                                            val target = workshopSubTab.ordinal
+                                            pendingTargetPage = target
+                                            try {
+                                                if (pagerState.currentPage != target || pagerState.currentPageOffsetFraction != 0f) {
+                                                    pagerState.animateScrollToPage(
+                                                        page = target,
+                                                        animationSpec = spring(
+                                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        )
+                                                    )
+                                                }
+                                            } finally {
+                                                if (pendingTargetPage == target) {
+                                                    pendingTargetPage = null
+                                                }
                                             }
                                         }
-                                        LaunchedEffect(pagerState.settledPage) {
-                                            val settledTab = WorkshopSubTab.entries[pagerState.settledPage]
-                                            if (settledTab != workshopSubTab) {
-                                                viewModel.selectWorkshopSubTab(settledTab)
-                                            }
+
+                                        LaunchedEffect(pagerState) {
+                                            snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                                                .collect { (settled, scrolling) ->
+                                                    if (!scrolling && pendingTargetPage == null) {
+                                                        val settledTab = WorkshopSubTab.entries[settled]
+                                                        if (settledTab != latestWorkshopSubTab) {
+                                                            viewModel.selectWorkshopSubTab(settledTab)
+                                                        }
+                                                    }
+                                                }
                                         }
                                         val pagerFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                                             .coerceIn(0f, (WorkshopSubTab.entries.size - 1).toFloat())
@@ -443,7 +470,10 @@ class MainActivity : ComponentActivity() {
                                                 items = WorkshopSubTab.entries,
                                                 selected = workshopSubTab,
                                                 labelOf = { it.label },
-                                                onSelect = { viewModel.selectWorkshopSubTab(it) },
+                                                onSelect = {
+                                                    viewModel.selectWorkshopSubTab(it)
+                                                    workshopTabTapTick++
+                                                },
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                                 pageFraction = pagerFraction
                                             )
@@ -918,8 +948,8 @@ private fun LiquidBottomNavigation(
                 style = HazeStyle(
                     backgroundColor = WtmColors.BgDark,
                     tint = HazeTint(WtmColors.BottomBarHazeTint),
-                    blurRadius = 28.dp,
-                    noiseFactor = 0.05f
+                    blurRadius = 22.dp,
+                    noiseFactor = 0f
                 )
             )
         } else {
@@ -1059,8 +1089,8 @@ private fun LiquidBottomNavigation(
                 style = HazeStyle(
                     backgroundColor = WtmColors.BgDark,
                     tint = HazeTint(WtmColors.DockedBarHazeTint),
-                    blurRadius = 24.dp,
-                    noiseFactor = 0.05f
+                    blurRadius = 20.dp,
+                    noiseFactor = 0f
                 )
             )
         } else {

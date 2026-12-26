@@ -1330,17 +1330,19 @@ private fun LauncherHeroCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            if (isActiveNow) {
-                                WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.08f else 0.14f)
-                            } else {
-                                WtmColors.TechYellow.copy(alpha = if (WtmColors.IsLight) 0.04f else 0.08f)
-                            },
-                            Color.Transparent
+                .then(
+                    if (isActiveNow) {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.06f else 0.10f),
+                                    Color.Transparent
+                                )
+                            )
                         )
-                    )
+                    } else {
+                        Modifier
+                    }
                 )
         ) {
             Column(
@@ -1434,7 +1436,7 @@ private fun LauncherHeroCard(
                 if (isDualSelected) {
                     val voicePack = selectedVoicePack!!
                     val cannonPack = selectedCannonPack!!
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             text = "已选启动组合（语音 + 音效同时生效）",
                             fontSize = 12.sp,
@@ -1661,8 +1663,13 @@ private fun HeroStackedSlotRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(ObsidianShapes.CardMedium)
-            .background(if (WtmColors.IsLight) WtmColors.BgDark else WtmColors.SurfaceElevated)
-            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            .background(if (WtmColors.IsLight) WtmColors.BgDark else WtmColors.SurfaceHighlight)
+            .border(
+                width = 0.75.dp,
+                color = if (WtmColors.IsLight) WtmColors.BorderSubtle else WtmColors.BorderGlass,
+                shape = ObsidianShapes.CardMedium
+            )
+            .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {

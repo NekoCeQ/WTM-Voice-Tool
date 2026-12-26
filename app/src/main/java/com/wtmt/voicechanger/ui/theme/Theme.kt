@@ -186,9 +186,9 @@ object WtmColors {
         private set
     var TopBarOverlayTint by mutableStateOf(Color(0x6B0B0E17))
         private set
-    var BottomBarHazeTint by mutableStateOf(Color(0x70131724))
+    var BottomBarHazeTint by mutableStateOf(Color(0x66141418))
         private set
-    var DockedBarHazeTint by mutableStateOf(Color(0x9E0E111B))
+    var DockedBarHazeTint by mutableStateOf(Color(0x88141418))
         private set
     var GlassHighlightStrong by mutableStateOf(Color(0x38FFFFFF))
         private set
@@ -406,8 +406,8 @@ fun WtmTheme(
     val borderBright = animThemeColor(if (isLight) Color(0x33000000) else Color(0x38FFFFFF), "borderBright")
     val topBarHazeTint = animThemeColor(if (isLight) Color(0xC2F3F3F5) else Color(0x660A0A0C), "topBarHaze")
     val topBarOverlayTint = animThemeColor(if (isLight) Color(0xDCF3F3F5) else Color(0x880A0A0C), "topBarOverlay")
-    val bottomBarHazeTint = animThemeColor(if (isLight) Color(0xE0FFFFFF) else Color(0x99141418), "bottomBarHaze")
-    val dockedBarHazeTint = animThemeColor(if (isLight) Color(0xECFFFFFF) else Color(0xB8141418), "dockedBarHaze")
+    val bottomBarHazeTint = animThemeColor(if (isLight) Color(0xB8FFFFFF) else Color(0x66141418), "bottomBarHaze")
+    val dockedBarHazeTint = animThemeColor(if (isLight) Color(0xC8FFFFFF) else Color(0x88141418), "dockedBarHaze")
     val glassHighlightStrong = animThemeColor(if (isLight) Color(0x1A000000) else Color(0x2EFFFFFF), "glassStrong")
     val glassHighlightSoft = animThemeColor(if (isLight) Color(0x0A000000) else Color(0x12FFFFFF), "glassSoft")
     val electricCyan = animThemeColor(if (isLight) Color(0xFF0284C7) else Color(0xFF38BDF8), "cyan")
@@ -468,8 +468,8 @@ fun WtmTheme(
             onPrimaryContainer = animOnPrimaryContainer,
             secondary = electricCyan,
             onSecondary = Color.White,
-            secondaryContainer = Color(0xFFE0F2FE),
-            onSecondaryContainer = Color(0xFF0C4A6E),
+            secondaryContainer = animPrimaryContainer,
+            onSecondaryContainer = animOnPrimaryContainer,
             tertiary = signalGreen,
             onTertiary = Color.White,
             error = alertCrimson,
@@ -492,8 +492,8 @@ fun WtmTheme(
             onPrimaryContainer = animOnPrimaryContainer,
             secondary = electricCyan,
             onSecondary = Color(0xFF082F49),
-            secondaryContainer = Color(0xFF102A3D),
-            onSecondaryContainer = Color(0xFFBAE6FD),
+            secondaryContainer = animPrimaryContainer,
+            onSecondaryContainer = animOnPrimaryContainer,
             tertiary = signalGreen,
             onTertiary = Color(0xFF052E16),
             error = alertCrimson,

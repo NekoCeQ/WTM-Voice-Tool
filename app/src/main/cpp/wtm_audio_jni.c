@@ -23,9 +23,9 @@ static const float MIN_MEANINGFUL_RMS     = 0.002f;  // ~ -54 dBFS
 static const float AUTO_MIN_GAIN_DB       = -3.0f;
 static const float AUTO_MAX_GAIN_DB       = 18.0f;
 
-static const float LIMITER_THRESHOLD      = 0.80f;
-static const float LIMITER_CEILING        = 0.985f;
-static const float LIMITER_HEADROOM       = 0.185f;
+static const float LIMITER_THRESHOLD      = 0.78f;
+static const float LIMITER_CEILING        = 0.90f;  // ~ -0.92 dBFS headroom to prevent post-FADPCM clipping
+static const float LIMITER_HEADROOM       = 0.12f;
 
 static inline void write_s16_le(uint8_t *dst, int offset, int32_t v) {
     dst[offset]     = (uint8_t)(v & 0xFF);
@@ -154,20 +154,69 @@ static int16_t *convert_pcm_format(
     }
 
     double ratio = (double)src_sr / (double)dst_sr;
-    for (int f = 0; f < new_frames; f++) {
-        double src_pos = (double)f * ratio;
-        int idx0 = (int)src_pos;
-        int idx1 = idx0 + 1;
-        if (idx0 >= src_frames) idx0 = src_frames - 1;
-        if (idx1 >= src_frames) idx1 = src_frames - 1;
-        double frac = src_pos - (double)idx0;
-        for (int c = 0; c < dst_ch; c++) {
-            double s0 = (double)ch_buf[idx0 * dst_ch + c];
-            double s1 = (double)ch_buf[idx1 * dst_ch + c];
-            int32_t v = (int32_t)llround(s0 + (s1 - s0) * frac);
-            if (v < -32768) v = -32768;
-            else if (v > 32767) v = 32767;
-            res[f * dst_ch + c] = (int16_t)v;
+    if (ratio > 1.05) {
+        // Anti-aliasing Hann-windowed low-pass downsample kernel to prevent high-frequency foldback hiss
+        int half_width = (int)ceil(ratio);
+        if (half_width < 1) half_width = 1;
+        if (half_width > 8) half_width = 8;
+        const double inv_half = 1.0 / (double)(half_width + 1);
+        const double pi = 3.14159265358979323846;
+
+        for (int f = 0; f < new_frames; f++) {
+            double center = (double)f * ratio;
+            int center_idx = (int)floor(center + 0.5);
+            int k_start = center_idx - half_width;
+            int k_end = center_idx + half_width;
+            if (k_start < 0) k_start = 0;
+            if (k_end >= src_frames) k_end = src_frames - 1;
+
+            double w_sum = 0.0;
+            double acc[8] = {0};
+            int ch_cap = (dst_ch <= 8) ? dst_ch : 8;
+            for (int k = k_start; k <= k_end; k++) {
+                double dist = fabs((double)k - center) * inv_half;
+                if (dist >= 1.0) continue;
+                double w = 0.5 * (1.0 + cos(pi * dist));
+                w_sum += w;
+                int base = k * dst_ch;
+                for (int c = 0; c < ch_cap; c++) {
+                    acc[c] += (double)ch_buf[base + c] * w;
+                }
+            }
+            if (w_sum <= 1e-9) {
+                int idx = center_idx;
+                if (idx < 0) idx = 0;
+                if (idx >= src_frames) idx = src_frames - 1;
+                for (int c = 0; c < dst_ch; c++) {
+                    res[f * dst_ch + c] = ch_buf[idx * dst_ch + c];
+                }
+            } else {
+                double inv_w = 1.0 / w_sum;
+                for (int c = 0; c < dst_ch; c++) {
+                    double val = (c < ch_cap) ? (acc[c] * inv_w) : (double)ch_buf[k_start * dst_ch + c];
+                    int32_t v = (int32_t)llround(val);
+                    if (v < -32768) v = -32768;
+                    else if (v > 32767) v = 32767;
+                    res[f * dst_ch + c] = (int16_t)v;
+                }
+            }
+        }
+    } else {
+        for (int f = 0; f < new_frames; f++) {
+            double src_pos = (double)f * ratio;
+            int idx0 = (int)src_pos;
+            int idx1 = idx0 + 1;
+            if (idx0 >= src_frames) idx0 = src_frames - 1;
+            if (idx1 >= src_frames) idx1 = src_frames - 1;
+            double frac = src_pos - (double)idx0;
+            for (int c = 0; c < dst_ch; c++) {
+                double s0 = (double)ch_buf[idx0 * dst_ch + c];
+                double s1 = (double)ch_buf[idx1 * dst_ch + c];
+                int32_t v = (int32_t)llround(s0 + (s1 - s0) * frac);
+                if (v < -32768) v = -32768;
+                else if (v > 32767) v = 32767;
+                res[f * dst_ch + c] = (int16_t)v;
+            }
         }
     }
 

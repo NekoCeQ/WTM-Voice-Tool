@@ -1,6 +1,7 @@
 package com.wtmt.voicechanger.fmod
 
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -82,8 +83,7 @@ object FmodEventGraphResolver {
         val guidToPath = parseStringsBankBytes(stringsBytes)
         if (guidToPath.isEmpty()) return null
 
-        val assetsBytes = assetsBankFile.readBytes()
-        val wavGuidToSampleIdx = parseWavsTable(assetsBytes, primaryBlock.samples.size)
+        val wavGuidToSampleIdx = parseWavsTableFromFile(assetsBankFile, primaryBlock.samples.size)
         if (wavGuidToSampleIdx.isEmpty()) return null
 
         val eventBytes = eventBankFile.readBytes()
@@ -260,17 +260,35 @@ object FmodEventGraphResolver {
     }
 
     /**
+     * Streams only the `LIST 'PROJ'` chunk from an `.assets.bank` file via RandomAccessFile,
+     * avoiding loading 100~300 MB `SND ` audio payloads into Java heap memory.
+     */
+    internal fun parseWavsTableFromFile(assetsBankFile: File, sampleCount: Int): Map<String, Int> {
+        val projPayload = readProjListPayloadFromFile(assetsBankFile) ?: return emptyMap()
+        return parseWavsTableFromProjPayload(projPayload, 0, projPayload.size, sampleCount)
+    }
+
+    /**
      * Parses `LIST 'WAVS'` inside an `.assets.bank` to map Wave Asset GUID -> FSB5 sample index.
      */
     internal fun parseWavsTable(assetsBytes: ByteArray, sampleCount: Int): Map<String, Int> {
         val proj = findProjListPayload(assetsBytes) ?: return emptyMap()
+        return parseWavsTableFromProjPayload(assetsBytes, proj.first, proj.second, sampleCount)
+    }
+
+    private fun parseWavsTableFromProjPayload(
+        buf: ByteArray,
+        start: Int,
+        end: Int,
+        sampleCount: Int
+    ): Map<String, Int> {
         val result = HashMap<String, Int>()
-        for (sub in readSubChunks(assetsBytes, proj.first, proj.second)) {
-            if (sub.fourCC == "LIST" && sub.size >= 4 && readFourCC(assetsBytes, sub.dataOffset) == "WAVS") {
-                for (item in readSubChunks(assetsBytes, sub.dataOffset + 4, sub.dataOffset + sub.size)) {
+        for (sub in readSubChunks(buf, start, end)) {
+            if (sub.fourCC == "LIST" && sub.size >= 4 && readFourCC(buf, sub.dataOffset) == "WAVS") {
+                for (item in readSubChunks(buf, sub.dataOffset + 4, sub.dataOffset + sub.size)) {
                     if (item.fourCC == "WAV " && item.size >= 26) {
-                        val gHex = guidHexAt(assetsBytes, item.dataOffset)
-                        val sampleIdx = readI32Le(assetsBytes, item.dataOffset + 22)
+                        val gHex = guidHexAt(buf, item.dataOffset)
+                        val sampleIdx = readI32Le(buf, item.dataOffset + 22)
                         if (sampleIdx in 0 until sampleCount) {
                             result[gHex] = sampleIdx
                         }
@@ -279,6 +297,42 @@ object FmodEventGraphResolver {
             }
         }
         return result
+    }
+
+    private fun readProjListPayloadFromFile(file: File): ByteArray? {
+        val fileLen = file.length()
+        if (fileLen < 24L) return null
+        RandomAccessFile(file, "r").use { raf ->
+            val header12 = ByteArray(12)
+            raf.seek(0L)
+            raf.readFully(header12)
+            if (readFourCC(header12, 0) != "RIFF") return null
+
+            val chunkHdr = ByteArray(8)
+            val listType = ByteArray(4)
+            var pos = 12L
+            while (pos + 8L <= fileLen) {
+                raf.seek(pos)
+                raf.readFully(chunkHdr)
+                val cid = readFourCC(chunkHdr, 0)
+                val csz = readI32Le(chunkHdr, 4).toLong() and 0xFFFFFFFFL
+                val dataOff = pos + 8L
+                if (dataOff + csz > fileLen) break
+                if (cid == "LIST" && csz >= 4L) {
+                    raf.readFully(listType)
+                    if (readFourCC(listType, 0) == "PROJ") {
+                        val payloadLen = (csz - 4L).toInt()
+                        if (payloadLen <= 0 || payloadLen > 32 * 1024 * 1024) return null
+                        val payload = ByteArray(payloadLen)
+                        raf.readFully(payload)
+                        return payload
+                    }
+                }
+                val padded = if ((csz and 1L) != 0L) csz + 1L else csz
+                pos = dataOff + padded
+            }
+        }
+        return null
     }
 
     /**

@@ -16,9 +16,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 object AudioDecoder {
@@ -70,63 +77,104 @@ object AudioDecoder {
     }
 
     fun tryParsePcmWav(file: File): DecodedAudio? {
-        if (!file.exists() || file.length() < 44) return null
-        val bytes = FileInputStream(file).use { it.readBytes() }
-        if (bytes.size < 44) return null
-        val riff = String(bytes, 0, 4, Charsets.US_ASCII)
-        val wave = String(bytes, 8, 4, Charsets.US_ASCII)
-        if (riff != "RIFF" || wave != "WAVE") return null
+        if (!file.exists() || !file.isFile) return null
+        val fileLen = file.length()
+        if (fileLen < 44L) return null
 
-        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        var pos = 12
-        var audioFormat = 0
-        var channels = 0
-        var sampleRate = 0
-        var bitsPerSample = 0
-        var dataStart = -1
-        var dataLen = 0
+        RandomAccessFile(file, "r").use { raf ->
+            val header12 = ByteArray(12)
+            raf.seek(0L)
+            raf.readFully(header12)
+            val riff = String(header12, 0, 4, Charsets.US_ASCII)
+            val wave = String(header12, 8, 4, Charsets.US_ASCII)
+            if (riff != "RIFF" || wave != "WAVE") return null
 
-        while (pos + 8 <= bytes.size) {
-            val id = String(bytes, pos, 4, Charsets.US_ASCII)
-            val size = bb.getInt(pos + 4)
-            val payload = pos + 8
-            if (size < 0 || payload + size > bytes.size) break
-            when (id) {
-                "fmt " -> if (size >= 16) {
-                    audioFormat = bb.getShort(payload).toInt() and 0xFFFF
-                    channels = bb.getShort(payload + 2).toInt() and 0xFFFF
-                    sampleRate = bb.getInt(payload + 4)
-                    bitsPerSample = bb.getShort(payload + 14).toInt() and 0xFFFF
+            var pos = 12L
+            var audioFormat = 0
+            var channels = 0
+            var sampleRate = 0
+            var bitsPerSample = 0
+            var dataStart = -1L
+            var dataLen = 0L
+            val chunkHdr = ByteArray(8)
+
+            while (pos + 8L <= fileLen) {
+                raf.seek(pos)
+                raf.readFully(chunkHdr)
+                val id = String(chunkHdr, 0, 4, Charsets.US_ASCII)
+                val size = ByteBuffer.wrap(chunkHdr, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                val payload = pos + 8L
+                if (payload + size > fileLen) break
+                when (id) {
+                    "fmt " -> if (size >= 16L) {
+                        val fmtBytes = ByteArray(16)
+                        raf.readFully(fmtBytes)
+                        val fmtBb = ByteBuffer.wrap(fmtBytes).order(ByteOrder.LITTLE_ENDIAN)
+                        audioFormat = fmtBb.getShort(0).toInt() and 0xFFFF
+                        channels = fmtBb.getShort(2).toInt() and 0xFFFF
+                        sampleRate = fmtBb.getInt(4)
+                        bitsPerSample = fmtBb.getShort(14).toInt() and 0xFFFF
+                    }
+                    "data" -> {
+                        dataStart = payload
+                        dataLen = size
+                    }
                 }
-                "data" -> {
-                    dataStart = payload
-                    dataLen = size
+                val padded = if ((size and 1L) != 0L) size + 1L else size
+                pos = payload + padded
+                if (audioFormat != 0 && dataStart >= 0L) break
+            }
+
+            if (audioFormat != 1 || dataStart < 0L || dataLen <= 0L || channels <= 0 || sampleRate <= 0) {
+                return null
+            }
+            val bytesPerSample = when (bitsPerSample) {
+                8 -> 1
+                16 -> 2
+                24 -> 3
+                else -> return null
+            }
+            val totalSamplesLong = dataLen / bytesPerSample
+            if (totalSamplesLong <= 0L || totalSamplesLong > Int.MAX_VALUE / 2) return null
+            val totalSamples = totalSamplesLong.toInt()
+            val pcm = ShortArray(totalSamples)
+            val bufSamples = 16 * 1024
+            val ioBuf = ByteArray(bufSamples * bytesPerSample)
+
+            raf.seek(dataStart)
+            var outIdx = 0
+            while (outIdx < totalSamples) {
+                val samplesToRead = minOf(bufSamples, totalSamples - outIdx)
+                val bytesToRead = samplesToRead * bytesPerSample
+                raf.readFully(ioBuf, 0, bytesToRead)
+                when (bitsPerSample) {
+                    16 -> {
+                        var bi = 0
+                        for (i in 0 until samplesToRead) {
+                            val lo = ioBuf[bi].toInt() and 0xFF
+                            val hi = ioBuf[bi + 1].toInt()
+                            pcm[outIdx++] = ((hi shl 8) or lo).toShort()
+                            bi += 2
+                        }
+                    }
+                    8 -> {
+                        for (i in 0 until samplesToRead) {
+                            pcm[outIdx++] = (((ioBuf[i].toInt() and 0xFF) - 128) shl 8).toShort()
+                        }
+                    }
+                    24 -> {
+                        var bi = 0
+                        for (i in 0 until samplesToRead) {
+                            val b1 = ioBuf[bi + 1].toInt() and 0xFF
+                            val b2 = ioBuf[bi + 2].toInt()
+                            pcm[outIdx++] = ((b2 shl 8) or b1).toShort()
+                            bi += 3
+                        }
+                    }
                 }
             }
-            pos = payload + size + (size and 1)
+            return DecodedAudio(pcm = pcm, sampleRate = sampleRate, channels = channels)
         }
-
-        if (audioFormat != 1 || dataStart < 0 || channels <= 0 || sampleRate <= 0) return null
-        val pcm: ShortArray = when (bitsPerSample) {
-            16 -> {
-                val count = dataLen / 2
-                ShortArray(count) { i -> bb.getShort(dataStart + i * 2) }
-            }
-            8 -> {
-                ShortArray(dataLen) { i -> (((bytes[dataStart + i].toInt() and 0xFF) - 128) shl 8).toShort() }
-            }
-            24 -> {
-                val count = dataLen / 3
-                ShortArray(count) { i ->
-                    val base = dataStart + i * 3
-                    val b1 = bytes[base + 1].toInt() and 0xFF
-                    val b2 = bytes[base + 2].toInt()
-                    ((b2 shl 8) or b1).toShort()
-                }
-            }
-            else -> return null
-        }
-        return DecodedAudio(pcm = pcm, sampleRate = sampleRate, channels = channels)
     }
 
     private fun decodeWithMediaCodec(configureSource: (MediaExtractor) -> Unit): DecodedAudio {
@@ -164,8 +212,11 @@ object AudioDecoder {
             var inputDone = false
             var outputDone = false
             val timeoutUs = 2_000L
+            var stallCycles = 0
+            val maxStallCycles = 2_000
 
-            while (!outputDone) {
+            while (!outputDone && stallCycles < maxStallCycles) {
+                var madeProgress = false
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(timeoutUs)
                     if (inIdx >= 0) {
@@ -181,6 +232,7 @@ object AudioDecoder {
                                 codec.queueInputBuffer(inIdx, 0, read, extractor.sampleTime, 0)
                                 extractor.advance()
                             }
+                            madeProgress = true
                         }
                     }
                 }
@@ -188,6 +240,7 @@ object AudioDecoder {
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
                 when {
                     outIdx >= 0 -> {
+                        madeProgress = true
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && bufferInfo.size > 0) {
                             outBuf.position(bufferInfo.offset)
@@ -204,6 +257,7 @@ object AudioDecoder {
                         }
                     }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        madeProgress = true
                         val newFmt = codec.outputFormat
                         if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -213,6 +267,7 @@ object AudioDecoder {
                         }
                     }
                 }
+                stallCycles = if (madeProgress) 0 else stallCycles + 1
             }
 
             val raw = pcmBytes.toByteArray()
@@ -249,18 +304,56 @@ object AudioDecoder {
 
         val dstFrames = ((srcFrames.toDouble() * dstRate) / audio.sampleRate).roundToInt().coerceAtLeast(1)
         val out = ShortArray(dstFrames * dstCh)
-        val ratio = (srcFrames - 1).toDouble() / maxOf(1, dstFrames - 1).toDouble()
+        val srcPerDst = audio.sampleRate.toDouble() / dstRate.toDouble()
 
-        for (f in 0 until dstFrames) {
-            val pos = f * ratio
-            val idx0 = pos.toInt().coerceIn(0, srcFrames - 1)
-            val idx1 = (idx0 + 1).coerceAtMost(srcFrames - 1)
-            val frac = pos - idx0
-            for (c in 0 until dstCh) {
-                val s0 = chConverted[idx0 * dstCh + c].toInt()
-                val s1 = chConverted[idx1 * dstCh + c].toInt()
-                val v = (s0 + (s1 - s0) * frac).roundToInt().coerceIn(-32768, 32767)
-                out[f * dstCh + c] = v.toShort()
+        if (srcPerDst > 1.05) {
+            // Anti-aliasing Hann-windowed low-pass filter during downsampling (e.g. 48kHz -> 24kHz)
+            val halfWidth = ceil(srcPerDst).toInt().coerceIn(1, 8)
+            val invHalf = 1.0 / (halfWidth + 1).toDouble()
+            val acc = DoubleArray(dstCh)
+            for (f in 0 until dstFrames) {
+                val center = f * srcPerDst
+                val centerIdx = floor(center + 0.5).toInt()
+                val kStart = (centerIdx - halfWidth).coerceAtLeast(0)
+                val kEnd = (centerIdx + halfWidth).coerceAtMost(srcFrames - 1)
+                var wSum = 0.0
+                for (c in 0 until dstCh) acc[c] = 0.0
+                for (k in kStart..kEnd) {
+                    val dist = abs(k.toDouble() - center) * invHalf
+                    if (dist >= 1.0) continue
+                    val w = 0.5 * (1.0 + cos(PI * dist))
+                    wSum += w
+                    val base = k * dstCh
+                    for (c in 0 until dstCh) {
+                        acc[c] += chConverted[base + c].toDouble() * w
+                    }
+                }
+                val dstBase = f * dstCh
+                if (wSum <= 1e-9) {
+                    val clamped = centerIdx.coerceIn(0, srcFrames - 1)
+                    for (c in 0 until dstCh) {
+                        out[dstBase + c] = chConverted[clamped * dstCh + c]
+                    }
+                } else {
+                    val invW = 1.0 / wSum
+                    for (c in 0 until dstCh) {
+                        out[dstBase + c] = (acc[c] * invW).roundToInt().coerceIn(-32768, 32767).toShort()
+                    }
+                }
+            }
+        } else {
+            val ratio = (srcFrames - 1).toDouble() / maxOf(1, dstFrames - 1).toDouble()
+            for (f in 0 until dstFrames) {
+                val pos = f * ratio
+                val idx0 = pos.toInt().coerceIn(0, srcFrames - 1)
+                val idx1 = (idx0 + 1).coerceAtMost(srcFrames - 1)
+                val frac = pos - idx0
+                for (c in 0 until dstCh) {
+                    val s0 = chConverted[idx0 * dstCh + c].toInt()
+                    val s1 = chConverted[idx1 * dstCh + c].toInt()
+                    val v = (s0 + (s1 - s0) * frac).roundToInt().coerceIn(-32768, 32767)
+                    out[f * dstCh + c] = v.toShort()
+                }
             }
         }
         return DecodedAudio(out, dstRate, dstCh)
@@ -493,14 +586,47 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
 }
 
 class AudioPreviewPlayer {
-    @Volatile
-    private var audioTrack: AudioTrack? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val playbackGen = AtomicInteger(0)
+
+    private class ActivePcmSession(
+        val track: AudioTrack,
+        val gen: Int,
+        val cancelled: AtomicBoolean = AtomicBoolean(false),
+        val released: AtomicBoolean = AtomicBoolean(false)
+    ) {
+        @Volatile
+        var writerThread: Thread? = null
+
+        fun releaseOnce() {
+            if (released.compareAndSet(false, true)) {
+                runCatching { track.release() }
+            }
+        }
+    }
+
+    private class ActiveMediaSession(
+        val player: MediaPlayer,
+        val gen: Int,
+        val released: AtomicBoolean = AtomicBoolean(false)
+    ) {
+        fun stopAndReleaseOnce() {
+            if (released.compareAndSet(false, true)) {
+                runCatching { if (player.isPlaying) player.stop() }
+                runCatching { player.release() }
+            }
+        }
+    }
 
     @Volatile
-    private var mediaPlayer: MediaPlayer? = null
+    private var activePcm: ActivePcmSession? = null
+
+    @Volatile
+    private var activeMedia: ActiveMediaSession? = null
 
     fun playPcm(audio: DecodedAudio, onComplete: () -> Unit = {}) {
         stop()
+        val gen = playbackGen.incrementAndGet()
         val channelMask = if (audio.channels <= 1) {
             AudioFormat.CHANNEL_OUT_MONO
         } else {
@@ -513,13 +639,15 @@ class AudioPreviewPlayer {
         }
         val pcmBytes = FsbAudioCodec.encodePcm16(safeAudio.pcm)
         if (pcmBytes.isEmpty()) {
-            onComplete()
+            mainHandler.post { onComplete() }
             return
         }
 
         val safeRate = safeAudio.sampleRate.coerceIn(8000, 96000)
+        val totalFrames = safeAudio.numFrames
         val minBuf = AudioTrack.getMinBufferSize(safeRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
             .coerceAtLeast(4096)
+        val streamBufSize = maxOf(minBuf * 2, 16 * 1024)
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -534,58 +662,129 @@ class AudioPreviewPlayer {
                     .setChannelMask(channelMask)
                     .build()
             )
-            .setBufferSizeInBytes(maxOf(pcmBytes.size, minBuf))
-            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(streamBufSize)
+            .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
-        track.write(pcmBytes, 0, pcmBytes.size)
-        track.setNotificationMarkerPosition(safeAudio.numFrames)
-        track.setPlaybackPositionUpdateListener(
-            object : AudioTrack.OnPlaybackPositionUpdateListener {
-                override fun onMarkerReached(t: AudioTrack?) {
-                    onComplete()
+        val session = ActivePcmSession(track = track, gen = gen)
+        activePcm = session
+
+        val writer = Thread({
+            try {
+                if (session.cancelled.get() || playbackGen.get() != gen) return@Thread
+                track.play()
+                var offset = 0
+                val chunkSize = 16 * 1024
+                while (offset < pcmBytes.size && !session.cancelled.get() && playbackGen.get() == gen) {
+                    val toWrite = minOf(chunkSize, pcmBytes.size - offset)
+                    val written = track.write(pcmBytes, offset, toWrite)
+                    if (written <= 0) break
+                    offset += written
                 }
 
-                override fun onPeriodicNotification(t: AudioTrack?) = Unit
-            },
-            Handler(Looper.getMainLooper())
-        )
-        audioTrack = track
-        track.play()
+                // Drain buffered tail before stop/release so short or trailing speech is never clipped
+                if (!session.cancelled.get() && playbackGen.get() == gen && totalFrames > 0) {
+                    val bytesPerFrame = (if (channelMask == AudioFormat.CHANNEL_OUT_MONO) 1 else 2) * 2
+                    val maxTailWaitMs = ((streamBufSize / bytesPerFrame) * 1000L / safeRate) + 180L
+                    val deadlineMs = System.currentTimeMillis() + maxTailWaitMs
+                    var lastHead = -1
+                    var stagnantChecks = 0
+                    while (!session.cancelled.get() && playbackGen.get() == gen) {
+                        val head = runCatching { track.playbackHeadPosition }.getOrDefault(totalFrames)
+                        if (head >= totalFrames || System.currentTimeMillis() >= deadlineMs) break
+                        stagnantChecks = if (head == lastHead) stagnantChecks + 1 else 0
+                        lastHead = head
+                        if (stagnantChecks >= 8) break
+                        Thread.sleep(15L)
+                    }
+                    if (!session.cancelled.get() && playbackGen.get() == gen) {
+                        runCatching { track.stop() }
+                    }
+                }
+            } catch (_: Throwable) {
+                // Interrupted or stopped concurrently
+            } finally {
+                // Single-owner lifecycle: writer thread always releases once started
+                session.releaseOnce()
+                if (activePcm === session) {
+                    activePcm = null
+                }
+                if (!session.cancelled.get() && playbackGen.get() == gen) {
+                    mainHandler.post { onComplete() }
+                }
+            }
+        }, "wtm-pcm-preview").apply {
+            isDaemon = true
+        }
+        session.writerThread = writer
+        try {
+            writer.start()
+        } catch (_: Throwable) {
+            if (activePcm === session) activePcm = null
+            session.releaseOnce()
+            mainHandler.post { onComplete() }
+        }
     }
 
     fun playFile(file: File, onComplete: () -> Unit = {}) {
         stop()
+        val gen = playbackGen.incrementAndGet()
         val mp = MediaPlayer()
-        mp.setDataSource(file.absolutePath)
-        mp.setOnCompletionListener {
-            stop()
-            onComplete()
+        val session = ActiveMediaSession(player = mp, gen = gen)
+        activeMedia = session
+        try {
+            mp.setDataSource(file.absolutePath)
+            mp.setOnPreparedListener { player ->
+                if (!session.released.get() && playbackGen.get() == gen && activeMedia === session) {
+                    runCatching { player.start() }
+                } else {
+                    session.stopAndReleaseOnce()
+                }
+            }
+            mp.setOnCompletionListener {
+                if (playbackGen.get() == gen && activeMedia === session) {
+                    stop()
+                    onComplete()
+                }
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                if (playbackGen.get() == gen && activeMedia === session) {
+                    stop()
+                    onComplete()
+                }
+                true
+            }
+            mp.prepareAsync()
+        } catch (_: Throwable) {
+            if (activeMedia === session) activeMedia = null
+            session.stopAndReleaseOnce()
+            mainHandler.post { onComplete() }
         }
-        mp.setOnErrorListener { _, _, _ ->
-            stop()
-            onComplete()
-            true
-        }
-        mp.prepare()
-        mediaPlayer = mp
-        mp.start()
     }
 
     fun stop() {
-        runCatching {
-            audioTrack?.let {
-                if (it.playState == AudioTrack.PLAYSTATE_PLAYING) it.stop()
-                it.release()
+        playbackGen.incrementAndGet()
+        val prevPcm = activePcm
+        activePcm = null
+        if (prevPcm != null) {
+            prevPcm.cancelled.set(true)
+            runCatching {
+                val t = prevPcm.track
+                if (t.state == AudioTrack.STATE_INITIALIZED) {
+                    t.pause()
+                    t.flush()
+                    t.stop()
+                }
+            }
+            val writer = prevPcm.writerThread
+            runCatching { writer?.interrupt() }
+            // Only release on caller thread if writer never started; otherwise writer finally owns release
+            if (writer == null) {
+                prevPcm.releaseOnce()
             }
         }
-        audioTrack = null
-        runCatching {
-            mediaPlayer?.let {
-                if (it.isPlaying) it.stop()
-                it.release()
-            }
-        }
-        mediaPlayer = null
+        val prevMedia = activeMedia
+        activeMedia = null
+        prevMedia?.stopAndReleaseOnce()
     }
 }

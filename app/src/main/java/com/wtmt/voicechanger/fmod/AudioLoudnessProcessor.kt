@@ -89,7 +89,7 @@ enum class VolumeBoostPreset(
  * Designed specifically for War Thunder Mobile crew voice banks:
  *  - Measures active-speech RMS (ignoring leading/trailing silence below -45 dBFS)
  *  - Targets -13.5 dBFS active speech RMS in AUTO_BALANCE mode (matching official WTM crew clarity)
- *  - Applies smooth tanh soft-knee saturation above -1.9 dBFS (0.80) so loud peaks never hard-clip
+ *  - Applies smooth tanh soft-knee saturation above -2.2 dBFS (0.78) capped at -0.92 dBFS (0.90) so loud peaks never clip after FADPCM quantization
  */
 object AudioLoudnessProcessor {
 
@@ -99,8 +99,8 @@ object AudioLoudnessProcessor {
     private const val AUTO_MIN_GAIN_DB = -3.0f
     private const val AUTO_MAX_GAIN_DB = 18.0f
 
-    private const val LIMITER_THRESHOLD = 0.80f        // -1.94 dBFS linear ceiling
-    private const val LIMITER_CEILING = 0.985f         // -0.13 dBFS brickwall ceiling
+    private const val LIMITER_THRESHOLD = 0.78f        // -2.16 dBFS linear threshold
+    private const val LIMITER_CEILING = 0.90f          // -0.92 dBFS headroom to avoid post-FADPCM clipping
     private const val LIMITER_HEADROOM = LIMITER_CEILING - LIMITER_THRESHOLD
 
     fun processPcm16(

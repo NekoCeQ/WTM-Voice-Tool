@@ -849,19 +849,19 @@ class FmodTransplantTest {
                     name = "cannon_mid_close-001",
                     sampleRate = 44100,
                     channels = 1,
-                    numSamples = 512,
+                    numFrames = 512,
                     loopStart = null,
                     loopEnd = null,
-                    rawBytes = FsbAudioCodec.encodeFromPcm16(combatPcm, 1, Fsb5Mode.FADPCM)
+                    encodedBytes = FsbAudioCodec.encodeFromPcm16(combatPcm, 1, Fsb5Mode.FADPCM)
                 ),
                 FmodBankRepacker.BuiltSample(
                     name = "click",
                     sampleRate = 44100,
                     channels = 1,
-                    numSamples = 256,
+                    numFrames = 256,
                     loopStart = null,
                     loopEnd = null,
-                    rawBytes = FsbAudioCodec.encodeFromPcm16(uiPcm, 1, Fsb5Mode.FADPCM)
+                    encodedBytes = FsbAudioCodec.encodeFromPcm16(uiPcm, 1, Fsb5Mode.FADPCM)
                 )
             ),
             mode = Fsb5Mode.FADPCM,
@@ -873,10 +873,10 @@ class FmodTransplantTest {
                     name = "hangar_theme_loop",
                     sampleRate = 48000,
                     channels = 2,
-                    numSamples = 48000,
+                    numFrames = 48000,
                     loopStart = null,
                     loopEnd = null,
-                    rawBytes = vorbisBgmPayload
+                    encodedBytes = vorbisBgmPayload
                 )
             ),
             mode = Fsb5Mode.VORBIS,

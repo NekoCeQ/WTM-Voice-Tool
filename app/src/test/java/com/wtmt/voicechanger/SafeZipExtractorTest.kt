@@ -1,6 +1,7 @@
 package com.wtmt.voicechanger
 
 import com.wtmt.voicechanger.data.SafeZipExtractor
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,6 +15,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 import java.util.zip.CRC32
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -37,10 +39,28 @@ class SafeZipExtractorTest {
         out.write(bb.array())
     }
 
+    private fun rawDeflate(input: ByteArray): ByteArray {
+        val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+        return try {
+            deflater.setInput(input)
+            deflater.finish()
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(1024)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } finally {
+            deflater.end()
+        }
+    }
+
     private fun buildSyntheticZip(
         target: File,
         entries: List<Triple<String, ByteArray, Boolean>>,
-        useZip64Eocd: Boolean = false
+        useZip64Eocd: Boolean = false,
+        deflatedEntryNames: Set<String> = emptySet()
     ): File {
         val out = ByteArrayOutputStream()
         val cd = ByteArrayOutputStream()
@@ -49,34 +69,37 @@ class SafeZipExtractorTest {
         for ((name, payload, encrypted) in entries) {
             val nameBytes = name.toByteArray(Charsets.UTF_8)
             val crc = CRC32().apply { update(payload) }.value
+            val useDeflate = name in deflatedEntryNames && !encrypted
+            val method = if (useDeflate) 8 else 0
+            val storedBytes = if (useDeflate) rawDeflate(payload) else payload
             val flags = 0x0800 or (if (encrypted) 0x0001 else 0)
             offsets.add(out.size())
 
-            // Local file header (STORE)
+            // Local file header
             le32(out, 0x04034B50L)
             le16(out, 20)
             le16(out, flags)
-            le16(out, 0) // STORE
+            le16(out, method)
             le16(out, 0)
             le16(out, 0)
             le32(out, crc)
-            le32(out, payload.size.toLong())
+            le32(out, storedBytes.size.toLong())
             le32(out, payload.size.toLong())
             le16(out, nameBytes.size)
             le16(out, 0)
             out.write(nameBytes)
-            out.write(payload)
+            out.write(storedBytes)
 
             // Central directory entry
             le32(cd, 0x02014B50L)
             le16(cd, 20)
             le16(cd, 20)
             le16(cd, flags)
-            le16(cd, 0)
+            le16(cd, method)
             le16(cd, 0)
             le16(cd, 0)
             le32(cd, crc)
-            le32(cd, payload.size.toLong())
+            le32(cd, storedBytes.size.toLong())
             le32(cd, payload.size.toLong())
             le16(cd, nameBytes.size)
             le16(cd, 0)
@@ -149,6 +172,30 @@ class SafeZipExtractorTest {
         assertEquals(1, res.extracted.size)
         assertEquals(1, res.skippedCount)
         assertEquals("voice_zh.assets.bank", res.extracted[0].first)
+        assertEquals("RIFFTEST", res.extracted[0].second.readText())
+    }
+
+    @Test
+    fun `extracts deflated bank from mixed archive with encrypted readme`() {
+        val plainBank = ByteArray(8192) { i -> ((i * 31 + 7) and 0xFF).toByte() }
+        val zipFile = buildSyntheticZip(
+            target = tempFolder.newFile("mixed_encrypted_deflate.zip"),
+            entries = listOf(
+                Triple("README.txt", "secret-note".toByteArray(), true),
+                Triple("sound/voice_zh.assets.bank", plainBank, false)
+            ),
+            deflatedEntryNames = setOf("sound/voice_zh.assets.bank")
+        )
+        val stage = tempFolder.newFolder("stage_deflate_ok")
+        val res = SafeZipExtractor.extractFromFile(
+            zipFile = zipFile,
+            stagingDir = stage,
+            entryFilter = { it.endsWith(".bank") }
+        )
+        assertEquals(1, res.extracted.size)
+        assertEquals(1, res.skippedCount)
+        assertEquals("sound/voice_zh.assets.bank", res.extracted[0].first)
+        assertArrayEquals(plainBank, res.extracted[0].second.readBytes())
     }
 
     @Test
@@ -167,7 +214,9 @@ class SafeZipExtractorTest {
                 entryFilter = { it.endsWith(".bank") }
             )
         }.exceptionOrNull()
-        assertTrue("Expected encrypted error, got: $err", err?.message?.contains("加密") == true)
+        val msg = err?.message.orEmpty()
+        assertTrue("Expected encrypted error, got: $err", msg.contains("加密"))
+        assertTrue("Expected target entry name in error, got: $err", msg.contains("voice_zh.assets.bank"))
     }
 
     @Test

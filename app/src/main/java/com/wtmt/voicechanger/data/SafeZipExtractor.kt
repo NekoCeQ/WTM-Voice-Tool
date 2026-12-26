@@ -7,8 +7,12 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.charset.Charset
 import java.util.concurrent.CancellationException
+import java.util.zip.CRC32
+import java.util.zip.Inflater
+import java.util.zip.InflaterInputStream
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
@@ -55,6 +59,10 @@ object SafeZipExtractor {
 
         // Detect encrypted entries once (including ZIP64 EOCD) and only block entries actually selected by entryFilter
         val encryptedEntryNames = findEncryptedEntryNames(zipFile)
+        if (encryptedEntryNames.isNotEmpty()) {
+            // OpenJDK 11+ / Android 11+ ZipFile rejects the entire archive during initCEN() if any entry has bit 0 set
+            return extractViaCentralDirectory(zipFile, stagingDir, entryFilter, isCancelled)
+        }
 
         val canonicalRoot = stagingDir.canonicalPath + File.separator
         val extracted = mutableListOf<Pair<String, File>>()
@@ -81,10 +89,6 @@ object SafeZipExtractor {
                     if (!entryFilter(normName)) {
                         skipped++
                         continue
-                    }
-
-                    if (rawName.lowercase() in encryptedEntryNames || normName.lowercase() in encryptedEntryNames) {
-                        error("该压缩包内的音频文件「$normName」已加密/含密码，暂不支持直接解密；请先用解压软件输入密码解压后，改用「导入文件夹」")
                     }
 
                     PathSafetyGuard.checkImportFileQuota(
@@ -197,67 +201,8 @@ object SafeZipExtractor {
         return runCatching {
             val len = file.length()
             if (len < 22L) return emptySet()
-            java.io.RandomAccessFile(file, "r").use { raf ->
-                val searchLen = minOf(len, 65_557L).toInt()
-                val tailStart = len - searchLen
-                val tail = ByteArray(searchLen)
-                raf.seek(tailStart)
-                raf.readFully(tail)
-
-                var eocdIdx = -1
-                for (i in searchLen - 22 downTo 0) {
-                    if (tail[i] == 0x50.toByte() && tail[i + 1] == 0x4B.toByte() &&
-                        tail[i + 2] == 0x05.toByte() && tail[i + 3] == 0x06.toByte()
-                    ) {
-                        eocdIdx = i
-                        break
-                    }
-                }
-                if (eocdIdx < 0) return emptySet()
-
-                fun u16(b: ByteArray, off: Int): Int =
-                    (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
-
-                fun u32(b: ByteArray, off: Int): Long =
-                    (b[off].toLong() and 0xFFL) or
-                        ((b[off + 1].toLong() and 0xFFL) shl 8) or
-                        ((b[off + 2].toLong() and 0xFFL) shl 16) or
-                        ((b[off + 3].toLong() and 0xFFL) shl 24)
-
-                fun u64(b: ByteArray, off: Int): Long =
-                    u32(b, off) or (u32(b, off + 4) shl 32)
-
-                var cdSize = u32(tail, eocdIdx + 12)
-                var cdOffset = u32(tail, eocdIdx + 16)
-
-                // Support ZIP64 End of Central Directory Locator (PK\x06\x07) + ZIP64 EOCD (PK\x06\x06)
-                if ((cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) && eocdIdx >= 20) {
-                    val locIdx = eocdIdx - 20
-                    if (tail[locIdx] == 0x50.toByte() && tail[locIdx + 1] == 0x4B.toByte() &&
-                        tail[locIdx + 2] == 0x06.toByte() && tail[locIdx + 3] == 0x07.toByte()
-                    ) {
-                        val zip64EocdOff = u64(tail, locIdx + 8)
-                        if (zip64EocdOff in 0L..(len - 56L)) {
-                            val z64 = ByteArray(56)
-                            raf.seek(zip64EocdOff)
-                            raf.readFully(z64)
-                            if (z64[0] == 0x50.toByte() && z64[1] == 0x4B.toByte() &&
-                                z64[2] == 0x06.toByte() && z64[3] == 0x06.toByte()
-                            ) {
-                                cdSize = u64(z64, 40)
-                                cdOffset = u64(z64, 48)
-                            }
-                        }
-                    }
-                }
-
-                if (cdOffset < 0L || cdSize <= 0L || cdOffset + cdSize > len || cdSize > 16 * 1024 * 1024L) {
-                    return emptySet()
-                }
-                val cd = ByteArray(cdSize.toInt())
-                raf.seek(cdOffset)
-                raf.readFully(cd)
-
+            RandomAccessFile(file, "r").use { raf ->
+                val cd = readCentralDirectory(raf, len) ?: return emptySet()
                 val encrypted = HashSet<String>()
                 var p = 0
                 while (p + 46 <= cd.size) {
@@ -272,21 +217,328 @@ object SafeZipExtractor {
                     val extraLen = u16(cd, p + 30)
                     val commentLen = u16(cd, p + 32)
                     val nameEnd = p + 46 + nameLen
-                    if (nameEnd > cd.size) break
+                    val nextP = nameEnd + extraLen + commentLen
+                    if (nameEnd > cd.size || nextP > cd.size) break
                     if ((flags and 0x0001) != 0 || method == 99) {
-                        val charset = if ((flags and 0x0800) != 0) Charsets.UTF_8 else Charset.forName("GBK")
-                        val rawName = runCatching {
-                            String(cd, p + 46, nameLen, charset)
-                        }.getOrElse {
-                            String(cd, p + 46, nameLen, Charsets.UTF_8)
-                        }.replace('\\', '/').trimStart('/').lowercase()
+                        val rawName = decodeEntryName(cd, p + 46, nameLen, flags)
+                            .replace('\\', '/')
+                            .trimStart('/')
+                            .lowercase()
                         if (rawName.isNotEmpty()) encrypted.add(rawName)
                     }
-                    p = nameEnd + extraLen + commentLen
+                    p = nextP
                 }
                 encrypted
             }
         }.getOrDefault(emptySet())
+    }
+
+    /**
+     * Fallback extractor for mixed archives where an unrelated entry is encrypted (flags bit 0 or AES method 99),
+     * which causes [ZipFile] and [java.util.zip.ZipInputStream] to abort before filtering.
+     */
+    private fun extractViaCentralDirectory(
+        zipFile: File,
+        stagingDir: File,
+        entryFilter: (String) -> Boolean,
+        isCancelled: () -> Boolean
+    ): ExtractResult {
+        val canonicalRoot = stagingDir.canonicalPath + File.separator
+        val extracted = mutableListOf<Pair<String, File>>()
+        var skipped = 0
+        var totalBytes = 0L
+        val buf = ByteArray(64 * 1024)
+        val locHeader = ByteArray(30)
+
+        try {
+            val fileLen = zipFile.length()
+            if (fileLen < 22L) {
+                error("所选文件过小或未下载完整，不是有效的 ZIP 压缩包")
+            }
+            RandomAccessFile(zipFile, "r").use { raf ->
+                val cd = readCentralDirectory(raf, fileLen)
+                    ?: error("压缩包中央目录不完整或已损坏，请重新下载或先手动解压后改用「导入文件夹」")
+
+                var p = 0
+                while (p + 46 <= cd.size) {
+                    if (isCancelled()) throw CancellationException("已取消解压")
+                    if (cd[p] != 0x50.toByte() || cd[p + 1] != 0x4B.toByte() ||
+                        cd[p + 2] != 0x01.toByte() || cd[p + 3] != 0x02.toByte()
+                    ) {
+                        break
+                    }
+                    val entryStart = p
+                    val flags = u16(cd, entryStart + 8)
+                    val method = u16(cd, entryStart + 10)
+                    val expectedCrc32 = u32(cd, entryStart + 16)
+                    var compSize = u32(cd, entryStart + 20)
+                    var uncompSize = u32(cd, entryStart + 24)
+                    val nameLen = u16(cd, entryStart + 28)
+                    val extraLen = u16(cd, entryStart + 30)
+                    val commentLen = u16(cd, entryStart + 32)
+                    var localHeaderOffset = u32(cd, entryStart + 42)
+                    val nameEnd = entryStart + 46 + nameLen
+                    val extraEnd = nameEnd + extraLen
+                    val nextP = extraEnd + commentLen
+                    if (nameEnd > cd.size || extraEnd > cd.size || nextP > cd.size) break
+                    p = nextP
+
+                    val rawName = decodeEntryName(cd, entryStart + 46, nameLen, flags)
+                        .replace('\\', '/')
+                        .trimStart('/')
+                    if (rawName.endsWith("/") || rawName.isBlank() ||
+                        rawName.contains("__MACOSX/") || rawName.endsWith(".DS_Store")
+                    ) {
+                        continue
+                    }
+                    val normName = PathSafetyGuard.sanitizeRelativePath(rawName)
+                        ?: error("ZIP 中存在非法路径穿越条目: $rawName")
+
+                    if (!entryFilter(normName)) {
+                        skipped++
+                        continue
+                    }
+
+                    if ((flags and 0x0001) != 0 || method == 99) {
+                        error("该压缩包内的音频文件「$normName」已加密/含密码，暂不支持直接解密；请先用解压软件输入密码解压后，改用「导入文件夹」")
+                    }
+
+                    // Parse ZIP64 extended information extra field (0x0001) in spec order: uncompSize -> compSize -> localHeaderOffset
+                    if (uncompSize == 0xFFFFFFFFL || compSize == 0xFFFFFFFFL || localHeaderOffset == 0xFFFFFFFFL) {
+                        var ep = nameEnd
+                        while (ep + 4 <= extraEnd) {
+                            val headerId = u16(cd, ep)
+                            val dataSize = u16(cd, ep + 2)
+                            val dataStart = ep + 4
+                            val dataEnd = dataStart + dataSize
+                            if (dataEnd > extraEnd) break
+                            if (headerId == 0x0001) {
+                                var zp = dataStart
+                                if (uncompSize == 0xFFFFFFFFL) {
+                                    if (zp + 8 > dataEnd) break
+                                    uncompSize = u64(cd, zp)
+                                    zp += 8
+                                }
+                                if (compSize == 0xFFFFFFFFL) {
+                                    if (zp + 8 > dataEnd) break
+                                    compSize = u64(cd, zp)
+                                    zp += 8
+                                }
+                                if (localHeaderOffset == 0xFFFFFFFFL) {
+                                    if (zp + 8 > dataEnd) break
+                                    localHeaderOffset = u64(cd, zp)
+                                }
+                                break
+                            }
+                            ep = dataEnd
+                        }
+                    }
+
+                    if (compSize < 0L || uncompSize < 0L || localHeaderOffset < 0L ||
+                        compSize == 0xFFFFFFFFL || uncompSize == 0xFFFFFFFFL || localHeaderOffset == 0xFFFFFFFFL
+                    ) {
+                        error("压缩包内文件「$normName」的目录元数据异常或已损坏，请重新下载或先手动解压后改用「导入文件夹」")
+                    }
+
+                    PathSafetyGuard.checkImportFileQuota(
+                        currentFileCount = extracted.size,
+                        currentTotalBytes = totalBytes,
+                        nextFileBytes = uncompSize,
+                        fileName = normName
+                    ).getOrThrow()
+
+                    val outFile = File(stagingDir, normName)
+                    if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
+                        error("ZIP 中存在非法路径穿越条目: $normName")
+                    }
+                    outFile.parentFile?.mkdirs()
+
+                    if (localHeaderOffset > fileLen - 30L) {
+                        error("压缩包内文件「$normName」偏移越界或文件不完整，请重新下载或先手动解压后改用「导入文件夹」")
+                    }
+                    raf.seek(localHeaderOffset)
+                    raf.readFully(locHeader)
+                    if (locHeader[0] != 0x50.toByte() || locHeader[1] != 0x4B.toByte() ||
+                        locHeader[2] != 0x03.toByte() || locHeader[3] != 0x04.toByte()
+                    ) {
+                        error("压缩包内文件「$normName」本地文件头已损坏，请重新下载或先手动解压后改用「导入文件夹」")
+                    }
+                    val locNameLen = u16(locHeader, 26)
+                    val locExtraLen = u16(locHeader, 28)
+                    val dataOffset = localHeaderOffset + 30L + locNameLen + locExtraLen
+                    if (dataOffset < 0L || dataOffset > fileLen || compSize > fileLen - dataOffset) {
+                        error("压缩包内文件「$normName」数据区间越界或文件不完整，请重新下载或先手动解压后改用「导入文件夹」")
+                    }
+
+                    val crc = CRC32()
+                    var writtenForFile = 0L
+                    try {
+                        val boundedIn = BoundedRafInputStream(raf, dataOffset, compSize)
+                        writtenForFile = when (method) {
+                            0 -> copyEntryToFile(boundedIn, outFile, normName, totalBytes, crc, buf, isCancelled)
+                            8 -> {
+                                val inflater = Inflater(true)
+                                try {
+                                    InflaterInputStream(boundedIn, inflater, 16 * 1024).use { entryIn ->
+                                        copyEntryToFile(entryIn, outFile, normName, totalBytes, crc, buf, isCancelled)
+                                    }
+                                } finally {
+                                    inflater.end()
+                                }
+                            }
+                            else -> error("压缩包内文件「$normName」使用了非标准压缩算法（method=$method），请先用手机解压软件手动解压后，改用「导入文件夹」")
+                        }
+                        if (crc.value != expectedCrc32) {
+                            error("压缩包内文件「$normName」CRC32 校验失败（可能已损坏或未下载完整），请重新下载或先手动解压后改用「导入文件夹」")
+                        }
+                    } catch (e: CancellationException) {
+                        outFile.delete()
+                        throw e
+                    } catch (e: Throwable) {
+                        outFile.delete()
+                        throw translateZipException(e)
+                    }
+
+                    totalBytes += writtenForFile
+                    extracted.add(normName to outFile)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw translateZipException(e)
+        }
+
+        return ExtractResult(extracted = extracted, skippedCount = skipped)
+    }
+
+    private fun copyEntryToFile(
+        entryIn: InputStream,
+        outFile: File,
+        normName: String,
+        totalBytesSoFar: Long,
+        crc: CRC32,
+        buf: ByteArray,
+        isCancelled: () -> Boolean
+    ): Long {
+        var writtenForFile = 0L
+        FileOutputStream(outFile).use { fos ->
+            while (true) {
+                if (isCancelled()) throw CancellationException("已取消解压")
+                val r = entryIn.read(buf)
+                if (r <= 0) break
+                writtenForFile += r
+                if (writtenForFile > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
+                    error("安全熔断：压缩包内文件「$normName」解压体积超过 512 MB 上限")
+                }
+                if (totalBytesSoFar + writtenForFile > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                    error("安全熔断：压缩包解压总大小超过 1.5 GB 上限")
+                }
+                crc.update(buf, 0, r)
+                fos.write(buf, 0, r)
+            }
+        }
+        return writtenForFile
+    }
+
+    private fun readCentralDirectory(raf: RandomAccessFile, fileLen: Long): ByteArray? {
+        val searchLen = minOf(fileLen, 65_557L).toInt()
+        val tailStart = fileLen - searchLen
+        val tail = ByteArray(searchLen)
+        raf.seek(tailStart)
+        raf.readFully(tail)
+
+        var eocdIdx = -1
+        for (i in searchLen - 22 downTo 0) {
+            if (tail[i] == 0x50.toByte() && tail[i + 1] == 0x4B.toByte() &&
+                tail[i + 2] == 0x05.toByte() && tail[i + 3] == 0x06.toByte()
+            ) {
+                eocdIdx = i
+                break
+            }
+        }
+        if (eocdIdx < 0) return null
+
+        var cdSize = u32(tail, eocdIdx + 12)
+        var cdOffset = u32(tail, eocdIdx + 16)
+
+        // Support ZIP64 End of Central Directory Locator (PK\x06\x07) + ZIP64 EOCD (PK\x06\x06)
+        if ((cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) && eocdIdx >= 20) {
+            val locIdx = eocdIdx - 20
+            if (tail[locIdx] == 0x50.toByte() && tail[locIdx + 1] == 0x4B.toByte() &&
+                tail[locIdx + 2] == 0x06.toByte() && tail[locIdx + 3] == 0x07.toByte()
+            ) {
+                val zip64EocdOff = u64(tail, locIdx + 8)
+                if (zip64EocdOff in 0L..(fileLen - 56L)) {
+                    val z64 = ByteArray(56)
+                    raf.seek(zip64EocdOff)
+                    raf.readFully(z64)
+                    if (z64[0] == 0x50.toByte() && z64[1] == 0x4B.toByte() &&
+                        z64[2] == 0x06.toByte() && z64[3] == 0x06.toByte()
+                    ) {
+                        cdSize = u64(z64, 40)
+                        cdOffset = u64(z64, 48)
+                    }
+                }
+            }
+        }
+
+        if (cdOffset < 0L || cdSize <= 0L || cdSize > 16 * 1024 * 1024L || cdOffset > fileLen - cdSize) {
+            return null
+        }
+        val cd = ByteArray(cdSize.toInt())
+        raf.seek(cdOffset)
+        raf.readFully(cd)
+        return cd
+    }
+
+    private fun decodeEntryName(cd: ByteArray, offset: Int, length: Int, flags: Int): String {
+        val charset = if ((flags and 0x0800) != 0) Charsets.UTF_8 else Charset.forName("GBK")
+        return runCatching {
+            String(cd, offset, length, charset)
+        }.getOrElse {
+            String(cd, offset, length, Charsets.UTF_8)
+        }
+    }
+
+    private fun u16(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
+
+    private fun u32(b: ByteArray, off: Int): Long =
+        (b[off].toLong() and 0xFFL) or
+            ((b[off + 1].toLong() and 0xFFL) shl 8) or
+            ((b[off + 2].toLong() and 0xFFL) shl 16) or
+            ((b[off + 3].toLong() and 0xFFL) shl 24)
+
+    private fun u64(b: ByteArray, off: Int): Long =
+        u32(b, off) or (u32(b, off + 4) shl 32)
+
+    private class BoundedRafInputStream(
+        private val raf: RandomAccessFile,
+        startOffset: Long,
+        size: Long
+    ) : InputStream() {
+        private var remaining = size.coerceAtLeast(0L)
+
+        init {
+            raf.seek(startOffset)
+        }
+
+        override fun read(): Int {
+            if (remaining <= 0L) return -1
+            val b = raf.read()
+            if (b >= 0) remaining--
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (remaining <= 0L) return -1
+            val toRead = minOf(len.toLong(), remaining).toInt()
+            val n = raf.read(b, off, toRead)
+            if (n > 0) remaining -= n
+            return n
+        }
     }
 
     internal fun containsEncryptedZipEntry(file: File): Boolean = findEncryptedEntryNames(file).isNotEmpty()

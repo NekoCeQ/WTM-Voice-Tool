@@ -173,27 +173,32 @@ class ShizukuStorageProvider(
         val stderr: String
     )
 
-    private suspend fun execShell(script: String): ShellOutput = withContext(Dispatchers.IO) {
+    private suspend fun execShell(
+        script: String,
+        timeoutMs: Long = DEFAULT_SHELL_TIMEOUT_MS
+    ): ShellOutput = withContext(Dispatchers.IO) {
         val proc = startRemoteShell(script)
         try {
-            coroutineScope {
-                val outJob = async(Dispatchers.IO) {
-                    proc.inputStream.bufferedReader().use { it.readText() }
+            withTimeout(timeoutMs) {
+                coroutineScope {
+                    val outJob = async(Dispatchers.IO) {
+                        proc.inputStream.bufferedReader().use { it.readText() }
+                    }
+                    val errJob = async(Dispatchers.IO) {
+                        proc.errorStream.bufferedReader().use { it.readText() }
+                    }
+                    val code = proc.waitFor()
+                    ShellOutput(code, outJob.await(), errJob.await())
                 }
-                val errJob = async(Dispatchers.IO) {
-                    proc.errorStream.bufferedReader().use { it.readText() }
-                }
-                val code = proc.waitFor()
-                ShellOutput(code, outJob.await(), errJob.await())
             }
         } finally {
-            runCatching { proc.destroy() }
+            runCatching { proc.destroyForcibly() }
         }
     }
 
     private suspend fun probeShellFallback(): Boolean {
         return runCatching {
-            val res = withTimeout(4_000L) { execShell("echo wtmt_ok") }
+            val res = execShell("echo wtmt_ok", timeoutMs = 4_000L)
             res.exitCode == 0 && res.stdout.contains("wtmt_ok")
         }.getOrDefault(false)
     }
@@ -300,8 +305,8 @@ class ShizukuStorageProvider(
                     else -> "UID $uid"
                 }
 
-                // Channel 1: Try UserService first
-                val svc = tryGetUserService(allowRetryBind = !useShellFallback)
+                // Channel 1: Always retry UserService on explicit availability refresh so we can recover from shell fallback
+                val svc = tryGetUserService(allowRetryBind = true)
                 if (svc != null) {
                     val dirExists = runCatching { svc.exists(targetDir) }.getOrDefault(false)
                     return@withContext ProviderStatus(
@@ -600,7 +605,7 @@ class ShizukuStorageProvider(
                     return@runCatching hash
                 }
 
-                val res = execShell("sha256sum ${quote(safePath)}")
+                val res = execShell("sha256sum ${quote(safePath)}", timeoutMs = LONG_SHELL_TIMEOUT_MS)
                 val firstLine = res.stdout.lineSequence().firstOrNull()?.trim().orEmpty()
                 if (res.exitCode != 0 || firstLine.isBlank()) {
                     error("Shizuku 计算哈希失败: ${res.stderr.trim()}")
@@ -631,5 +636,7 @@ class ShizukuStorageProvider(
     companion object {
         const val SHIZUKU_PERMISSION_REQUEST_CODE = 10086
         private const val USER_SERVICE_TIMEOUT_MS = 4_500L
+        private const val DEFAULT_SHELL_TIMEOUT_MS = 30_000L
+        private const val LONG_SHELL_TIMEOUT_MS = 120_000L
     }
 }

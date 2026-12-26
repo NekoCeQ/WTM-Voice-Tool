@@ -2,6 +2,7 @@ package com.wtmt.voicechanger.storage
 
 import android.content.Context
 import android.os.Build
+import com.wtmt.voicechanger.BuildConfig
 import com.wtmt.voicechanger.adb.AdbDaemonClient
 import com.wtmt.voicechanger.adb.WtmAdbConnectionManager
 import com.wtmt.voicechanger.data.ConfigStore
@@ -87,13 +88,18 @@ class AdbStorageProvider(
                     2000 -> "ADB/UID 2000"
                     else -> "UID ${ping.uid}"
                 }
+                val outdatedTag = if (ping.version != BuildConfig.VERSION_CODE) {
+                    " · 检测到旧版守护进程，建议重新激活升级"
+                } else {
+                    " · 建议保持无线调试开启"
+                }
                 return@withContext ProviderStatus(
                     mode = mode,
                     state = ProviderState.READY,
                     message = if (dirExists) {
-                        "离线保活运行中 ($uidLabel · 建议保持无线调试开启)，已检测到游戏音频目录"
+                        "离线保活运行中 ($uidLabel$outdatedTag)，已检测到游戏音频目录"
                     } else {
-                        "离线保活运行中 ($uidLabel · 建议保持无线调试开启)（目标目录尚未存在，可在设置中检查路径）"
+                        "离线保活运行中 ($uidLabel$outdatedTag)（目标目录尚未存在，可在设置中检查路径）"
                     }
                 )
             }

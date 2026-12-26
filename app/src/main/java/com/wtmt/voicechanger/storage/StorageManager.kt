@@ -115,6 +115,25 @@ class StorageManager(
         }
     }
 
+    suspend fun isActiveProviderStillAlive(): Boolean {
+        val activeMode = _overview.value.activeProviderMode ?: return false
+        val targetDir = _overview.value.targetDir
+        val provider = providers[activeMode] ?: return false
+        val status = runCatching { provider.checkAvailability(targetDir) }.getOrNull()
+        val alive = status?.isReady == true
+        if (!alive) {
+            _overview.value = _overview.value.copy(
+                activeProviderMode = null,
+                statuses = if (status != null) {
+                    _overview.value.statuses + (activeMode to status)
+                } else {
+                    _overview.value.statuses
+                }
+            )
+        }
+        return alive
+    }
+
     fun selectExplicitMode(mode: AccessMode) {
         if (mode == AccessMode.AUTO || mode !in providers) return
         configStore.update { it.copy(preferredAccessMode = mode) }

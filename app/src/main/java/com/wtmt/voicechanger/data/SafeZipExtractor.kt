@@ -8,6 +8,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.Charset
+import java.util.concurrent.CancellationException
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
@@ -29,13 +30,14 @@ object SafeZipExtractor {
     fun extractFromStream(
         inputStream: InputStream,
         stagingDir: File,
-        entryFilter: (String) -> Boolean
+        entryFilter: (String) -> Boolean,
+        isCancelled: () -> Boolean = { false }
     ): ExtractResult {
         stagingDir.mkdirs()
         val tempZip = File(stagingDir.parentFile ?: stagingDir, ".tmp_zip_${System.nanoTime()}.zip")
         try {
-            copyStreamToTempZip(inputStream, tempZip)
-            return extractFromFile(tempZip, stagingDir, entryFilter)
+            copyStreamToTempZip(inputStream, tempZip, isCancelled)
+            return extractFromFile(tempZip, stagingDir, entryFilter, isCancelled)
         } finally {
             runCatching { tempZip.delete() }
         }
@@ -44,14 +46,15 @@ object SafeZipExtractor {
     fun extractFromFile(
         zipFile: File,
         stagingDir: File,
-        entryFilter: (String) -> Boolean
+        entryFilter: (String) -> Boolean,
+        isCancelled: () -> Boolean = { false }
     ): ExtractResult {
         stagingDir.mkdirs()
+        if (isCancelled()) throw CancellationException("已取消解压")
         validateArchiveHeader(zipFile)
 
-        if (containsEncryptedZipEntry(zipFile)) {
-            error("该压缩包已加密/含密码，暂不支持直接解密；请先用解压软件输入密码解压后，改用「导入文件夹」")
-        }
+        // Detect encrypted entries once (including ZIP64 EOCD) and only block entries actually selected by entryFilter
+        val encryptedEntryNames = findEncryptedEntryNames(zipFile)
 
         val canonicalRoot = stagingDir.canonicalPath + File.separator
         val extracted = mutableListOf<Pair<String, File>>()
@@ -64,6 +67,7 @@ object SafeZipExtractor {
             zf.use { zip ->
                 val entries = zip.entries()
                 while (entries.hasMoreElements()) {
+                    if (isCancelled()) throw CancellationException("已取消解压")
                     val entry = entries.nextElement()
                     if (entry.isDirectory) continue
 
@@ -77,6 +81,10 @@ object SafeZipExtractor {
                     if (!entryFilter(normName)) {
                         skipped++
                         continue
+                    }
+
+                    if (rawName.lowercase() in encryptedEntryNames || normName.lowercase() in encryptedEntryNames) {
+                        error("该压缩包内的音频文件「$normName」已加密/含密码，暂不支持直接解密；请先用解压软件输入密码解压后，改用「导入文件夹」")
                     }
 
                     PathSafetyGuard.checkImportFileQuota(
@@ -97,6 +105,7 @@ object SafeZipExtractor {
                         zip.getInputStream(entry).use { entryIn ->
                             FileOutputStream(outFile).use { fos ->
                                 while (true) {
+                                    if (isCancelled()) throw CancellationException("已取消解压")
                                     val r = entryIn.read(buf)
                                     if (r <= 0) break
                                     writtenForFile += r
@@ -110,6 +119,9 @@ object SafeZipExtractor {
                                 }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        outFile.delete()
+                        throw e
                     } catch (e: Throwable) {
                         outFile.delete()
                         throw translateZipException(e)
@@ -119,6 +131,8 @@ object SafeZipExtractor {
                     extracted.add(normName to outFile)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             throw translateZipException(e)
         }
@@ -126,11 +140,16 @@ object SafeZipExtractor {
         return ExtractResult(extracted = extracted, skippedCount = skipped)
     }
 
-    private fun copyStreamToTempZip(inputStream: InputStream, dest: File) {
+    private fun copyStreamToTempZip(
+        inputStream: InputStream,
+        dest: File,
+        isCancelled: () -> Boolean = { false }
+    ) {
         val buf = ByteArray(64 * 1024)
         var written = 0L
         FileOutputStream(dest).use { fos ->
             while (true) {
+                if (isCancelled()) throw CancellationException("已取消解压")
                 val r = inputStream.read(buf)
                 if (r <= 0) break
                 written += r
@@ -171,15 +190,14 @@ object SafeZipExtractor {
     }
 
     /**
-     * Scans the ZIP Central Directory (from EOCD) to detect encrypted entries (bit 0 of general purpose
-     * bit flag) or WinZip AES compression (method 99) before calling ZipFile.getInputStream().
+     * Scans the ZIP Central Directory (from EOCD or ZIP64 EOCD) and returns lowercase normalized names
+     * of encrypted entries (general purpose bit 0 or WinZip AES method 99).
      */
-    internal fun containsEncryptedZipEntry(file: File): Boolean {
+    internal fun findEncryptedEntryNames(file: File): Set<String> {
         return runCatching {
             val len = file.length()
-            if (len < 22L) return false
+            if (len < 22L) return emptySet()
             java.io.RandomAccessFile(file, "r").use { raf ->
-                // Locate End of Central Directory (PK\x05\x06) within the last <= 65557 bytes
                 val searchLen = minOf(len, 65_557L).toInt()
                 val tailStart = len - searchLen
                 val tail = ByteArray(searchLen)
@@ -195,7 +213,7 @@ object SafeZipExtractor {
                         break
                     }
                 }
-                if (eocdIdx < 0) return false
+                if (eocdIdx < 0) return emptySet()
 
                 fun u16(b: ByteArray, off: Int): Int =
                     (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
@@ -206,15 +224,41 @@ object SafeZipExtractor {
                         ((b[off + 2].toLong() and 0xFFL) shl 16) or
                         ((b[off + 3].toLong() and 0xFFL) shl 24)
 
-                val cdSize = u32(tail, eocdIdx + 12)
-                val cdOffset = u32(tail, eocdIdx + 16)
-                if (cdOffset < 0L || cdSize <= 0L || cdOffset + cdSize > len || cdSize > 8 * 1024 * 1024L) {
-                    return false
+                fun u64(b: ByteArray, off: Int): Long =
+                    u32(b, off) or (u32(b, off + 4) shl 32)
+
+                var cdSize = u32(tail, eocdIdx + 12)
+                var cdOffset = u32(tail, eocdIdx + 16)
+
+                // Support ZIP64 End of Central Directory Locator (PK\x06\x07) + ZIP64 EOCD (PK\x06\x06)
+                if ((cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL) && eocdIdx >= 20) {
+                    val locIdx = eocdIdx - 20
+                    if (tail[locIdx] == 0x50.toByte() && tail[locIdx + 1] == 0x4B.toByte() &&
+                        tail[locIdx + 2] == 0x06.toByte() && tail[locIdx + 3] == 0x07.toByte()
+                    ) {
+                        val zip64EocdOff = u64(tail, locIdx + 8)
+                        if (zip64EocdOff in 0L..(len - 56L)) {
+                            val z64 = ByteArray(56)
+                            raf.seek(zip64EocdOff)
+                            raf.readFully(z64)
+                            if (z64[0] == 0x50.toByte() && z64[1] == 0x4B.toByte() &&
+                                z64[2] == 0x06.toByte() && z64[3] == 0x06.toByte()
+                            ) {
+                                cdSize = u64(z64, 40)
+                                cdOffset = u64(z64, 48)
+                            }
+                        }
+                    }
+                }
+
+                if (cdOffset < 0L || cdSize <= 0L || cdOffset + cdSize > len || cdSize > 16 * 1024 * 1024L) {
+                    return emptySet()
                 }
                 val cd = ByteArray(cdSize.toInt())
                 raf.seek(cdOffset)
                 raf.readFully(cd)
 
+                val encrypted = HashSet<String>()
                 var p = 0
                 while (p + 46 <= cd.size) {
                     if (cd[p] != 0x50.toByte() || cd[p + 1] != 0x4B.toByte() ||
@@ -227,15 +271,25 @@ object SafeZipExtractor {
                     val nameLen = u16(cd, p + 28)
                     val extraLen = u16(cd, p + 30)
                     val commentLen = u16(cd, p + 32)
+                    val nameEnd = p + 46 + nameLen
+                    if (nameEnd > cd.size) break
                     if ((flags and 0x0001) != 0 || method == 99) {
-                        return true
+                        val charset = if ((flags and 0x0800) != 0) Charsets.UTF_8 else Charset.forName("GBK")
+                        val rawName = runCatching {
+                            String(cd, p + 46, nameLen, charset)
+                        }.getOrElse {
+                            String(cd, p + 46, nameLen, Charsets.UTF_8)
+                        }.replace('\\', '/').trimStart('/').lowercase()
+                        if (rawName.isNotEmpty()) encrypted.add(rawName)
                     }
-                    p += 46 + nameLen + extraLen + commentLen
+                    p = nameEnd + extraLen + commentLen
                 }
-                false
+                encrypted
             }
-        }.getOrDefault(false)
+        }.getOrDefault(emptySet())
     }
+
+    internal fun containsEncryptedZipEntry(file: File): Boolean = findEncryptedEntryNames(file).isNotEmpty()
 
     private fun openZipFileWithFallbackCharset(file: File): ZipFile {
         return try {
@@ -260,6 +314,7 @@ object SafeZipExtractor {
         val msg = e.message.orEmpty()
         val low = msg.lowercase()
         val friendly = when {
+            e is CancellationException -> return e
             low.contains("encrypted") || low.contains("password") ->
                 "该压缩包已加密/含密码，暂不支持直接解密；请先用解压软件输入密码解压后，改用「导入文件夹」"
             low.contains("invalid block type") ||

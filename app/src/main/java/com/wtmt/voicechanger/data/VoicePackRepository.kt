@@ -61,8 +61,25 @@ class VoicePackRepository(
     private val gameDirMutex = Mutex()
 
     suspend fun reloadAll() = withContext(Dispatchers.IO) {
+        cleanupStaleTempFiles()
         _packs.value = readPacksFromDisk()
         _backupManifest.value = readBackupManifest()
+    }
+
+    private fun cleanupStaleTempFiles() {
+        runCatching {
+            val cutoffMs = System.currentTimeMillis() - 60L * 60L * 1000L // 1 hour
+            val prefixes = listOf(
+                "zip_import_", "bank_import_", "folder_import_", "vol_boost_",
+                "pc_adapt_", "studio_workspace", ".tmp_zip_", "preview_", "decode_", "repacked_"
+            )
+            context.cacheDir.listFiles()?.forEach { f ->
+                val matchesPrefix = prefixes.any { f.name.startsWith(it) }
+                if (matchesPrefix && f.lastModified() < cutoffMs) {
+                    if (f.isDirectory) f.deleteRecursively() else f.delete()
+                }
+            }
+        }
     }
 
     fun hasPendingInstalledFiles(): Boolean {

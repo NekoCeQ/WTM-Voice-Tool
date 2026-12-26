@@ -9,6 +9,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CancellationException
 
 data class AppReleaseInfo(
     val tagName: String,
@@ -57,36 +58,74 @@ object UpdateChecker {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    @Volatile
+    private var cachedEtag: String? = null
+
+    @Volatile
+    private var cachedBody: String? = null
+
     suspend fun checkLatestRelease(currentVersion: String): UpdateCheckOutcome =
         withContext(Dispatchers.IO) {
-            var connection: HttpURLConnection? = null
-            try {
-                val url = URL(LATEST_RELEASE_API)
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 8000
-                    readTimeout = 10000
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "WTMVoiceTool/$currentVersion")
-                }
-
-                val code = connection.responseCode
-                when (code) {
-                    in 200..299 -> {
-                        val body = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use {
-                            it.readText()
-                        }
-                        parseAndCompare(body, currentVersion)
+            val attempts = listOf(6000 to 8000, 10000 to 12000)
+            var lastError = UpdateCheckOutcome.Error("网络连接失败，请检查网络或代理设置")
+            for ((index, timeouts) in attempts.withIndex()) {
+                var connection: HttpURLConnection? = null
+                try {
+                    val url = URL(LATEST_RELEASE_API)
+                    connection = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = timeouts.first
+                        readTimeout = timeouts.second
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                        setRequestProperty("User-Agent", "WTMVoiceTool/$currentVersion")
+                        cachedEtag?.let { setRequestProperty("If-None-Match", it) }
                     }
-                    404 -> UpdateCheckOutcome.Error("暂未检测到公开 Release（尚未发版或仓库为私有）")
-                    403 -> UpdateCheckOutcome.Error("GitHub API 请求受限，请稍后再试或直接访问发布页")
-                    else -> UpdateCheckOutcome.Error("检查更新失败（HTTP $code）")
+
+                    val code = connection.responseCode
+                    return@withContext when (code) {
+                        in 200..299 -> {
+                            val body = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use {
+                                it.readText()
+                            }
+                            cachedEtag = connection.getHeaderField("ETag")
+                            cachedBody = body
+                            parseAndCompare(body, currentVersion)
+                        }
+                        HttpURLConnection.HTTP_NOT_MODIFIED -> {
+                            val body = cachedBody
+                            if (!body.isNullOrBlank()) {
+                                parseAndCompare(body, currentVersion)
+                            } else {
+                                cachedEtag = null
+                                UpdateCheckOutcome.Error("检查更新缓存失效，请重试")
+                            }
+                        }
+                        404 -> UpdateCheckOutcome.Error("暂未检测到公开 Release（尚未发版或仓库为私有）")
+                        403 -> {
+                            val remaining = connection.getHeaderField("X-RateLimit-Remaining")
+                            if (remaining == "0") {
+                                UpdateCheckOutcome.Error("GitHub API 请求次数已达上限，请稍后再试或直接访问发布页")
+                            } else {
+                                UpdateCheckOutcome.Error("GitHub API 请求受限，请稍后再试或直接访问发布页")
+                            }
+                        }
+                        else -> UpdateCheckOutcome.Error("检查更新失败（HTTP $code）")
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    lastError = UpdateCheckOutcome.Error("网络连接失败，请检查网络或代理设置")
+                    if (index == attempts.lastIndex) {
+                        val fallbackBody = cachedBody
+                        if (!fallbackBody.isNullOrBlank()) {
+                            return@withContext parseAndCompare(fallbackBody, currentVersion)
+                        }
+                    }
+                } finally {
+                    connection?.disconnect()
                 }
-            } catch (e: Exception) {
-                UpdateCheckOutcome.Error("网络连接失败，请检查网络或代理设置")
-            } finally {
-                connection?.disconnect()
             }
+            lastError
         }
 
     internal fun parseAndCompare(jsonBody: String, currentVersion: String): UpdateCheckOutcome {

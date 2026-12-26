@@ -15,8 +15,17 @@ import java.net.Socket
 
 data class DaemonPingInfo(
     val uid: Int,
-    val rawInfo: String
-)
+    val rawInfo: String,
+    val version: Int = 1
+) {
+    companion object {
+        fun parse(raw: String): DaemonPingInfo {
+            val uid = raw.substringAfter("uid=", "-1").substringBefore(',').toIntOrNull() ?: -1
+            val ver = raw.substringAfter("ver=", "1").substringBefore(',').toIntOrNull() ?: 1
+            return DaemonPingInfo(uid = uid, rawInfo = raw, version = ver)
+        }
+    }
+}
 
 @Serializable
 private data class WireFileEntry(
@@ -85,8 +94,7 @@ class AdbDaemonClient(
                 val ok = input.readBoolean()
                 val msg = AdbDaemonProtocol.readString(input)
                 if (!ok) return@withConnection null
-                val uid = msg.substringAfter("uid=", "-1").substringBefore(',').toIntOrNull() ?: -1
-                DaemonPingInfo(uid = uid, rawInfo = msg)
+                DaemonPingInfo.parse(msg)
             }
         }.getOrNull()
     }

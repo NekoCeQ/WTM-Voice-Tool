@@ -886,7 +886,16 @@ class PcVoicePackAdapter(
     }
 
     fun disposeSession(session: PcAdaptSession?) {
-        runCatching { session?.stagingDir?.deleteRecursively() }
+        val dir = session?.stagingDir ?: return
+        if (!dir.exists()) return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            Thread({ runCatching { dir.deleteRecursively() } }, "wtm-cleanup-pc-staging").apply {
+                isDaemon = true
+                start()
+            }
+        } else {
+            runCatching { dir.deleteRecursively() }
+        }
     }
 
     private suspend fun fetchInstalledGameBankEntries(): List<GameFileEntry> {

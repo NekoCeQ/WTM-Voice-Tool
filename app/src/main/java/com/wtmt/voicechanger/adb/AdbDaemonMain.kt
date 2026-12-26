@@ -60,6 +60,7 @@ internal object AdbDaemonProtocol {
 class AdbDaemonServer(
     requestedPort: Int,
     private val secretToken: String,
+    private val daemonVersion: Int = 1,
     private val allowedRoots: List<String>? = null,
     private val onShutdownRequested: (() -> Unit)? = null
 ) {
@@ -135,7 +136,7 @@ class AdbDaemonServer(
                 AdbDaemonProtocol.CMD_PING -> {
                     val uid = runCatching { android.os.Process.myUid() }.getOrDefault(-1)
                     out.writeBoolean(true)
-                    AdbDaemonProtocol.writeString(out, "uid=$uid,ver=1")
+                    AdbDaemonProtocol.writeString(out, "uid=$uid,ver=$daemonVersion")
                     out.flush()
                 }
 
@@ -448,6 +449,7 @@ object AdbDaemonMain {
     fun main(args: Array<String>) {
         val port = args.getOrNull(0)?.toIntOrNull() ?: AdbDaemonProtocol.DEFAULT_PORT
         val token = System.getenv("WTMT_DAEMON_TOKEN").orEmpty().ifBlank { args.getOrNull(1).orEmpty() }
+        val version = System.getenv("WTMT_DAEMON_VER")?.toIntOrNull() ?: 1
         if (token.isBlank()) {
             exitProcess(2)
         }
@@ -455,6 +457,7 @@ object AdbDaemonMain {
             val server = AdbDaemonServer(
                 requestedPort = port,
                 secretToken = token,
+                daemonVersion = version,
                 onShutdownRequested = {
                     Thread {
                         Thread.sleep(80)

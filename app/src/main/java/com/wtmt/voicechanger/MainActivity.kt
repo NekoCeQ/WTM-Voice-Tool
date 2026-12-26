@@ -701,9 +701,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hasOverlayPermission = Settings.canDrawOverlays(this)
-        if (!viewModel.storageOverview.value.isReady) {
-            viewModel.refreshStorageAndGameDir()
-        }
+        viewModel.verifyStorageOnResume()
     }
 
     private fun openOverlayPermissionSettings() {

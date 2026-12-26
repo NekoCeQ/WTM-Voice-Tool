@@ -113,8 +113,10 @@ class SafStorageProvider(
                 val baseAbs = dirPath.trimEnd('/')
                 val result = mutableListOf<GameFileEntry>()
 
-                fun walk(doc: DocumentFile, prefix: String) {
+                fun walk(doc: DocumentFile, prefix: String, depth: Int) {
+                    if (depth > MAX_SCAN_DEPTH || result.size >= MAX_SCAN_ENTRIES) return
                     for (child in doc.listFiles()) {
+                        if (result.size >= MAX_SCAN_ENTRIES) break
                         val name = child.name ?: continue
                         val rel = if (prefix.isEmpty()) name else "$prefix/$name"
                         result.add(
@@ -127,12 +129,12 @@ class SafStorageProvider(
                                 isDirectory = child.isDirectory
                             )
                         )
-                        if (recursive && child.isDirectory) {
-                            walk(child, rel)
+                        if (recursive && child.isDirectory && depth < MAX_SCAN_DEPTH) {
+                            walk(child, rel, depth + 1)
                         }
                     }
                 }
-                walk(baseDoc, "")
+                walk(baseDoc, "", 0)
                 result.sortedWith(compareBy<GameFileEntry> { !it.isDirectory }.thenBy { it.relativePath.lowercase() })
             }
         }
@@ -228,6 +230,9 @@ class SafStorageProvider(
         }
 
     companion object {
+        private const val MAX_SCAN_DEPTH = 8
+        private const val MAX_SCAN_ENTRIES = 20_000
+
         fun isRestrictedByOs(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }
 }

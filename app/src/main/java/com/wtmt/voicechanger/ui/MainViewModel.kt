@@ -57,6 +57,7 @@ import com.wtmt.voicechanger.util.AppLogger
 import com.wtmt.voicechanger.util.DiagnosticLogStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -184,14 +185,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var activeCancelFlag: AtomicBoolean? = null
     private var activeCancellableJob: Job? = null
+    private val exclusiveTaskRunning = AtomicBoolean(false)
+
+    private fun tryAcquireExclusiveTask(): Boolean {
+        if (_busyTask.value != null || !exclusiveTaskRunning.compareAndSet(false, true)) {
+            toast("已有任务正在进行，请等待完成或先取消")
+            return false
+        }
+        return true
+    }
+
+    private fun releaseExclusiveTask() {
+        _busyTask.value = null
+        exclusiveTaskRunning.set(false)
+    }
 
     fun cancelCurrentTask() {
-        activeCancelFlag?.set(true)
-        activeCancellableJob?.cancel()
-        activeCancelFlag = null
-        activeCancellableJob = null
-        _busyTask.value = null
-        toast("已终止当前任务")
+        val flag = activeCancelFlag
+        val job = activeCancellableJob
+        if (flag == null && job == null) {
+            releaseExclusiveTask()
+            return
+        }
+        flag?.set(true)
+        job?.cancel()
+        _busyTask.value = _busyTask.value?.copy(message = "正在等待后台任务安全收尾...", cancellable = false)
+        // Safety timeout: if a blocking native/IO call ignores cancellation, unlock UI after 2.5s
+        viewModelScope.launch {
+            delay(2500L)
+            if (activeCancelFlag === flag && activeCancellableJob === job) {
+                activeCancelFlag = null
+                activeCancellableJob = null
+                releaseExclusiveTask()
+            }
+        }
+        toast("正在终止当前任务")
     }
 
     private val _updateState = MutableStateFlow(UpdateUiState())
@@ -215,6 +243,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshStorageAndGameDir()
             refreshLogStats()
             refreshStudioDraftSummary()
+            if (repository.hasPendingInstalledFiles() && !hotSwapStatus.value.isRunning) {
+                toast("检测到上次尚有未还原的语音包修改文件，如进游戏校验异常请先点「还原原版」")
+            }
         }
         if (configStore.current.autoCheckUpdates) {
             checkForUpdates(manual = false)
@@ -313,26 +344,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun smartImportZip(uri: Uri) {
-        val displayName = queryDisplayName(uri).orEmpty()
-        if (displayName.isNotBlank()) {
-            if (isBankOrFsbName(displayName)) {
-                toast("检测到所选为 .bank/.fsb 音频文件，已自动转入「导入 .bank 文件」流程")
-                importBankFiles(listOf(uri), displayName.substringBeforeLast('.').ifBlank { "导入 Bank 语音包" })
-                return
-            }
-            if (isUnsupportedArchiveName(displayName)) {
-                toast("当前选择的是 RAR/7z 压缩包，暂不支持直接解压；请先用解压软件解压后改用「导入文件夹」")
-                return
-            }
-        }
         viewModelScope.launch {
-            _busyTask.value = BusyTask("检测压缩包结构", "正在识别语音包格式...")
-            val hint = repository.detectPcPackSignature(uri, currentPreloadedReferenceSizes())
-            _busyTask.value = null
-            if (hint.isLikelyPcPack) {
-                _pendingSmartZip.value = SmartZipPrompt(uri = uri, hint = hint)
-            } else {
-                importZipPack(uri)
+            val displayName = withContext(Dispatchers.IO) { queryDisplayName(uri).orEmpty() }
+            if (displayName.isNotBlank()) {
+                if (isBankOrFsbName(displayName)) {
+                    toast("检测到所选为 .bank/.fsb 音频文件，已自动转入「导入 .bank 文件」流程")
+                    importBankFiles(listOf(uri), displayName.substringBeforeLast('.').ifBlank { "导入 Bank 语音包" })
+                    return@launch
+                }
+                if (isUnsupportedArchiveName(displayName)) {
+                    toast("当前选择的是 RAR/7z 压缩包，暂不支持直接解压；请先用解压软件解压后改用「导入文件夹」")
+                    return@launch
+                }
+            }
+            if (!tryAcquireExclusiveTask()) return@launch
+            try {
+                _busyTask.value = BusyTask("检测压缩包结构", "正在识别语音包格式...")
+                val hint = repository.detectPcPackSignature(uri, currentPreloadedReferenceSizes())
+                releaseExclusiveTask()
+                if (hint.isLikelyPcPack) {
+                    _pendingSmartZip.value = SmartZipPrompt(uri = uri, hint = hint)
+                } else {
+                    importZipPack(uri)
+                }
+            } finally {
+                if (exclusiveTaskRunning.get()) releaseExclusiveTask()
             }
         }
     }
@@ -365,6 +401,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ==================== Storage & Permissions ====================
+
+    fun verifyStorageOnResume() {
+        if (!storageOverview.value.isReady) {
+            refreshStorageAndGameDir()
+            return
+        }
+        viewModelScope.launch {
+            val alive = storageManager.isActiveProviderStillAlive()
+            if (!alive) {
+                _gameFiles.value = emptyList()
+                AppLogger.w("Storage", "active provider went offline on resume")
+            }
+        }
+    }
 
     fun refreshStorageAndGameDir() {
         viewModelScope.launch {
@@ -763,16 +813,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ==================== Voice Packs ====================
 
     fun importZipPack(uri: Uri) {
+        if (!tryAcquireExclusiveTask()) return
         viewModelScope.launch {
-            _busyTask.value = BusyTask("导入语音包", "正在解析 ZIP 文件...", 0f)
-            val res = repository.importFromZipUri(uri) { p, msg ->
-                _busyTask.value = BusyTask("导入语音包", msg, p)
-            }
-            _busyTask.value = null
-            res.onSuccess { pack ->
-                handleImportedPackSuccess(pack)
-            }.onFailure { e ->
-                toast("导入失败: ${e.message}")
+            try {
+                _busyTask.value = BusyTask("导入语音包", "正在解析 ZIP 文件...", 0f)
+                val res = repository.importFromZipUri(uri) { p, msg ->
+                    _busyTask.value = BusyTask("导入语音包", msg, p)
+                }
+                res.onSuccess { pack ->
+                    handleImportedPackSuccess(pack)
+                }.onFailure { e ->
+                    toast("导入失败: ${e.message}")
+                }
+            } finally {
+                releaseExclusiveTask()
             }
         }
     }
@@ -800,35 +854,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBankFiles(uris: List<Uri>, packName: String) {
         if (uris.isEmpty()) return
-        val namedUris = uris.map { it to (queryDisplayName(it).orEmpty()) }
-        if (namedUris.size == 1 && namedUris.first().second.lowercase().endsWith(".zip")) {
-            toast("检测到所选为 ZIP 压缩包，已自动转入「导入 ZIP 压缩包」流程")
-            smartImportZip(namedUris.first().first)
-            return
-        }
-        val validUris = namedUris
-            .filter { (_, name) -> name.isBlank() || isBankOrFsbName(name) }
-            .map { it.first }
-        if (validUris.isEmpty()) {
-            val hasArchive = namedUris.any { (_, name) ->
-                val low = name.lowercase()
-                low.endsWith(".zip") || isUnsupportedArchiveName(low)
-            }
-            if (hasArchive) {
-                toast("仅支持 .bank / .fsb 音频文件，压缩包请改用「导入 ZIP 压缩包」或解压后「导入文件夹」")
-            } else {
-                toast("未找到有效的 .bank / .fsb 音频文件，请重新选择")
-            }
-            return
-        }
-        val skippedCount = uris.size - validUris.size
-        if (skippedCount > 0) {
-            toast("已自动过滤 $skippedCount 个非 .bank/.fsb 文件")
-        }
         viewModelScope.launch {
-            _busyTask.value = BusyTask("检测音频文件", "正在识别语音包格式...")
-            val hint = repository.detectPcPackSignatureFromUris(validUris, packName, currentPreloadedReferenceSizes())
-            _busyTask.value = null
+            val namedUris = withContext(Dispatchers.IO) {
+                uris.map { it to (queryDisplayName(it).orEmpty()) }
+            }
+            if (namedUris.size == 1 && namedUris.first().second.lowercase().endsWith(".zip")) {
+                toast("检测到所选为 ZIP 压缩包，已自动转入「导入 ZIP 压缩包」流程")
+                smartImportZip(namedUris.first().first)
+                return@launch
+            }
+            val validUris = namedUris
+                .filter { (_, name) -> name.isBlank() || isBankOrFsbName(name) }
+                .map { it.first }
+            if (validUris.isEmpty()) {
+                val hasArchive = namedUris.any { (_, name) ->
+                    val low = name.lowercase()
+                    low.endsWith(".zip") || isUnsupportedArchiveName(low)
+                }
+                if (hasArchive) {
+                    toast("仅支持 .bank / .fsb 音频文件，压缩包请改用「导入 ZIP 压缩包」或解压后「导入文件夹」")
+                } else {
+                    toast("未找到有效的 .bank / .fsb 音频文件，请重新选择")
+                }
+                return@launch
+            }
+            val skippedCount = uris.size - validUris.size
+            if (skippedCount > 0) {
+                toast("已自动过滤 $skippedCount 个非 .bank/.fsb 文件")
+            }
+            if (!tryAcquireExclusiveTask()) return@launch
+            val hint = try {
+                _busyTask.value = BusyTask("检测音频文件", "正在识别语音包格式...")
+                repository.detectPcPackSignatureFromUris(validUris, packName, currentPreloadedReferenceSizes())
+            } finally {
+                releaseExclusiveTask()
+            }
             if (hint.isLikelyPcPack) {
                 _pendingSmartZip.value = SmartZipPrompt(bankUris = validUris, packName = packName, hint = hint)
             } else {
@@ -878,37 +938,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyVoicePack(packId: String) {
+        if (!tryAcquireExclusiveTask()) return
         viewModelScope.launch {
-            _busyTask.value = BusyTask("应用语音包", "正在准备文件...", 0f)
-            val res = repository.applyPack(packId) { p, msg ->
-                _busyTask.value = BusyTask("应用语音包", msg, p)
-            }
-            _busyTask.value = null
-            res.onSuccess { r ->
-                AppLogger.i("Pack", "applyPack ok: ${r.packName}, replaced=${r.replacedCount}, backedUp=${r.backedUpCount}")
-                toast("已应用「${r.packName}」：替换 ${r.replacedCount} 个，新备份 ${r.backedUpCount} 个原版文件")
-                scanGameSoundDir(silent = true)
-            }.onFailure { e ->
-                AppLogger.e("Pack", "applyPack failed: packId=$packId", e)
-                toast("应用失败: ${e.message}")
+            try {
+                _busyTask.value = BusyTask("应用语音包", "正在准备文件...", 0f)
+                val res = repository.applyPack(packId) { p, msg ->
+                    _busyTask.value = BusyTask("应用语音包", msg, p)
+                }
+                res.onSuccess { r ->
+                    AppLogger.i("Pack", "applyPack ok: ${r.packName}, replaced=${r.replacedCount}, backedUp=${r.backedUpCount}")
+                    toast("已应用「${r.packName}」：替换 ${r.replacedCount} 个，新备份 ${r.backedUpCount} 个原版文件")
+                    scanGameSoundDir(silent = true)
+                }.onFailure { e ->
+                    AppLogger.e("Pack", "applyPack failed: packId=$packId", e)
+                    toast("应用失败: ${e.message}")
+                }
+            } finally {
+                releaseExclusiveTask()
             }
         }
     }
 
     fun restoreOriginalVoice() {
+        if (!tryAcquireExclusiveTask()) return
         viewModelScope.launch {
-            _busyTask.value = BusyTask("还原原版语音", "正在恢复备份文件...", 0f)
-            val res = repository.restoreOriginal { p, msg ->
-                _busyTask.value = BusyTask("还原原版语音", msg, p)
-            }
-            _busyTask.value = null
-            res.onSuccess { r ->
-                AppLogger.i("Pack", "restoreOriginal ok: restored=${r.restoredCount}, deletedAdded=${r.deletedAddedCount}")
-                toast("还原完成：恢复 ${r.restoredCount} 个原版文件，清理 ${r.deletedAddedCount} 个新增文件")
-                scanGameSoundDir(silent = true)
-            }.onFailure { e ->
-                AppLogger.e("Pack", "restoreOriginal failed", e)
-                toast("还原失败: ${e.message}")
+            try {
+                _busyTask.value = BusyTask("还原原版语音", "正在恢复备份文件...", 0f)
+                val res = repository.restoreOriginal { p, msg ->
+                    _busyTask.value = BusyTask("还原原版语音", msg, p)
+                }
+                res.onSuccess { r ->
+                    AppLogger.i("Pack", "restoreOriginal ok: restored=${r.restoredCount}, deletedAdded=${r.deletedAddedCount}")
+                    toast("还原完成：恢复 ${r.restoredCount} 个原版文件，清理 ${r.deletedAddedCount} 个新增文件")
+                    scanGameSoundDir(silent = true)
+                }.onFailure { e ->
+                    AppLogger.e("Pack", "restoreOriginal failed", e)
+                    toast("还原失败: ${e.message}")
+                }
+            } finally {
+                releaseExclusiveTask()
             }
         }
     }
@@ -972,53 +1040,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("请选择需要增强的音量档位")
             return
         }
+        if (!tryAcquireExclusiveTask()) return
         val cancelFlag = AtomicBoolean(false)
         activeCancelFlag = cancelFlag
         activeCancellableJob = viewModelScope.launch {
             val startMs = System.currentTimeMillis()
-            AppLogger.i(
-                "Boost",
-                "start: packId=$packId, preset=${preset.name}, overwrite=$overwriteExisting, " +
-                    "selected=${selectedRelativePaths?.size ?: -1}, native=${NativeAudioBridge.isAvailable}"
-            )
-            _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f, cancellable = true)
-            val res = withContext(Dispatchers.IO) {
-                FsbVorbisRebuilder.ensureLoaded(app)
-                repository.boostVoicePackVolume(
-                    packId = packId,
-                    preset = preset,
-                    overwriteExisting = overwriteExisting,
-                    newPackName = newPackName,
-                    selectedRelativePaths = selectedRelativePaths,
-                    externalSampleDecoderFactory = { FsbVorbisBatchDecoder() },
-                    isCancelled = { cancelFlag.get() },
-                    onProgress = { p, msg ->
-                        if (!cancelFlag.get()) {
-                            _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", msg, p, cancellable = true)
-                        }
-                    }
+            try {
+                AppLogger.i(
+                    "Boost",
+                    "start: packId=$packId, preset=${preset.name}, overwrite=$overwriteExisting, " +
+                        "selected=${selectedRelativePaths?.size ?: -1}, native=${NativeAudioBridge.isAvailable}"
                 )
-            }
-            if (activeCancelFlag === cancelFlag) {
-                activeCancelFlag = null
-                activeCancellableJob = null
-                _busyTask.value = null
-            }
-            if (cancelFlag.get()) return@launch
-            res.onSuccess { boostedPack ->
-                val elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0
-                AppLogger.i("Boost", "done: pack=${boostedPack.name}, elapsed=${"%.1f".format(elapsedSec)}s")
-                selectPackAutoSlot(boostedPack)
-                val modeTip = when {
-                    overwriteExisting -> "已覆盖原语音包"
-                    packs.value.none { it.id != boostedPack.id } -> "已另存为新语音包并设为当前选中"
-                    else -> "已另存为新语音包"
+                _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f, cancellable = true)
+                val res = withContext(Dispatchers.IO) {
+                    FsbVorbisRebuilder.ensureLoaded(app)
+                    repository.boostVoicePackVolume(
+                        packId = packId,
+                        preset = preset,
+                        overwriteExisting = overwriteExisting,
+                        newPackName = newPackName,
+                        selectedRelativePaths = selectedRelativePaths,
+                        externalSampleDecoderFactory = { FsbVorbisBatchDecoder() },
+                        isCancelled = { cancelFlag.get() },
+                        onProgress = { p, msg ->
+                            if (!cancelFlag.get()) {
+                                _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", msg, p, cancellable = true)
+                            }
+                        }
+                    )
                 }
-                toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
-            }.onFailure { e ->
-                if (e !is CancellationException) {
-                    AppLogger.e("Boost", "failed: packId=$packId", e)
-                    toast("音量增强失败: ${e.message ?: "未知错误"}")
+                if (cancelFlag.get()) return@launch
+                res.onSuccess { boostedPack ->
+                    val elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0
+                    AppLogger.i("Boost", "done: pack=${boostedPack.name}, elapsed=${"%.1f".format(elapsedSec)}s")
+                    selectPackAutoSlot(boostedPack)
+                    val modeTip = when {
+                        overwriteExisting -> "已覆盖原语音包"
+                        packs.value.none { it.id != boostedPack.id } -> "已另存为新语音包并设为当前选中"
+                        else -> "已另存为新语音包"
+                    }
+                    toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
+                }.onFailure { e ->
+                    if (e !is CancellationException) {
+                        AppLogger.e("Boost", "failed: packId=$packId", e)
+                        toast("音量增强失败: ${e.message ?: "未知错误"}")
+                    }
+                }
+            } finally {
+                if (activeCancelFlag === cancelFlag) {
+                    activeCancelFlag = null
+                    activeCancellableJob = null
+                    releaseExclusiveTask()
                 }
             }
         }
@@ -1042,35 +1114,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ==================== PC Adapter ====================
 
     fun inspectPcZip(uri: Uri) {
-        val displayName = queryDisplayName(uri).orEmpty()
-        if (displayName.isNotBlank()) {
-            if (isBankOrFsbName(displayName)) {
-                toast("检测到所选为 .bank 音频文件，已自动载入 PC 适配")
-                inspectPcBankUris(listOf(uri), displayName.substringBeforeLast('.').ifBlank { "PC 适配 Bank" })
-                return
-            }
-            if (isUnsupportedArchiveName(displayName)) {
-                toast("暂不支持直接解析 RAR/7z 压缩包，请先用解压软件解压后改用「选择文件夹」")
-                return
-            }
-        }
         viewModelScope.launch {
-            _busyTask.value = BusyTask("分析 PC 语音包", "正在解压并解析 FMOD Bank 结构...")
-            pcAdapter.disposeSession(_pcSession.value)
-            val res = pcAdapter.inspectZip(uri, LanguageTarget.AUTO_MATCH)
-            _busyTask.value = null
-            res.onSuccess { session ->
-                _pcSession.value = session
-                val enabledCount = session.items.count { it.enabled }
-                AppLogger.i(
-                    "PcAdapter",
-                    "inspectZip ok: source=${session.sourceName}, banks=${session.items.size}, " +
-                        "enabled=$enabledCount, skipped=${session.skippedFilesCount}, eventGraph=${session.eventOverrides != null}"
-                )
-                toast("已识别 ${session.items.size} 个 .bank 文件（已自动忽略 ${session.skippedFilesCount} 个端游非音频文件）")
-            }.onFailure { e ->
-                AppLogger.e("PcAdapter", "inspectZip failed", e)
-                toast("解析 PC 语音包失败: ${e.message}")
+            val displayName = withContext(Dispatchers.IO) { queryDisplayName(uri).orEmpty() }
+            if (displayName.isNotBlank()) {
+                if (isBankOrFsbName(displayName)) {
+                    toast("检测到所选为 .bank 音频文件，已自动载入 PC 适配")
+                    inspectPcBankUris(listOf(uri), displayName.substringBeforeLast('.').ifBlank { "PC 适配 Bank" })
+                    return@launch
+                }
+                if (isUnsupportedArchiveName(displayName)) {
+                    toast("暂不支持直接解析 RAR/7z 压缩包，请先用解压软件解压后改用「选择文件夹」")
+                    return@launch
+                }
+            }
+            if (!tryAcquireExclusiveTask()) return@launch
+            try {
+                _busyTask.value = BusyTask("分析 PC 语音包", "正在解压并解析 FMOD Bank 结构...")
+                pcAdapter.disposeSession(_pcSession.value)
+                val res = pcAdapter.inspectZip(uri, LanguageTarget.AUTO_MATCH)
+                res.onSuccess { session ->
+                    _pcSession.value = session
+                    val enabledCount = session.items.count { it.enabled }
+                    AppLogger.i(
+                        "PcAdapter",
+                        "inspectZip ok: source=${session.sourceName}, banks=${session.items.size}, " +
+                            "enabled=$enabledCount, skipped=${session.skippedFilesCount}, eventGraph=${session.eventOverrides != null}"
+                    )
+                    toast("已识别 ${session.items.size} 个 .bank 文件（已自动忽略 ${session.skippedFilesCount} 个端游非音频文件）")
+                }.onFailure { e ->
+                    AppLogger.e("PcAdapter", "inspectZip failed", e)
+                    toast("解析 PC 语音包失败: ${e.message}")
+                }
+            } finally {
+                releaseExclusiveTask()
             }
         }
     }
@@ -1164,38 +1240,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun buildAdaptedMobilePack(packName: String, author: String) {
         val session = _pcSession.value ?: return
+        if (!tryAcquireExclusiveTask()) return
         val cancelFlag = AtomicBoolean(false)
         activeCancelFlag = cancelFlag
         activeCancellableJob = viewModelScope.launch {
-            _busyTask.value = BusyTask("生成手游语音包", "正在转换并写入语音包库...", 0f, cancellable = true)
-            val res = pcAdapter.buildMobilePack(
-                session = session,
-                packName = packName,
-                author = author,
-                isCancelled = { cancelFlag.get() }
-            ) { p, msg ->
-                if (!cancelFlag.get()) {
-                    _busyTask.value = BusyTask("生成手游语音包", msg, p, cancellable = true)
+            try {
+                _busyTask.value = BusyTask("生成手游语音包", "正在转换并写入语音包库...", 0f, cancellable = true)
+                val res = pcAdapter.buildMobilePack(
+                    session = session,
+                    packName = packName,
+                    author = author,
+                    isCancelled = { cancelFlag.get() }
+                ) { p, msg ->
+                    if (!cancelFlag.get()) {
+                        _busyTask.value = BusyTask("生成手游语音包", msg, p, cancellable = true)
+                    }
                 }
-            }
-            if (activeCancelFlag === cancelFlag) {
-                activeCancelFlag = null
-                activeCancellableJob = null
-                _busyTask.value = null
-            }
-            if (cancelFlag.get()) return@launch
-            res.onSuccess { pack ->
-                AppLogger.i("PcAdapter", "buildMobilePack ok: name=${pack.name}, files=${pack.files.size}, desc=${pack.description}")
-                pcAdapter.disposeSession(session)
-                _pcSession.value = null
-                selectPackAutoSlot(pack)
-                _selectedTab.value = AppTab.HOME
-                val summary = pack.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-                toast("已生成「${pack.name}」$summary")
-            }.onFailure { e ->
-                if (e !is CancellationException) {
-                    AppLogger.e("PcAdapter", "buildMobilePack failed", e)
-                    toast("生成失败: ${e.message}")
+                if (cancelFlag.get()) return@launch
+                res.onSuccess { pack ->
+                    AppLogger.i("PcAdapter", "buildMobilePack ok: name=${pack.name}, files=${pack.files.size}, desc=${pack.description}")
+                    pcAdapter.disposeSession(session)
+                    _pcSession.value = null
+                    selectPackAutoSlot(pack)
+                    _selectedTab.value = AppTab.HOME
+                    val summary = pack.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                    toast("已生成「${pack.name}」$summary")
+                }.onFailure { e ->
+                    if (e !is CancellationException) {
+                        AppLogger.e("PcAdapter", "buildMobilePack failed", e)
+                        toast("生成失败: ${e.message}")
+                    }
+                }
+            } finally {
+                if (activeCancelFlag === cancelFlag) {
+                    activeCancelFlag = null
+                    activeCancellableJob = null
+                    releaseExclusiveTask()
                 }
             }
         }
@@ -1261,33 +1341,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openLocalBankUriInStudio(uri: Uri) {
-        val previewName = queryDisplayName(uri).orEmpty()
-        if (previewName.isNotBlank() && !isBankOrFsbName(previewName)) {
-            val low = previewName.lowercase()
-            if (low.endsWith(".zip") || isUnsupportedArchiveName(low)) {
-                toast("自制工坊仅支持打开单个 .bank / .fsb 文件，压缩包请先解压")
-            } else {
-                toast("所选文件不是 .bank / .fsb 音频容器，请重新选择")
-            }
-            return
-        }
         viewModelScope.launch {
-            _busyTask.value = BusyTask("解析本地 Bank", "正在复制并读取 FMOD 结构...")
-            val copyRes = withContext(Dispatchers.IO) {
-                runCatching {
-                    val fileName = queryDisplayName(uri) ?: "custom.bank"
-                    val studioDir = File(app.cacheDir, "studio_workspace").apply { mkdirs() }
-                    val localFile = File(studioDir, fileName)
-                    val ins = app.contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
-                    ins.use { input ->
-                        FileOutputStream(localFile).use { output ->
-                            input.copyTo(output, 64 * 1024)
-                        }
-                    }
-                    localFile to fileName
+            val previewName = withContext(Dispatchers.IO) { queryDisplayName(uri).orEmpty() }
+            if (previewName.isNotBlank() && !isBankOrFsbName(previewName)) {
+                val low = previewName.lowercase()
+                if (low.endsWith(".zip") || isUnsupportedArchiveName(low)) {
+                    toast("自制工坊仅支持打开单个 .bank / .fsb 文件，压缩包请先解压")
+                } else {
+                    toast("所选文件不是 .bank / .fsb 音频容器，请重新选择")
                 }
+                return@launch
             }
-            _busyTask.value = null
+            if (!tryAcquireExclusiveTask()) return@launch
+            val copyRes = try {
+                _busyTask.value = BusyTask("解析本地 Bank", "正在复制并读取 FMOD 结构...")
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val fileName = previewName.ifBlank { "custom.bank" }
+                        val studioDir = File(app.cacheDir, "studio_workspace").apply { mkdirs() }
+                        val localFile = File(studioDir, fileName)
+                        val ins = app.contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
+                        ins.use { input ->
+                            FileOutputStream(localFile).use { output ->
+                                input.copyTo(output, 64 * 1024)
+                            }
+                        }
+                        localFile to fileName
+                    }
+                }
+            } finally {
+                releaseExclusiveTask()
+            }
             copyRes.onSuccess { (file, name) ->
                 loadBankIntoStudio(file, name)
             }.onFailure { e ->
@@ -1473,27 +1557,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun replaceStudioSlot(slotIndex: Int, audioUri: Uri) {
-        val previewName = queryDisplayName(audioUri).orEmpty()
-        if (previewName.isNotBlank()) {
-            val low = previewName.lowercase()
-            if (isBankOrFsbName(low) || low.endsWith(".zip") || isUnsupportedArchiveName(low)) {
-                toast("请选择 WAV / MP3 / OGG / FLAC / M4A 等常见音频文件，不支持用压缩包或 .bank 替换单条音轨")
-                return
-            }
-        }
         val blockIdx = _studioState.value.selectedBlockIndex
         viewModelScope.launch {
-            _busyTask.value = BusyTask("解码音频", "正在将自定义音频解码并保存草稿...")
-            val name = queryDisplayName(audioUri) ?: "custom_audio"
-            val saveRes = withContext(Dispatchers.IO) {
-                runCatching {
-                    val audio = AudioDecoder.decodeUri(app, audioUri).getOrThrow()
-                    val record = studioDraftStore.saveSlotReplacement(blockIdx, slotIndex, name, audio)
-                    val summary = studioDraftStore.loadSummary()
-                    record to summary
+            val previewName = withContext(Dispatchers.IO) { queryDisplayName(audioUri).orEmpty() }
+            if (previewName.isNotBlank()) {
+                val low = previewName.lowercase()
+                if (isBankOrFsbName(low) || low.endsWith(".zip") || isUnsupportedArchiveName(low)) {
+                    toast("请选择 WAV / MP3 / OGG / FLAC / M4A 等常见音频文件，不支持用压缩包或 .bank 替换单条音轨")
+                    return@launch
                 }
             }
-            _busyTask.value = null
+            if (!tryAcquireExclusiveTask()) return@launch
+            val name = previewName.ifBlank { "custom_audio" }
+            val saveRes = try {
+                _busyTask.value = BusyTask("解码音频", "正在将自定义音频解码并保存草稿...")
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val audio = AudioDecoder.decodeUri(app, audioUri).getOrThrow()
+                        val record = studioDraftStore.saveSlotReplacement(blockIdx, slotIndex, name, audio)
+                        val summary = studioDraftStore.loadSummary()
+                        record to summary
+                    }
+                }
+            } finally {
+                releaseExclusiveTask()
+            }
             saveRes.onSuccess { (record, summary) ->
                 val curr = _studioState.value
                 val blockMap = curr.replacementsByBlock[blockIdx].orEmpty() + (slotIndex to record)
@@ -1761,6 +1849,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("请至少替换 1 条语音或选择音量增强后再打包")
             return
         }
+        if (!tryAcquireExclusiveTask()) return
 
         previewPlayer.stop()
         _studioState.value = state.copy(playingSlotIndex = null)
@@ -1784,105 +1873,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val editedBlockCount = draftByBlockSnapshot.size
         activeCancellableJob = viewModelScope.launch {
-            _busyTask.value = BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f, cancellable = true)
-            val repackRes = withContext(Dispatchers.IO) {
-                val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
-                val needsVorbisDecoder = !useFixedOffset && targetBlockIndices.any { blkIdx ->
-                    bankInfo.fsb5Blocks.getOrNull(blkIdx)?.mode == Fsb5Mode.VORBIS
-                }
-                val vorbisDecoderFactory: (() -> SampleDecoderSession)? =
-                    if (needsVorbisDecoder) {
-                        FsbVorbisRebuilder.ensureLoaded(app)
-                        val factory: () -> SampleDecoderSession = { FsbVorbisBatchDecoder() }
-                        factory
-                    } else null
+            try {
+                _busyTask.value = BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f, cancellable = true)
+                val repackRes = withContext(Dispatchers.IO) {
+                    val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
+                    val needsVorbisDecoder = !useFixedOffset && targetBlockIndices.any { blkIdx ->
+                        bankInfo.fsb5Blocks.getOrNull(blkIdx)?.mode == Fsb5Mode.VORBIS
+                    }
+                    val vorbisDecoderFactory: (() -> SampleDecoderSession)? =
+                        if (needsVorbisDecoder) {
+                            FsbVorbisRebuilder.ensureLoaded(app)
+                            val factory: () -> SampleDecoderSession = { FsbVorbisBatchDecoder() }
+                            factory
+                        } else null
 
-                FmodBankRepacker.repackMultipleBlocks(
-                    sourceBankFile = srcFile,
-                    bankInfo = bankInfo,
-                    targetBlockIndices = targetBlockIndices,
-                    replacementLoaderByBlock = { blkIdx, slotIdx ->
-                        val replacement = draftByBlockSnapshot[blkIdx]?.get(slotIdx)
-                        if (replacement == null) {
-                            null
-                        } else {
-                            val wavFile = replacement.draftWavFile
-                            if (!wavFile.exists() || wavFile.length() <= 0L) {
-                                error("草稿音频文件缺失：块 #${blkIdx + 1} 槽位 #${slotIdx + 1}（${replacement.sourceFileName}）")
+                    FmodBankRepacker.repackMultipleBlocks(
+                        sourceBankFile = srcFile,
+                        bankInfo = bankInfo,
+                        targetBlockIndices = targetBlockIndices,
+                        replacementLoaderByBlock = { blkIdx, slotIdx ->
+                            val replacement = draftByBlockSnapshot[blkIdx]?.get(slotIdx)
+                            if (replacement == null) {
+                                null
+                            } else {
+                                val wavFile = replacement.draftWavFile
+                                if (!wavFile.exists() || wavFile.length() <= 0L) {
+                                    error("草稿音频文件缺失：块 #${blkIdx + 1} 槽位 #${slotIdx + 1}（${replacement.sourceFileName}）")
+                                }
+                                AudioDecoder.decodeFile(wavFile).getOrThrow()
                             }
-                            AudioDecoder.decodeFile(wavFile).getOrThrow()
+                        },
+                        hasReplacementsInBlock = { blkIdx -> !draftByBlockSnapshot[blkIdx].isNullOrEmpty() },
+                        outputMode = effectiveOutputMode,
+                        outputFile = outTmp,
+                        volumeBoost = state.volumeBoost,
+                        externalSampleDecoderFactory = vorbisDecoderFactory,
+                        preserveFixedOffsets = useFixedOffset,
+                        isCancelled = { cancelFlag.get() },
+                        onProgress = { p, msg ->
+                            if (!cancelFlag.get()) {
+                                _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f, cancellable = true)
+                            }
                         }
-                    },
-                    hasReplacementsInBlock = { blkIdx -> !draftByBlockSnapshot[blkIdx].isNullOrEmpty() },
-                    outputMode = effectiveOutputMode,
-                    outputFile = outTmp,
-                    volumeBoost = state.volumeBoost,
-                    externalSampleDecoderFactory = vorbisDecoderFactory,
-                    preserveFixedOffsets = useFixedOffset,
-                    isCancelled = { cancelFlag.get() },
-                    onProgress = { p, msg ->
-                        if (!cancelFlag.get()) {
-                            _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f, cancellable = true)
-                        }
+                    ).also { r ->
+                        if (r.isFailure) outTmp.delete()
                     }
-                ).also { r ->
-                    if (r.isFailure) outTmp.delete()
                 }
-            }
 
-            if (cancelFlag.get()) {
-                repackRes.getOrNull()?.outputFile?.delete()
-                if (activeCancelFlag === cancelFlag) {
-                    activeCancelFlag = null
-                    activeCancellableJob = null
-                    _busyTask.value = null
+                if (cancelFlag.get()) {
+                    repackRes.getOrNull()?.outputFile?.delete()
+                    return@launch
                 }
-                return@launch
-            }
 
-            repackRes.onSuccess { result ->
-                val cleanTarget = cleanTargetPreview
-                val boostNote = if (state.volumeBoost.isActive) " · 音量增强: ${state.volumeBoost.shortLabel}" else ""
-                val inPlaceNote = if (useFixedOffset) " · 原位等长替换（保持偏移不变）" else ""
-                val multiBlockNote = if (editedBlockCount > 1) "，覆盖 $editedBlockCount 个块" else ""
-                val displaySrcName = state.sourceFileName.ifBlank { srcFile.name }
-                val saveRes = repository.createPackFromStagedFiles(
-                    name = packName.trim().ifEmpty { "自制_${cleanTarget.substringBeforeLast('.')}" },
-                    author = "自制工坊",
-                    description = "基于 $displaySrcName 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条$multiBlockNote，保留 ${result.preservedCount} 条）$boostNote$inPlaceNote",
-                    sourceType = PackSourceType.CUSTOM_STUDIO,
-                    stagedMap = mapOf(cleanTarget to result.outputFile),
-                    onProgress = { p, msg ->
-                        if (!cancelFlag.get()) {
-                            _busyTask.value = BusyTask("保存到语音包库", msg, 0.85f + p * 0.15f, cancellable = false)
+                repackRes.onSuccess { result ->
+                    val cleanTarget = cleanTargetPreview
+                    val boostNote = if (state.volumeBoost.isActive) " · 音量增强: ${state.volumeBoost.shortLabel}" else ""
+                    val inPlaceNote = if (useFixedOffset) " · 原位等长替换（保持偏移不变）" else ""
+                    val multiBlockNote = if (editedBlockCount > 1) "，覆盖 $editedBlockCount 个块" else ""
+                    val displaySrcName = state.sourceFileName.ifBlank { srcFile.name }
+                    val saveRes = repository.createPackFromStagedFiles(
+                        name = packName.trim().ifEmpty { "自制_${cleanTarget.substringBeforeLast('.')}" },
+                        author = "自制工坊",
+                        description = "基于 $displaySrcName 制作（${result.outputMode.label}，替换 ${result.replacedCount} 条$multiBlockNote，保留 ${result.preservedCount} 条）$boostNote$inPlaceNote",
+                        sourceType = PackSourceType.CUSTOM_STUDIO,
+                        stagedMap = mapOf(cleanTarget to result.outputFile),
+                        onProgress = { p, msg ->
+                            if (!cancelFlag.get()) {
+                                _busyTask.value = BusyTask("保存到语音包库", msg, 0.85f + p * 0.15f, cancellable = false)
+                            }
                         }
+                    )
+                    result.outputFile.delete()
+                    saveRes.onSuccess { pack ->
+                        selectPackAutoSlot(pack)
+                        refreshStudioDraftSummary()
+                        _selectedTab.value = AppTab.HOME
+                        val extra = if (result.silenceFallbackCount > 0) {
+                            "（提示: ${result.silenceFallbackCount} 条未替换的 Vorbis 槽位已自动填充静音）"
+                        } else ""
+                        toast("自制包「${pack.name}」已保存（工坊草稿已保留，可随时继续修改）$extra")
+                    }.onFailure { e ->
+                        toast("保存失败: ${e.message}")
                     }
-                )
-                result.outputFile.delete()
-                if (activeCancelFlag === cancelFlag) {
-                    activeCancelFlag = null
-                    activeCancellableJob = null
-                    _busyTask.value = null
-                }
-                saveRes.onSuccess { pack ->
-                    selectPackAutoSlot(pack)
-                    refreshStudioDraftSummary()
-                    _selectedTab.value = AppTab.HOME
-                    val extra = if (result.silenceFallbackCount > 0) {
-                        "（提示: ${result.silenceFallbackCount} 条未替换的 Vorbis 槽位已自动填充静音）"
-                    } else ""
-                    toast("自制包「${pack.name}」已保存（工坊草稿已保留，可随时继续修改）$extra")
                 }.onFailure { e ->
-                    toast("保存失败: ${e.message}")
+                    if (e !is CancellationException) {
+                        toast("重打包失败: ${e.message}")
+                    }
                 }
-            }.onFailure { e ->
+            } finally {
                 if (activeCancelFlag === cancelFlag) {
                     activeCancelFlag = null
                     activeCancellableJob = null
-                    _busyTask.value = null
-                }
-                if (e !is CancellationException) {
-                    toast("重打包失败: ${e.message}")
+                    releaseExclusiveTask()
                 }
             }
         }

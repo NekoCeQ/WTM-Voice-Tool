@@ -9,18 +9,22 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
@@ -30,6 +34,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.wtmt.voicechanger.MainActivity
+import com.wtmt.voicechanger.R
 import com.wtmt.voicechanger.WtmVoiceApp
 import com.wtmt.voicechanger.util.AppLogger
 import kotlinx.coroutines.CoroutineScope
@@ -79,6 +84,9 @@ class HotSwapService : Service() {
     private var detailText: String = ""
     private var pillLabelText: String = "替换语音"
     private var isBusy: Boolean = false
+    private var currentProgressPct: Int = -1
+    private var lastNotifyMs: Long = 0L
+    private var lastNotifiedStage: HotSwapStage = HotSwapStage.IDLE
 
     private var watcherJob: Job? = null
     private var actionJob: Job? = null
@@ -256,15 +264,18 @@ class HotSwapService : Service() {
             AppLogger.i("HotSwap", "triggerReplace: pack=$currentPackName, count=${packIds.size}")
             try {
                 pillLabelText = "替换中..."
+                currentProgressPct = 0
                 updateState(HotSwapStage.REPLACING, "正在替换「$currentPackName」...")
                 val res = app.voicePackRepository.applyPacks(packIds) { p, msg ->
                     val pct = (p * 100).toInt().coerceIn(0, 100)
                     serviceScope.launch {
                         pillLabelText = "替换中 $pct%"
-                        updateState(HotSwapStage.REPLACING, "$pct% · $msg")
+                        currentProgressPct = pct
+                        updateState(HotSwapStage.REPLACING, "$pct% · $msg", throttleNotify = true)
                     }
                 }
                 isBusy = false
+                currentProgressPct = -1
                 res.onSuccess { r ->
                     AppLogger.i("HotSwap", "replace ok: pack=$currentPackName, replaced=${r.replacedCount}, backedUp=${r.backedUpCount}")
                     val autoWatch = app.configStore.current.autoRestoreOnGameExit
@@ -304,15 +315,18 @@ class HotSwapService : Service() {
             AppLogger.i("HotSwap", "triggerRestore: stopAfter=$stopAfter")
             try {
                 pillLabelText = "还原中..."
+                currentProgressPct = 0
                 updateState(HotSwapStage.RESTORING, "正在还原游戏原版语音...")
                 val res = app.voicePackRepository.restoreOriginal { p, msg ->
                     val pct = (p * 100).toInt().coerceIn(0, 100)
                     serviceScope.launch {
                         pillLabelText = "还原中 $pct%"
-                        updateState(HotSwapStage.RESTORING, "$pct% · $msg")
+                        currentProgressPct = pct
+                        updateState(HotSwapStage.RESTORING, "$pct% · $msg", throttleNotify = true)
                     }
                 }
                 isBusy = false
+                currentProgressPct = -1
                 res.onSuccess { r ->
                     Toast.makeText(
                         this@HotSwapService,
@@ -359,10 +373,14 @@ class HotSwapService : Service() {
                     consecutiveStopped++
                     if (consecutiveStopped >= 2) {
                         val needsRestore = stage == HotSwapStage.REPLACED ||
-                            app.configStore.current.hasActiveReplacement
+                            app.configStore.current.hasActiveReplacement ||
+                            app.voicePackRepository.hasPendingInstalledFiles()
                         if (needsRestore) {
                             AppLogger.i("HotSwap", "game exit detected ($packageName), triggering auto-restore")
                             withContext(Dispatchers.Main) {
+                                actionJob?.cancel()
+                                isBusy = true
+                                currentProgressPct = 0
                                 updateState(HotSwapStage.RESTORING, "检测到游戏已退出，正在自动还原原版...")
                             }
                             val res = app.voicePackRepository.restoreOriginal()
@@ -373,6 +391,8 @@ class HotSwapService : Service() {
                                 AppLogger.e("HotSwap", "auto-restore failed", res.exceptionOrNull())
                             }
                             withContext(Dispatchers.Main) {
+                                isBusy = false
+                                currentProgressPct = -1
                                 val msg = if (res.isSuccess) {
                                     "检测到游戏已退出，已自动还原原版语音"
                                 } else {
@@ -392,7 +412,7 @@ class HotSwapService : Service() {
         }
     }
 
-    private fun updateState(newStage: HotSwapStage, detail: String) {
+    private fun updateState(newStage: HotSwapStage, detail: String, throttleNotify: Boolean = false) {
         stage = newStage
         detailText = detail
         _status.value = HotSwapStatus(
@@ -403,7 +423,49 @@ class HotSwapService : Service() {
             detail = detail
         )
         refreshPillVisual()
-        notificationManager.notify(NOTIFICATION_ID, buildNotification())
+        val now = SystemClock.elapsedRealtime()
+        val stageChanged = newStage != lastNotifiedStage
+        if (!throttleNotify || stageChanged || now - lastNotifyMs >= 350L) {
+            lastNotifyMs = now
+            lastNotifiedStage = newStage
+            notificationManager.notify(NOTIFICATION_ID, buildNotification())
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val container = pillContainer ?: return
+        val params = pillParams ?: return
+        val bounds = getSafeScreenBounds()
+        val viewW = container.width.coerceAtLeast(dp(96))
+        val viewH = container.height.coerceAtLeast(dp(44))
+        val minX = bounds.left + dp(10)
+        val maxX = (bounds.right - viewW - dp(10)).coerceAtLeast(minX)
+        val minY = bounds.top + dp(12)
+        val maxY = (bounds.bottom - viewH - dp(16)).coerceAtLeast(minY)
+        params.x = params.x.coerceIn(minX, maxX)
+        params.y = params.y.coerceIn(minY, maxY)
+        runCatching { windowManager.updateViewLayout(container, params) }
+        snapPillToNearestEdge(container, params)
+    }
+
+    private fun getSafeScreenBounds(): Rect {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = windowManager.currentWindowMetrics
+            val b = metrics.bounds
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars()
+            )
+            Rect(
+                b.left + insets.left,
+                b.top + insets.top,
+                b.right - insets.right,
+                b.bottom - insets.bottom
+            )
+        } else {
+            val dm = resources.displayMetrics
+            Rect(0, dp(24), dm.widthPixels, dm.heightPixels - dp(24))
+        }
     }
 
     // ==================== Edge-Snap Single-Button Obsidian Pill ====================
@@ -486,13 +548,14 @@ class HotSwapService : Service() {
             textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
             isClickable = true
-            setPadding(dp(10), dp(2), dp(2), dp(2))
+            setPadding(dp(12), dp(6), dp(6), dp(6))
             visibility = View.GONE
             setOnClickListener { stopSelfSafely() }
         }
         errorCloseView = closeTv
         container.addView(closeTv)
 
+        val safeBounds = getSafeScreenBounds()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -501,8 +564,8 @@ class HotSwapService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(10)
-            y = dp(110)
+            x = safeBounds.left + dp(10)
+            y = (safeBounds.top + dp(86)).coerceAtMost((safeBounds.bottom - dp(60)).coerceAtLeast(safeBounds.top + dp(12)))
         }
 
         val touchSlopPx = dp(8)
@@ -511,9 +574,16 @@ class HotSwapService : Service() {
             if (!isBusy) {
                 longPressTriggered = true
                 container.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                Toast.makeText(this@HotSwapService, "已隐藏悬浮按钮，可随时在通知栏操作", Toast.LENGTH_SHORT).show()
+                val autoWatch = app.configStore.current.autoRestoreOnGameExit
+                val hideMsg = if (autoWatch) {
+                    "已隐藏悬浮按钮，可随时在通知栏操作"
+                } else {
+                    "已隐藏悬浮按钮并关闭热替换服务"
+                }
+                Toast.makeText(this@HotSwapService, hideMsg, Toast.LENGTH_SHORT).show()
                 removeOverlay()
-                if (!app.configStore.current.autoRestoreOnGameExit) {
+                // D2: When auto-restore on game exit is disabled, keep stopping the service on long-press hide
+                if (!autoWatch) {
                     stopSelfSafely()
                 }
             }
@@ -539,10 +609,13 @@ class HotSwapService : Service() {
                     val dy = (event.rawY - start[3]).toInt()
                     if (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx) {
                         v.removeCallbacks(longPressRunnable)
-                        val maxX = (resources.displayMetrics.widthPixels - container.width.coerceAtLeast(dp(96))).coerceAtLeast(0)
-                        val maxY = (resources.displayMetrics.heightPixels - container.height.coerceAtLeast(dp(44)) - dp(24)).coerceAtLeast(dp(24))
-                        params.x = (start[0].toInt() + dx).coerceIn(0, maxX)
-                        params.y = (start[1].toInt() + dy).coerceIn(dp(24), maxY)
+                        val bounds = getSafeScreenBounds()
+                        val minX = bounds.left
+                        val maxX = (bounds.right - container.width.coerceAtLeast(dp(96))).coerceAtLeast(minX)
+                        val minY = bounds.top + dp(8)
+                        val maxY = (bounds.bottom - container.height.coerceAtLeast(dp(44)) - dp(8)).coerceAtLeast(minY)
+                        params.x = (start[0].toInt() + dx).coerceIn(minX, maxX)
+                        params.y = (start[1].toInt() + dy).coerceIn(minY, maxY)
                         runCatching { windowManager.updateViewLayout(container, params) }
                     }
                     true
@@ -576,14 +649,15 @@ class HotSwapService : Service() {
     }
 
     private fun snapPillToNearestEdge(view: View, params: WindowManager.LayoutParams) {
-        val screenWidth = resources.displayMetrics.widthPixels
+        val bounds = getSafeScreenBounds()
         val margin = dp(10)
         val viewWidth = view.width.coerceAtLeast(dp(96))
         val center = params.x + viewWidth / 2
-        val targetX = if (center < screenWidth / 2) {
-            margin
+        val midX = (bounds.left + bounds.right) / 2
+        val targetX = if (center < midX) {
+            bounds.left + margin
         } else {
-            (screenWidth - viewWidth - margin).coerceAtLeast(margin)
+            (bounds.right - viewWidth - margin).coerceAtLeast(bounds.left + margin)
         }
 
         snapAnimator?.cancel()
@@ -664,12 +738,12 @@ class HotSwapService : Service() {
 
     private fun serviceActionPendingIntent(action: String, reqCode: Int): PendingIntent {
         val i = Intent(this, HotSwapService::class.java).apply { this.action = action }
-        return PendingIntent.getService(
-            this,
-            reqCode,
-            i,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, reqCode, i, flags)
+        } else {
+            PendingIntent.getService(this, reqCode, i, flags)
+        }
     }
 
     private fun buildNotification(): Notification {
@@ -680,29 +754,42 @@ class HotSwapService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val bodyText = detailText.ifBlank { stage.label }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("WTMVoiceTool · $currentPackName")
-            .setContentText(detailText.ifBlank { stage.label })
+            .setContentText(bodyText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
 
-        if (stage == HotSwapStage.REPLACED) {
-            builder.addAction(0, "还原原版", serviceActionPendingIntent(ACTION_RESTORE_NOW, 202))
-            builder.addAction(0, "还原并关闭", serviceActionPendingIntent(ACTION_RESTORE_AND_STOP, 203))
-        } else {
-            builder.addAction(0, "立即替换语音", serviceActionPendingIntent(ACTION_INJECT_NOW, 201))
-            builder.addAction(0, "关闭助手", serviceActionPendingIntent(ACTION_STOP_SESSION, 204))
+        if ((stage == HotSwapStage.REPLACING || stage == HotSwapStage.RESTORING) && currentProgressPct in 0..100) {
+            builder.setProgress(100, currentProgressPct, false)
+        }
+
+        when (stage) {
+            HotSwapStage.REPLACED -> {
+                builder.addAction(0, "还原原版", serviceActionPendingIntent(ACTION_RESTORE_NOW, 202))
+                builder.addAction(0, "还原并关闭", serviceActionPendingIntent(ACTION_RESTORE_AND_STOP, 203))
+            }
+            HotSwapStage.REPLACING, HotSwapStage.RESTORING, HotSwapStage.PREPARING_LAUNCH -> {
+                builder.addAction(0, "关闭助手", serviceActionPendingIntent(ACTION_STOP_SESSION, 204))
+            }
+            else -> {
+                builder.addAction(0, "立即替换语音", serviceActionPendingIntent(ACTION_INJECT_NOW, 201))
+                builder.addAction(0, "关闭助手", serviceActionPendingIntent(ACTION_STOP_SESSION, 204))
+            }
         }
         return builder.build()
     }
 
     private fun postCompletionNotification(message: String) {
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("WTMVoiceTool")
             .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .build()
         notificationManager.notify(NOTIFICATION_DONE_ID, notif)

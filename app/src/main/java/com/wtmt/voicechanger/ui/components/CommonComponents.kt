@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -52,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -65,6 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wtmt.voicechanger.R
 import com.wtmt.voicechanger.data.PackContentCategory
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -1056,9 +1060,17 @@ fun NonDraggableBottomSheetDialog(
                 )
                 w.setBackgroundDrawableResource(android.R.color.transparent)
                 w.setDimAmount(0.56f)
+                w.setWindowAnimations(R.style.WtmBottomSheetWindowAnim)
                 @Suppress("DEPRECATION")
                 w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
+        }
+        val enterProgress = remember { Animatable(1f) }
+        LaunchedEffect(Unit) {
+            enterProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            )
         }
         val dialogNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val effectiveBottomInset = if (hostNavBarBottom >= dialogNavBarBottom) {
@@ -1069,6 +1081,10 @@ fun NonDraggableBottomSheetDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = size.height * enterProgress.value
+                    alpha = 1f - 0.15f * enterProgress.value
+                }
                 .imePadding()
                 .heightIn(max = maxSheetHeight),
             color = WtmColors.SurfaceElevated,

@@ -81,7 +81,11 @@ data class AppConfig(
 
 class ConfigStore(context: Context) {
     private val prefs = context.getSharedPreferences("wtm_voice_config", Context.MODE_PRIVATE)
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        coerceInputValues = true
+    }
     private val configLock = Any()
 
     private val _config = MutableStateFlow(load())

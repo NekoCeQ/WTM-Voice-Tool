@@ -95,9 +95,11 @@ import com.wtmt.voicechanger.storage.SafStorageProvider
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.UpdateUiState
 import com.wtmt.voicechanger.ui.components.GlassCard
+import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.SectionHeader
+import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
@@ -814,7 +816,6 @@ fun SettingsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DiagnosticLogPreviewSheet(
     logText: String,
@@ -825,63 +826,39 @@ private fun DiagnosticLogPreviewSheet(
 ) {
     val clipboard = LocalClipboardManager.current
     var copiedHint by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
+    NonDraggableBottomSheetDialog(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = WtmColors.SurfaceElevated,
-        shape = ObsidianShapes.SheetTop
+        heightFraction = 0.84f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BugReport,
-                        contentDescription = null,
-                        tint = WtmColors.TechYellow,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "诊断日志预览",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = WtmColors.TextPrimary
-                        )
-                        Text(
-                            text = if (logStats.hasAnyLogs) {
-                                "当前大小 ${formatFileSize(logStats.totalBytes)} · 仅展示最新部分，导出可查看完整记录"
-                            } else {
-                                "暂无日志文件"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WtmColors.TextSecondary
-                        )
-                    }
-                }
-                if (logStats.hasCrashLog) {
-                    StatusPill(text = "含闪退记录", color = WtmColors.AlertCrimson)
-                }
-            }
+            SheetHeader(
+                title = "诊断日志预览",
+                subtitle = if (logStats.hasAnyLogs) {
+                    "当前大小 ${formatFileSize(logStats.totalBytes)} · 导出可查看完整记录"
+                } else {
+                    "暂无日志文件"
+                },
+                icon = Icons.Rounded.BugReport,
+                iconTint = WtmColors.TechYellow,
+                trailing = if (logStats.hasCrashLog) {
+                    { StatusPill(text = "含闪退记录", color = WtmColors.AlertCrimson) }
+                } else null,
+                onClose = onDismiss
+            )
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 360.dp)
+                    .weight(1f, fill = false)
+                    .heightIn(min = 160.dp)
                     .clip(ObsidianShapes.CardMedium)
                     .background(WtmColors.BgDark)
                     .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.CardMedium)
@@ -919,8 +896,22 @@ private fun DiagnosticLogPreviewSheet(
                     Text(if (copiedHint) "已复制" else "复制", style = MaterialTheme.typography.labelMedium)
                 }
                 if (logStats.hasAnyLogs) {
-                    TextButton(onClick = onClear) {
-                        Text("清空", style = MaterialTheme.typography.labelMedium, color = WtmColors.AlertCrimson)
+                    TextButton(
+                        onClick = {
+                            if (confirmClear) {
+                                confirmClear = false
+                                onClear()
+                            } else {
+                                confirmClear = true
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = if (confirmClear) "确认清空" else "清空",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (confirmClear) FontWeight.Bold else FontWeight.Medium,
+                            color = WtmColors.AlertCrimson
+                        )
                     }
                 }
             }
@@ -1142,7 +1133,6 @@ private fun WirelessAdbProviderCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManualWirelessAdbSheet(
     isPairedOnce: Boolean,
@@ -1157,73 +1147,103 @@ private fun ManualWirelessAdbSheet(
     var pairingCodeText by remember { mutableStateOf("") }
     var connectPortText by remember { mutableStateOf("") }
 
-    ModalBottomSheet(
+    NonDraggableBottomSheetDialog(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = WtmColors.SurfaceElevated,
-        shape = ObsidianShapes.SheetTop
+        heightFraction = 0.84f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            SheetHeader(
+                title = "手动无线 ADB 配对 / 激活",
+                trailing = {
+                    TextButton(
+                        onClick = onOpenDeveloperOptions,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Text("开发者选项", style = MaterialTheme.typography.labelMedium, color = WtmColors.TechYellow)
+                    }
+                },
+                onClose = onDismiss
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "手动无线 ADB 配对 / 激活",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WtmColors.TextPrimary
-                )
-                TextButton(onClick = onOpenDeveloperOptions) {
-                    Text("开开发者选项", style = MaterialTheme.typography.labelMedium, color = WtmColors.TechYellow)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+                ) {
+                    FilterChip(
+                        selected = modeIndex == 0,
+                        onClick = { modeIndex = 0 },
+                        shape = ObsidianShapes.Pill,
+                        label = { Text("手动配对（首次）", style = MaterialTheme.typography.labelMedium) }
+                    )
+                    FilterChip(
+                        selected = modeIndex == 1,
+                        onClick = { modeIndex = 1 },
+                        shape = ObsidianShapes.Pill,
+                        label = { Text("指定端口激活", style = MaterialTheme.typography.labelMedium) }
+                    )
+                }
+
+                if (modeIndex == 0) {
+                    Text(
+                        text = "适合分屏场景：在系统「无线调试 -> 使用配对码配对设备」查看端口号与 6 位配对码填入下方，配对成功后将自动激活离线保活。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = pairingPortText,
+                        onValueChange = { pairingPortText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("配对端口号（IP 冒号后面的 5 位数字）") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = pairingCodeText,
+                        onValueChange = { pairingCodeText = it.filter { ch -> ch.isDigit() }.take(6) },
+                        label = { Text("6 位配对码") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        text = "若手机自动发现端口失败，可填写系统「无线调试」主界面显示的「IP 地址和端口」冒号后面的端口号（留空则自动搜索）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = hostText,
+                        onValueChange = { hostText = it },
+                        label = { Text("主机地址（本机默认 127.0.0.1）") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = connectPortText,
+                        onValueChange = { connectPortText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("无线调试连接端口（留空自动发现）") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)) {
-                FilterChip(
-                    selected = modeIndex == 0,
-                    onClick = { modeIndex = 0 },
-                    shape = ObsidianShapes.Pill,
-                    label = { Text("手动配对（首次）", style = MaterialTheme.typography.labelMedium) }
-                )
-                FilterChip(
-                    selected = modeIndex == 1,
-                    onClick = { modeIndex = 1 },
-                    shape = ObsidianShapes.Pill,
-                    label = { Text("指定端口激活", style = MaterialTheme.typography.labelMedium) }
-                )
-            }
-
             if (modeIndex == 0) {
-                Text(
-                    text = "适合分屏场景：在系统「无线调试 -> 使用配对码配对设备」查看端口号与 6 位配对码填入下方，配对成功后将自动激活离线保活。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = WtmColors.TextSecondary
-                )
-                OutlinedTextField(
-                    value = pairingPortText,
-                    onValueChange = { pairingPortText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("配对端口号（IP 冒号后面的 5 位数字）") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = pairingCodeText,
-                    onValueChange = { pairingCodeText = it.filter { ch -> ch.isDigit() }.take(6) },
-                    label = { Text("6 位配对码") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 val portInt = pairingPortText.toIntOrNull()
                 ObsidianGradientButton(
                     text = "立即配对并激活保活",
@@ -1236,27 +1256,6 @@ private fun ManualWirelessAdbSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             } else {
-                Text(
-                    text = "若手机自动发现端口失败，可填写系统「无线调试」主界面显示的「IP 地址和端口」冒号后面的端口号（留空则自动搜索）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = WtmColors.TextSecondary
-                )
-                OutlinedTextField(
-                    value = hostText,
-                    onValueChange = { hostText = it },
-                    label = { Text("主机地址（本机默认 127.0.0.1）") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = connectPortText,
-                    onValueChange = { connectPortText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("无线调试连接端口（留空自动发现）") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 ObsidianGradientButton(
                     text = "激活离线保活守护进程",
                     onClick = {
@@ -1278,7 +1277,10 @@ private fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1322,7 +1324,7 @@ private fun ProviderStatusCard(
     val stateColor = when {
         locked -> WtmColors.TextMuted
         status?.state == ProviderState.READY -> WtmColors.SignalGreen
-        status?.state == ProviderState.PERMISSION_REQUIRED || status?.state == ProviderState.NOT_RUNNING -> WtmColors.TechYellow
+        status?.state == ProviderState.PERMISSION_REQUIRED || status?.state == ProviderState.NOT_RUNNING -> WtmColors.WarningAmber
         else -> WtmColors.TextMuted
     }
 

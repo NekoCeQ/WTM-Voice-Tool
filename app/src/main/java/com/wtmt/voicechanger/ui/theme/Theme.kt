@@ -222,6 +222,8 @@ object WtmColors {
         private set
     val AlertRed: Color
         get() = AlertCrimson
+    var WarningAmber by mutableStateOf(Color(0xFFF59E0B))
+        private set
     var PurpleTag by mutableStateOf(Color(0xFFC084FC))
         private set
 
@@ -254,6 +256,7 @@ object WtmColors {
         electricCyan: Color,
         signalGreen: Color,
         alertCrimson: Color,
+        warningAmber: Color,
         purpleTag: Color,
         textPrimary: Color,
         textSecondary: Color,
@@ -285,6 +288,7 @@ object WtmColors {
         if (ElectricCyan != electricCyan) ElectricCyan = electricCyan
         if (SignalGreen != signalGreen) SignalGreen = signalGreen
         if (AlertCrimson != alertCrimson) AlertCrimson = alertCrimson
+        if (WarningAmber != warningAmber) WarningAmber = warningAmber
         if (PurpleTag != purpleTag) PurpleTag = purpleTag
         if (TextPrimary != textPrimary) TextPrimary = textPrimary
         if (TextSecondary != textSecondary) TextSecondary = textSecondary
@@ -454,6 +458,7 @@ fun WtmTheme(
     val electricCyan = animThemeColor(if (isLight) Color(0xFF0284C7) else Color(0xFF38BDF8), "cyan")
     val signalGreen = animThemeColor(if (isLight) Color(0xFF059669) else Color(0xFF34D399), "green")
     val alertCrimson = animThemeColor(if (isLight) Color(0xFFDC2626) else Color(0xFFFF4D6A), "crimson")
+    val warningAmber = animThemeColor(if (isLight) Color(0xFFD97706) else Color(0xFFF59E0B), "amber")
     val purpleTag = animThemeColor(if (isLight) Color(0xFF7C3AED) else Color(0xFFC084FC), "purple")
     val textPrimary = animThemeColor(if (isLight) Color(0xFF111114) else Color(0xFFF5F5F7), "textPrimary")
     val textSecondary = animThemeColor(if (isLight) Color(0xFF5A5A63) else Color(0xFF9898A2), "textSecondary")
@@ -488,6 +493,7 @@ fun WtmTheme(
         electricCyan = electricCyan,
         signalGreen = signalGreen,
         alertCrimson = alertCrimson,
+        warningAmber = warningAmber,
         purpleTag = purpleTag,
         textPrimary = textPrimary,
         textSecondary = textSecondary,

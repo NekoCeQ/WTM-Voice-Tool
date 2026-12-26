@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -66,9 +67,12 @@ import com.wtmt.voicechanger.adapter.PcAdaptSession
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.PackContentDetector
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
+import com.wtmt.voicechanger.ui.components.CircularCloseButton
 import com.wtmt.voicechanger.ui.components.GlassCard
+import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.PackCategoryIndicatorRow
+import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
@@ -94,11 +98,13 @@ fun PcAdapterScreen(
     var showBuildSheet by remember { mutableStateOf(false) }
     var showHowItWorks by remember { mutableStateOf(false) }
     var dismissedMobileHintSessionKey by remember { mutableStateOf<String?>(null) }
+    var mappingFilter by remember(session?.stagingDir?.absolutePath) { mutableStateOf(0) } // 0=全部 1=已启用 2=未匹配
 
     if (session == null) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -259,6 +265,15 @@ fun PcAdapterScreen(
     }
 
     val enabledCount = session.items.count { it.enabled }
+    val unmatchedCount = session.items.count { it.confidence == MatchConfidence.UNMATCHED }
+    val displayedItems = remember(session.items, mappingFilter) {
+        if (session.items.size < 8) session.items
+        else when (mappingFilter) {
+            1 -> session.items.filter { it.enabled }
+            2 -> session.items.filter { it.confidence == MatchConfidence.UNMATCHED }
+            else -> session.items
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -315,9 +330,10 @@ fun PcAdapterScreen(
                                     }
                                 }
                             }
-                            IconButton(onClick = onClearSession) {
-                                Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = WtmColors.TextSecondary)
-                            }
+                            CircularCloseButton(
+                                onClick = onClearSession,
+                                contentDescription = "关闭"
+                            )
                         }
 
                         val coveredSummary = remember(session.items) {
@@ -403,7 +419,7 @@ fun PcAdapterScreen(
                                     if (coveredSummary.nonLanguageFileCount > 0 && coveredSummary.languages.isEmpty()) {
                                         StatusPill(
                                             text = "仅通用/非语种文件 (${coveredSummary.nonLanguageFileCount})",
-                                            color = WtmColors.TechYellow
+                                            color = WtmColors.WarningAmber
                                         )
                                     }
                                 }
@@ -431,7 +447,7 @@ fun PcAdapterScreen(
                                     text = "提示：当前勾选结果未覆盖中文 (_zh)；如手游车组语音设为中文，请点击下方「强制映射中文 (_zh)」。",
                                     fontSize = 11.sp,
                                     lineHeight = 16.sp,
-                                    color = WtmColors.TechYellow
+                                    color = WtmColors.WarningAmber
                                 )
                             }
                         }
@@ -489,7 +505,7 @@ fun PcAdapterScreen(
 
                         session.customEventNotice?.let { notice ->
                             val isResolved = session.eventOverrides != null
-                            val tint = if (isResolved) WtmColors.SignalGreen else WtmColors.TechYellow
+                            val tint = if (isResolved) WtmColors.SignalGreen else WtmColors.WarningAmber
                             Surface(
                                 shape = ObsidianShapes.ButtonCompact,
                                 color = tint.copy(alpha = 0.11f),
@@ -585,7 +601,37 @@ fun PcAdapterScreen(
                 }
             }
 
-            items(session.items, key = { it.id }) { item ->
+            if (session.items.size >= 8) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = mappingFilter == 0,
+                            onClick = { mappingFilter = 0 },
+                            shape = ObsidianShapes.Pill,
+                            label = { Text("全部 (${session.items.size})", fontSize = 11.5.sp) }
+                        )
+                        FilterChip(
+                            selected = mappingFilter == 1,
+                            onClick = { mappingFilter = 1 },
+                            shape = ObsidianShapes.Pill,
+                            label = { Text("已启用 ($enabledCount)", fontSize = 11.5.sp) }
+                        )
+                        FilterChip(
+                            selected = mappingFilter == 2,
+                            onClick = { mappingFilter = 2 },
+                            shape = ObsidianShapes.Pill,
+                            label = { Text("未匹配 ($unmatchedCount)", fontSize = 11.5.sp) }
+                        )
+                    }
+                }
+            }
+
+            items(displayedItems, key = { it.id }) { item ->
                 BankMappingCard(
                     item = item,
                     onToggle = { onToggleEnabled(item.id, it) },
@@ -692,31 +738,21 @@ fun PcAdapterScreen(
                 if (item.confidence == MatchConfidence.POOLED_SFX) "" else item.targetRelativePath
             )
         }
-        ModalBottomSheet(
+        NonDraggableBottomSheetDialog(
             onDismissRequest = { editingMappingItem = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.SheetTop
+            heightFraction = 0.84f
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "指定目标手游文件名",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WtmColors.TextPrimary
-                )
-                Text(
-                    text = "源文件：${item.sourceFile.name}",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = WtmColors.ElectricCyan
+                SheetHeader(
+                    title = "指定目标手游文件名",
+                    subtitle = "源文件：${item.sourceFile.name}",
+                    onClose = { editingMappingItem = null }
                 )
                 OutlinedTextField(
                     value = targetText,
@@ -727,19 +763,43 @@ fun PcAdapterScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (session.detectedGameBanks.isNotEmpty()) {
+                    val q = targetText.trim().lowercase()
+                    val sortedGameBanks = remember(session.detectedGameBanks, q) {
+                        if (q.isEmpty()) session.detectedGameBanks
+                        else session.detectedGameBanks.sortedByDescending { it.lowercase().contains(q) }
+                    }
+                    val matchCount = remember(sortedGameBanks, q) {
+                        if (q.isEmpty()) 0 else sortedGameBanks.count { it.lowercase().contains(q) }
+                    }
                     Text(
-                        text = "或直接点选手机目录中的真实 Bank：",
+                        text = if (q.isNotEmpty() && matchCount > 0) {
+                            "或直接点选手机目录中的真实 Bank（已将 $matchCount 个匹配项置顶）："
+                        } else {
+                            "或直接点选手机目录中的真实 Bank："
+                        },
                         fontSize = 12.sp,
                         color = WtmColors.TextSecondary
                     )
                     LazyColumn(
-                        modifier = Modifier.height(200.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(session.detectedGameBanks) { gb ->
+                        items(sortedGameBanks) { gb ->
+                            val isExact = gb == targetText
+                            val isSubMatch = q.isNotEmpty() && gb.lowercase().contains(q)
                             GlassCard(
-                                containerColor = if (gb == targetText) WtmColors.SurfaceHighlight else WtmColors.SurfaceDark,
-                                borderColor = if (gb == targetText) WtmColors.TechYellow.copy(alpha = 0.6f) else WtmColors.BorderSubtle,
+                                containerColor = when {
+                                    isExact -> WtmColors.SurfaceHighlight
+                                    isSubMatch -> WtmColors.ElectricCyan.copy(alpha = 0.08f)
+                                    else -> WtmColors.SurfaceDark
+                                },
+                                borderColor = when {
+                                    isExact -> WtmColors.TechYellow.copy(alpha = 0.6f)
+                                    isSubMatch -> WtmColors.ElectricCyan.copy(alpha = 0.4f)
+                                    else -> WtmColors.BorderSubtle
+                                },
                                 shape = ObsidianShapes.ButtonCompact,
                                 modifier = Modifier.clickable { targetText = gb }
                             ) {
@@ -748,7 +808,7 @@ fun PcAdapterScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
-                                    color = WtmColors.TextPrimary
+                                    color = if (isExact || isSubMatch) WtmColors.TextPrimary else WtmColors.TextSecondary
                                 )
                             }
                         }
@@ -769,42 +829,45 @@ fun PcAdapterScreen(
     if (showBuildSheet) {
         var packName by remember(session.sourceName) { mutableStateOf("${session.sourceName} (手游适配)") }
         var author by remember { mutableStateOf("PC 端游转换") }
-        ModalBottomSheet(
+        NonDraggableBottomSheetDialog(
             onDismissRequest = { showBuildSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.SheetTop
+            heightFraction = 0.78f
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "保存为手游语音包",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WtmColors.TextPrimary
+                SheetHeader(
+                    title = "保存为手游语音包",
+                    onClose = { showBuildSheet = false }
                 )
-                OutlinedTextField(
-                    value = packName,
-                    onValueChange = { packName = it },
-                    label = { Text("语音包名称") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = author,
-                    onValueChange = { author = it },
-                    label = { Text("作者 / 来源备注") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = packName,
+                        onValueChange = { packName = it },
+                        label = { Text("语音包名称") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = author,
+                        onValueChange = { author = it },
+                        label = { Text("作者 / 来源备注") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 ObsidianGradientButton(
                     text = "开始生成并加入首页",
                     onClick = {
@@ -830,7 +893,7 @@ private fun BankMappingCard(
         MatchConfidence.NORMALIZED -> WtmColors.ElectricCyan
         MatchConfidence.LANGUAGE_REMAPPED -> WtmColors.PurpleTag
         MatchConfidence.POOLED_SFX -> WtmColors.ElectricCyan
-        MatchConfidence.UNMATCHED -> WtmColors.TechYellow
+        MatchConfidence.UNMATCHED -> WtmColors.WarningAmber
     }
 
     GlassCard(

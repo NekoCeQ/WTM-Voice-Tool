@@ -71,6 +71,18 @@ import java.io.FileOutputStream
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
+enum class ToastLevel {
+    INFO,
+    SUCCESS,
+    WARNING,
+    ERROR
+}
+
+data class UiToastEvent(
+    val message: String,
+    val level: ToastLevel
+)
+
 enum class AppTab(val label: String) {
     HOME("首页"),
     WORKSHOP("工坊"),
@@ -231,8 +243,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _logPreviewText = MutableStateFlow<String?>(null)
     val logPreviewText: StateFlow<String?> = _logPreviewText.asStateFlow()
 
-    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+    private val _snackbarEvents = MutableSharedFlow<UiToastEvent>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<UiToastEvent> = _snackbarEvents.asSharedFlow()
 
     private val _shareFileEvent = MutableSharedFlow<Pair<File, String>>(extraBufferCapacity = 4)
     val shareFileEvent: SharedFlow<Pair<File, String>> = _shareFileEvent.asSharedFlow()
@@ -244,7 +256,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshLogStats()
             refreshStudioDraftSummary()
             if (repository.hasPendingInstalledFiles() && !hotSwapStatus.value.isRunning) {
-                toast("检测到上次尚有未还原的语音包修改文件，如进游戏校验异常请先点「还原原版」")
+                toast(
+                    "检测到上次尚有未还原的语音包修改文件，如进游戏校验异常请先点「还原原版」",
+                    ToastLevel.WARNING
+                )
             }
         }
         if (configStore.current.autoCheckUpdates) {
@@ -395,9 +410,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun toast(msg: String) {
+    private fun toast(msg: String, level: ToastLevel? = null) {
+        val resolved = level ?: inferToastLevel(msg)
         AppLogger.i("UI", msg)
-        _snackbarEvents.tryEmit(msg)
+        _snackbarEvents.tryEmit(UiToastEvent(message = msg, level = resolved))
+    }
+
+    private fun inferToastLevel(msg: String): ToastLevel {
+        val normalized = msg.replace(Regex("\\b0\\s*个?失败"), "")
+        return when {
+            normalized.contains("失败") || normalized.contains("错误") ||
+                normalized.contains("异常") || normalized.contains("无法") ||
+                normalized.contains("未通过") || normalized.contains("不存在") ||
+                normalized.contains("已禁止") -> ToastLevel.ERROR
+            normalized.contains("检测到上次尚有未还原") || normalized.contains("未完成") ||
+                normalized.contains("正在进行") || normalized.contains("请至少") ||
+                normalized.contains("请选择") || normalized.contains("必须保持") ||
+                normalized.contains("不支持") || normalized.contains("不包含") -> ToastLevel.WARNING
+            normalized.contains("已自动转入") || normalized.contains("已自动载入") ||
+                normalized.contains("已丢弃") || normalized.contains("已停止") ||
+                normalized.contains("正在终止") || normalized.contains("已关闭") -> ToastLevel.INFO
+            normalized.startsWith("已") || normalized.contains("成功") ||
+                normalized.contains("完成") || normalized.contains("已导入") ||
+                normalized.contains("已获取") || normalized.contains("已保存") ||
+                normalized.contains("已生成") || normalized.contains("已应用") ||
+                normalized.contains("已恢复") -> ToastLevel.SUCCESS
+            else -> ToastLevel.INFO
+        }
     }
 
     // ==================== Storage & Permissions ====================

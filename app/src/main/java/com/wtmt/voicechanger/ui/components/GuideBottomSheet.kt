@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -24,14 +22,11 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +53,6 @@ private data class GuideFaqSpec(
     val answer: String
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickGuideBottomSheet(
     onDismiss: () -> Unit,
@@ -125,49 +119,29 @@ fun QuickGuideBottomSheet(
         )
     }
 
-    ModalBottomSheet(
+    NonDraggableBottomSheetDialog(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = WtmColors.SurfaceElevated,
-        shape = ObsidianShapes.SheetTop
+        heightFraction = 0.84f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 22.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.HelpOutline,
-                    contentDescription = null,
-                    tint = WtmColors.TechYellow,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column {
-                    Text(
-                        text = "新手完整指引与常见问题",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
-                    Text(
-                        text = "5 步掌握防校验大厅热替换流程",
-                        fontSize = 12.sp,
-                        color = WtmColors.TextSecondary
-                    )
-                }
-            }
+            SheetHeader(
+                title = "新手完整指引与常见问题",
+                subtitle = "5 步掌握防校验大厅热替换流程",
+                icon = Icons.Rounded.HelpOutline,
+                iconTint = WtmColors.TechYellow,
+                onClose = onDismiss
+            )
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 480.dp)
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -176,8 +150,8 @@ fun QuickGuideBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(ObsidianShapes.CardMedium)
-                        .background(WtmColors.TechYellow.copy(alpha = 0.12f))
-                        .border(0.75.dp, WtmColors.TechYellow.copy(alpha = 0.42f), ObsidianShapes.CardMedium)
+                        .background(WtmColors.WarningAmber.copy(alpha = 0.12f))
+                        .border(0.75.dp, WtmColors.WarningAmber.copy(alpha = 0.42f), ObsidianShapes.CardMedium)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.Top
@@ -185,7 +159,7 @@ fun QuickGuideBottomSheet(
                     Icon(
                         imageVector = Icons.Rounded.Warning,
                         contentDescription = null,
-                        tint = WtmColors.TechYellow,
+                        tint = WtmColors.WarningAmber,
                         modifier = Modifier.size(17.dp)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

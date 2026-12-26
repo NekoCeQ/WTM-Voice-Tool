@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -133,6 +134,7 @@ import com.wtmt.voicechanger.ui.components.PackCategoryIndicatorRow
 import com.wtmt.voicechanger.ui.components.PulsingStatusDot
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.SheetActionRow
+import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
@@ -200,15 +202,27 @@ fun PacksScreen(
     var corruptedLaunchGuardPack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
     var confirmDismissHeroFlowTip by remember { mutableStateOf(false) }
     var packSearchQuery by remember { mutableStateOf("") }
+    var packCategoryFilter by remember { mutableStateOf(0) } // 0=全部 1=车组语音 2=炮声音效
     var integrityBannerDismissedSession by remember { mutableStateOf(false) }
 
-    val filteredPacks = remember(packs, packSearchQuery) {
+    val filteredPacks = remember(packs, packSearchQuery, packCategoryFilter) {
         val q = packSearchQuery.trim().lowercase()
-        if (q.isEmpty() || packs.size < 5) packs
-        else packs.filter {
-            it.name.lowercase().contains(q) ||
-                it.author.lowercase().contains(q) ||
-                it.description.lowercase().contains(q)
+        packs.filter { pack ->
+            val matchCat = if (packs.size < 4) {
+                true
+            } else {
+                val isCannonOnly = PackContentDetector.isCannonOnlyPack(pack)
+                when (packCategoryFilter) {
+                    1 -> !isCannonOnly
+                    2 -> isCannonOnly
+                    else -> true
+                }
+            }
+            val matchQuery = q.isEmpty() || packs.size < 5 ||
+                pack.name.lowercase().contains(q) ||
+                pack.author.lowercase().contains(q) ||
+                pack.description.lowercase().contains(q)
+            matchCat && matchQuery
         }
     }
 
@@ -449,7 +463,11 @@ fun PacksScreen(
         // 3. Voice Packs Section Header
         item {
             SectionHeader(
-                title = "我的语音包 (${packs.size})",
+                title = if ((packs.size >= 4 && packCategoryFilter != 0) || (packs.size >= 5 && packSearchQuery.isNotBlank())) {
+                    "我的语音包 (${filteredPacks.size}/${packs.size})"
+                } else {
+                    "我的语音包 (${packs.size})"
+                },
                 subtitle = "轻点选中启动，音效包可与普通语音包同时叠加",
                 trailing = {
                     Row(
@@ -484,6 +502,37 @@ fun PacksScreen(
                 EmptyLibraryCard(onOpenImport = { showImportSheet = true })
             }
         } else {
+            if (packs.size >= 4) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = packCategoryFilter == 0,
+                            onClick = { packCategoryFilter = 0 },
+                            shape = ObsidianShapes.Pill,
+                            label = { Text("全部 (${packs.size})", fontSize = 11.5.sp) }
+                        )
+                        val cannonOnlyCount = packs.count { PackContentDetector.isCannonOnlyPack(it) }
+                        FilterChip(
+                            selected = packCategoryFilter == 1,
+                            onClick = { packCategoryFilter = 1 },
+                            shape = ObsidianShapes.Pill,
+                            label = { Text("车组语音 (${packs.size - cannonOnlyCount})", fontSize = 11.5.sp) }
+                        )
+                        FilterChip(
+                            selected = packCategoryFilter == 2,
+                            onClick = { packCategoryFilter = 2 },
+                            shape = ObsidianShapes.Pill,
+                            label = { Text("炮声音效 ($cannonOnlyCount)", fontSize = 11.5.sp) }
+                        )
+                    }
+                }
+            }
+
             if (packs.size >= 5) {
                 item {
                     OutlinedTextField(
@@ -509,7 +558,11 @@ fun PacksScreen(
                 item {
                     GlassCard {
                         Text(
-                            text = "未找到匹配「$packSearchQuery」的语音包。",
+                            text = if (packSearchQuery.isNotBlank()) {
+                                "未找到匹配「$packSearchQuery」的语音包。"
+                            } else {
+                                "当前分类下暂无语音包，可切换「全部」查看。"
+                            },
                             modifier = Modifier.padding(18.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary
@@ -725,97 +778,84 @@ fun PacksScreen(
     // 3.5 First-Time Safe Launch In-Lobby Replace Guide Sheet (shown once)
     firstLaunchGuidePack?.let { (targetPacks, launchGame) ->
         val combinedTargetName = targetPacks.joinToString(" + ") { it.name }
-        ModalBottomSheet(
+        NonDraggableBottomSheetDialog(
             onDismissRequest = { firstLaunchGuidePack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.SheetTop
+            heightFraction = 0.82f
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RocketLaunch,
-                        contentDescription = null,
-                        tint = WtmColors.TechYellow,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "首次启动必看：大厅替换步骤",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = WtmColors.TextPrimary
-                        )
-                        Text(
-                            text = "本次提示仅展示一次，以后点击启动将直接执行",
-                            fontSize = 11.5.sp,
-                            color = WtmColors.TextSecondary
-                        )
-                    }
-                }
+                SheetHeader(
+                    title = "首次启动必看：大厅替换步骤",
+                    subtitle = "本次提示仅展示一次，以后点击启动将直接执行",
+                    icon = Icons.Rounded.RocketLaunch,
+                    iconTint = WtmColors.TechYellow,
+                    onClose = { firstLaunchGuidePack = null }
+                )
 
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(ObsidianShapes.CardMedium)
-                        .background(WtmColors.AlertCrimson.copy(alpha = 0.11f))
-                        .border(0.75.dp, WtmColors.AlertCrimson.copy(alpha = 0.38f), ObsidianShapes.CardMedium)
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "重要：点击启动后游戏会以「原版语音」进入，以通过开屏文件校验。加载界面时请不要点悬浮窗，务必等进入主大厅（看到车库界面）后再点！",
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = WtmColors.AlertCrimson
-                    )
-                }
-
-                GlassCard(
-                    containerColor = WtmColors.SurfaceDark,
-                    shape = ObsidianShapes.CardMedium
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.CardMedium)
+                            .background(WtmColors.AlertCrimson.copy(alpha = 0.11f))
+                            .border(0.75.dp, WtmColors.AlertCrimson.copy(alpha = 0.38f), ObsidianShapes.CardMedium)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        FirstLaunchStepLine(
-                            step = "1",
-                            title = if (launchGame) "等待进入游戏主大厅" else "切回已打开的游戏主大厅",
-                            detail = "游戏启动过完加载条、看到车库 / 战斗按钮界面后，再进行下一步。"
-                        )
-                        HorizontalDivider(color = WtmColors.BorderSubtle)
-                        FirstLaunchStepLine(
-                            step = "2",
-                            title = "轻点边缘悬浮窗「替换语音」",
-                            detail = "悬浮按钮贴在屏幕左/右边缘（可自由拖动）；若未开悬浮窗，可下拉通知栏点击「立即替换语音」。"
-                        )
-                        HorizontalDivider(color = WtmColors.BorderSubtle)
-                        FirstLaunchStepLine(
-                            step = "3",
-                            title = "看到变绿「替换成功」即可开玩",
-                            detail = "按钮变绿并在 2 秒后自动隐藏，直接进局即可听到「$combinedTargetName」；退出游戏后会自动还原原版。"
+                        Text(
+                            text = "重要：点击启动后游戏会以「原版语音」进入，以通过开屏文件校验。加载界面时请不要点悬浮窗，务必等进入主大厅（看到车库界面）后再点！",
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = WtmColors.AlertCrimson
                         )
                     }
-                }
 
-                Text(
-                    text = "游戏内设置提示：语音包覆盖了哪个语言，就在游戏设置中把成员组国籍改为对应语言（如德语 _de 选德语成员组），声音选「默认男声 1」。",
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.5.sp,
-                    color = WtmColors.TextSecondary
-                )
+                    GlassCard(
+                        containerColor = WtmColors.SurfaceDark,
+                        shape = ObsidianShapes.CardMedium
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FirstLaunchStepLine(
+                                step = "1",
+                                title = if (launchGame) "等待进入游戏主大厅" else "切回已打开的游戏主大厅",
+                                detail = "游戏启动过完加载条、看到车库 / 战斗按钮界面后，再进行下一步。"
+                            )
+                            HorizontalDivider(color = WtmColors.BorderSubtle)
+                            FirstLaunchStepLine(
+                                step = "2",
+                                title = "轻点边缘悬浮窗「替换语音」",
+                                detail = "悬浮按钮贴在屏幕左/右边缘（可自由拖动）；若未开悬浮窗，可下拉通知栏点击「立即替换语音」。"
+                            )
+                            HorizontalDivider(color = WtmColors.BorderSubtle)
+                            FirstLaunchStepLine(
+                                step = "3",
+                                title = "看到变绿「替换成功」即可开玩",
+                                detail = "按钮变绿并在 2 秒后自动隐藏，直接进局即可听到「$combinedTargetName」；退出游戏后会自动还原原版。"
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "游戏内设置提示：语音包覆盖了哪个语言，就在游戏设置中把成员组国籍改为对应语言（如德语 _de 选德语成员组），声音选「默认男声 1」。",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.5.sp,
+                        color = WtmColors.TextSecondary
+                    )
+                }
 
                 ObsidianGradientButton(
                     text = if (launchGame) "我明白了，立即启动游戏" else "我明白了，挂起悬浮按钮",
@@ -840,166 +880,164 @@ fun PacksScreen(
             PackContentDetector.detectFromPackFiles(pack.files)
         }
         val menuNeedsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
-        val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
+        val amberColor = WtmColors.WarningAmber
 
-        ModalBottomSheet(
+        NonDraggableBottomSheetDialog(
             onDismissRequest = { menuPack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.SheetTop
+            heightFraction = 0.82f
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp)
-                    .padding(bottom = 20.dp),
+                    .padding(horizontal = 14.dp, vertical = 16.dp)
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                    Text(
-                        text = pack.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
-                    Text(
-                        text = buildString {
+                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                    SheetHeader(
+                        title = pack.name,
+                        subtitle = buildString {
                             append("${pack.files.size} 个文件 · ${formatFileSize(pack.totalSize)} · ${pack.sourceType.label}")
                             if (menuLangBadge != null) append(" · 覆盖 $menuLangBadge")
                         },
-                        fontSize = 12.sp,
-                        color = WtmColors.TextSecondary
+                        onClose = { menuPack = null }
                     )
                     Spacer(Modifier.height(6.dp))
                     PackCategoryIndicatorRow(categories = menuCategories)
                 }
-                if (menuNeedsReAdapt) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                            .clip(ObsidianShapes.CardMedium)
-                            .background(amberColor.copy(alpha = 0.12f))
-                            .border(0.75.dp, amberColor.copy(alpha = 0.45f), ObsidianShapes.CardMedium)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                HorizontalDivider(color = WtmColors.BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (menuNeedsReAdapt) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .clip(ObsidianShapes.CardMedium)
+                                .background(amberColor.copy(alpha = 0.12f))
+                                .border(0.75.dp, amberColor.copy(alpha = 0.45f), ObsidianShapes.CardMedium)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = amberColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "由旧版适配引擎生成 · 建议重新适配",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = amberColor
-                            )
-                        }
-                        Text(
-                            text = "新版已修复部分端游语音包无声与事件映射兼容性问题" +
-                                (if (pack.builtByAppVersion.isNotBlank()) "（此包生成于 v${pack.builtByAppVersion}）" else "") +
-                                "。若游戏内出现无声或异常，建议用端游原包重新适配一次；若正常使用可忽略。",
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.5.sp,
-                            color = WtmColors.TextSecondary
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    menuPack = null
-                                    onDismissPackReAdapt(pack.id)
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = amberColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Text(
-                                    text = "此包正常，忽略提醒",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = "由旧版适配引擎生成 · 建议重新适配",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
                                     color = amberColor
                                 )
                             }
+                            Text(
+                                text = "新版已修复部分端游语音包无声与事件映射兼容性问题" +
+                                    (if (pack.builtByAppVersion.isNotBlank()) "（此包生成于 v${pack.builtByAppVersion}）" else "") +
+                                    "。若游戏内出现无声或异常，建议用端游原包重新适配一次；若正常使用可忽略。",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        menuPack = null
+                                        onDismissPackReAdapt(pack.id)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "此包正常，忽略提醒",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = amberColor
+                                    )
+                                }
+                            }
                         }
                     }
+                    SheetActionRow(
+                        icon = Icons.Rounded.Layers,
+                        title = "仅开启边缘悬浮按钮",
+                        subtitle = "游戏已打开时，直接挂起替换按钮",
+                        tint = WtmColors.TechYellow,
+                        onClick = {
+                            menuPack = null
+                            handleLaunchRequest(listOf(pack), false)
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Rounded.PlayArrow,
+                        title = "立即直接写入目录",
+                        subtitle = "仅限已进入游戏主界面后手动替换使用",
+                        tint = WtmColors.SignalGreen,
+                        onClick = {
+                            menuPack = null
+                            confirmDirectApplyPack = pack
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Rounded.VolumeUp,
+                        title = "音量增强 / 智能响度均衡",
+                        subtitle = "放大偏小人声并防破音，可选另存为新包或覆盖当前包",
+                        tint = WtmColors.TechYellow,
+                        onClick = {
+                            menuPack = null
+                            boostingPack = pack
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "查看包含文件 / 送入自制工坊",
+                        subtitle = "预览 Bank 信息或二次编辑语音槽位",
+                        tint = WtmColors.ElectricCyan,
+                        onClick = {
+                            menuPack = null
+                            inspectingPack = pack
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Rounded.Edit,
+                        title = "编辑名称与备注",
+                        tint = WtmColors.TextSecondary,
+                        onClick = {
+                            menuPack = null
+                            editingPack = pack
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Rounded.Share,
+                        title = "导出分享 ZIP",
+                        tint = WtmColors.TextSecondary,
+                        onClick = {
+                            menuPack = null
+                            onExportPack(pack.id)
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Rounded.Delete,
+                        title = "删除语音包",
+                        tint = WtmColors.AlertCrimson,
+                        onClick = {
+                            menuPack = null
+                            deletingPack = pack
+                        }
+                    )
                 }
-                HorizontalDivider(color = WtmColors.BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
-                SheetActionRow(
-                    icon = Icons.Rounded.Layers,
-                    title = "仅开启边缘悬浮按钮",
-                    subtitle = "游戏已打开时，直接挂起替换按钮",
-                    tint = WtmColors.TechYellow,
-                    onClick = {
-                        menuPack = null
-                        handleLaunchRequest(listOf(pack), false)
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.PlayArrow,
-                    title = "立即直接写入目录",
-                    subtitle = "仅限已进入游戏主界面后手动替换使用",
-                    tint = WtmColors.SignalGreen,
-                    onClick = {
-                        menuPack = null
-                        confirmDirectApplyPack = pack
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.VolumeUp,
-                    title = "音量增强 / 智能响度均衡",
-                    subtitle = "放大偏小人声并防破音，可选另存为新包或覆盖当前包",
-                    tint = WtmColors.TechYellow,
-                    onClick = {
-                        menuPack = null
-                        boostingPack = pack
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.Tune,
-                    title = "查看包含文件 / 送入自制工坊",
-                    subtitle = "预览 Bank 信息或二次编辑语音槽位",
-                    tint = WtmColors.ElectricCyan,
-                    onClick = {
-                        menuPack = null
-                        inspectingPack = pack
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.Edit,
-                    title = "编辑名称与备注",
-                    tint = WtmColors.TextSecondary,
-                    onClick = {
-                        menuPack = null
-                        editingPack = pack
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.Share,
-                    title = "导出分享 ZIP",
-                    tint = WtmColors.TextSecondary,
-                    onClick = {
-                        menuPack = null
-                        onExportPack(pack.id)
-                    }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.Delete,
-                    title = "删除语音包",
-                    tint = WtmColors.AlertCrimson,
-                    onClick = {
-                        menuPack = null
-                        deletingPack = pack
-                    }
-                )
             }
         }
     }
@@ -1016,36 +1054,14 @@ fun PacksScreen(
                     .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${pack.name} · 文件清单 (${pack.files.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    )
-                    IconButton(
-                        onClick = { inspectingPack = null },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭",
-                            tint = WtmColors.TextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                SheetHeader(
+                    title = "${pack.name} · 文件清单 (${pack.files.size})",
+                    onClose = { inspectingPack = null }
+                )
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 480.dp),
+                        .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(pack.files, key = { it.relativePath }) { pf ->
@@ -1340,7 +1356,7 @@ private fun LauncherHeroCard(
     val selectedNeedsReAdapt = selectedPacks.any {
         it.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
     }
-    val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
+    val amberColor = WtmColors.WarningAmber
 
     GlassCard(
         borderColor = when {
@@ -1557,7 +1573,7 @@ private fun LauncherHeroCard(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
                                     .clickable(onClick = onRequestDismissFlowTip),
                                 contentAlignment = Alignment.Center
@@ -1756,7 +1772,7 @@ private fun HeroStackedSlotRow(
         }
         Box(
             modifier = Modifier
-                .size(26.dp)
+                .size(40.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onRemove),
             contentAlignment = Alignment.Center
@@ -1799,7 +1815,7 @@ private fun SelectableVoicePackRow(
         PackContentDetector.isCannonOnlyPack(pack)
     }
     val needsReAdapt = pack.needsReAdaptPrompt(PcVoicePackAdapter.CURRENT_ADAPTER_ENGINE_VERSION)
-    val amberColor = if (WtmColors.IsLight) Color(0xFFD97706) else Color(0xFFF59E0B)
+    val amberColor = WtmColors.WarningAmber
     val selectedAccent = if (isCannonOnly) amberColor else WtmColors.TechYellow
     val metaLine = remember(pack.id, pack.sourceType, languageBadge, pack.files.size, pack.totalSize, pack.description) {
         buildList {
@@ -1942,7 +1958,10 @@ private fun EditPackDialog(
         containerColor = WtmColors.SurfaceElevated,
         title = { Text("编辑语音包信息", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, shape = ObsidianShapes.InputField)
                 OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("作者") }, singleLine = true, shape = ObsidianShapes.InputField)
                 OutlinedTextField(value = version, onValueChange = { version = it }, label = { Text("版本") }, singleLine = true, shape = ObsidianShapes.InputField)
@@ -2012,14 +2031,23 @@ private fun VolumeBoostBottomSheet(
             else sortedFiles.map { it.relativePath }.toSet()
         )
     }
-    var customNewName by remember(pack.id, selectedPreset) {
-        mutableStateOf("${pack.name} (${selectedPreset.shortLabel})")
+    var isNameEditedManually by remember(pack.id) { mutableStateOf(false) }
+    var customNewName by remember(pack.id) {
+        mutableStateOf("${pack.name} (${VolumeBoostPreset.AUTO_BALANCE.shortLabel})")
     }
 
     val selectedBytes = remember(sortedFiles, selectedRelPaths) {
         sortedFiles.filter { it.relativePath in selectedRelPaths }.sumOf { it.size }
     }
     val nativeReady = remember { NativeAudioBridge.isAvailable }
+    val selectedVorbisBytes = remember(sortedFiles, selectedRelPaths) {
+        sortedFiles
+            .filter { it.relativePath in selectedRelPaths && it.fmodSummary.contains("Vorbis", ignoreCase = true) }
+            .sumOf { it.size }
+    }
+    val selectedNonVorbisBytes = (selectedBytes - selectedVorbisBytes).coerceAtLeast(0L)
+    val unselectedBytes = (pack.totalSize - selectedBytes).coerceAtLeast(0L)
+    val estimatedOutBytes = unselectedBytes + selectedNonVorbisBytes + selectedVorbisBytes * 3L
 
     NonDraggableBottomSheetDialog(
         onDismissRequest = onDismiss
@@ -2027,312 +2055,285 @@ private fun VolumeBoostBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.VolumeUp,
-                    contentDescription = null,
-                    tint = WtmColors.TechYellow,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "语音包音量增强",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
-                    Text(
-                        text = pack.name,
-                        fontSize = 12.sp,
-                        color = WtmColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (nativeReady) {
-                    StatusPill(text = "原生加速", color = WtmColors.SignalGreen)
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = WtmColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+            SheetHeader(
+                title = "语音包音量增强",
+                subtitle = pack.name,
+                icon = Icons.Rounded.VolumeUp,
+                iconTint = WtmColors.TechYellow,
+                trailing = if (nativeReady) {
+                    { StatusPill(text = "原生加速", color = WtmColors.SignalGreen) }
+                } else null,
+                onClose = onDismiss
+            )
 
             HorizontalDivider(color = WtmColors.BorderSubtle)
 
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "选择增强档位",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = WtmColors.TextPrimary
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    presets.forEach { preset ->
-                        FilterChip(
-                            selected = selectedPreset == preset,
-                            onClick = { selectedPreset = preset },
-                            shape = ObsidianShapes.Pill,
-                            label = {
-                                Text(
-                                    text = if (preset == VolumeBoostPreset.AUTO_BALANCE) "智能均衡 (推荐)" else preset.shortLabel,
-                                    fontSize = 12.sp
-                                )
-                            }
+                item(key = "preset_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "选择增强档位",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TextPrimary
                         )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(ObsidianShapes.ButtonCompact)
-                        .background(WtmColors.BgDark)
-                        .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                ) {
-                    Text(
-                        text = selectedPreset.description,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.5.sp,
-                        color = WtmColors.TextSecondary
-                    )
-                }
-            }
-
-            // Per-file selector with game sound/ folder existence badges
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "选择增强文件 (${selectedRelPaths.size}/${sortedFiles.size} · ${formatFileSize(selectedBytes)})",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = WtmColors.TextPrimary
-                    )
-                    if (installedSoundPaths.isNotEmpty() && inSoundFiles.isNotEmpty()) {
-                        StatusPill(
-                            text = "sound 已有 ${inSoundFiles.size} 个",
-                            color = WtmColors.SignalGreen
-                        )
-                    }
-                }
-
-                if (sortedFiles.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (inSoundFiles.isNotEmpty() && inSoundFiles.size < sortedFiles.size) {
-                            FilterChip(
-                                selected = selectedRelPaths == inSoundFiles,
-                                onClick = { selectedRelPaths = inSoundFiles },
-                                shape = ObsidianShapes.Pill,
-                                label = { Text("仅选 sound 已有 (${inSoundFiles.size})", fontSize = 11.5.sp) }
-                            )
-                        }
-                        if (zhFiles.isNotEmpty() && zhFiles.size < sortedFiles.size) {
-                            FilterChip(
-                                selected = selectedRelPaths == zhFiles,
-                                onClick = { selectedRelPaths = zhFiles },
-                                shape = ObsidianShapes.Pill,
-                                label = { Text("仅选中文 (_zh)", fontSize = 11.5.sp) }
-                            )
-                        }
-                        val allSet = sortedFiles.map { it.relativePath }.toSet()
-                        FilterChip(
-                            selected = selectedRelPaths.size == sortedFiles.size,
-                            onClick = {
-                                selectedRelPaths = if (selectedRelPaths.size == sortedFiles.size) emptySet() else allSet
-                            },
-                            shape = ObsidianShapes.Pill,
-                            label = {
-                                Text(
-                                    text = if (selectedRelPaths.size == sortedFiles.size) "取消全选" else "全选 (${sortedFiles.size})",
-                                    fontSize = 11.5.sp
-                                )
-                            }
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 188.dp)
-                        .clip(ObsidianShapes.ButtonCompact)
-                        .background(WtmColors.BgDark)
-                        .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp)
-                ) {
-                    sortedFiles.forEachIndexed { idx, pf ->
-                        val checked = pf.relativePath in selectedRelPaths
-                        val existsInSound = isFileInSoundDir(pf)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    selectedRelPaths = if (checked) {
-                                        selectedRelPaths - pf.relativePath
-                                    } else {
-                                        selectedRelPaths + pf.relativePath
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (checked) WtmColors.TechYellow else WtmColors.TextMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = pf.relativePath.substringAfterLast('/'),
-                                    fontSize = 12.sp,
-                                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (checked) WtmColors.TextPrimary else WtmColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            presets.forEach { preset ->
+                                FilterChip(
+                                    selected = selectedPreset == preset,
+                                    onClick = {
+                                        selectedPreset = preset
+                                        if (!isNameEditedManually) {
+                                            customNewName = "${pack.name} (${preset.shortLabel})"
+                                        }
+                                    },
+                                    shape = ObsidianShapes.Pill,
+                                    label = {
+                                        Text(
+                                            text = if (preset == VolumeBoostPreset.AUTO_BALANCE) "智能均衡 (推荐)" else preset.shortLabel,
+                                            fontSize = 12.sp
+                                        )
+                                    }
                                 )
-                                Text(
-                                    text = formatFileSize(pf.size),
-                                    fontSize = 10.5.sp,
-                                    color = WtmColors.TextMuted
-                                )
-                            }
-                            when {
-                                existsInSound -> StatusPill(text = "已在 sound 目录", color = WtmColors.SignalGreen)
-                                installedSoundPaths.isNotEmpty() -> StatusPill(text = "sound 无此文件", color = WtmColors.TextMuted)
-                                else -> StatusPill(text = "未扫描目录", color = WtmColors.TextMuted)
                             }
                         }
-                        if (idx < sortedFiles.lastIndex) {
-                            HorizontalDivider(
-                                color = WtmColors.BorderSubtle,
-                                modifier = Modifier.padding(horizontal = 10.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(ObsidianShapes.ButtonCompact)
+                                .background(WtmColors.BgDark)
+                                .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = selectedPreset.description,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.5.sp,
+                                color = WtmColors.TextSecondary
                             )
                         }
                     }
                 }
 
-                Text(
-                    text = when {
-                        installedSoundPaths.isEmpty() ->
-                            "提示：尚未读取游戏 sound 目录；授权权限后将自动标注 sound 文件夹已有的 .bank 文件。未勾选文件将原样保留。"
-                        inSoundFiles.isNotEmpty() ->
-                            "提示：绿色标注为手机游戏 sound 文件夹已有文件（已优先默认勾选），只处理需要的文件可大幅缩短耗时；未勾选文件将原样保留。"
-                        else ->
-                            "提示：当前游戏 sound 文件夹未发现同名文件，请手动勾选需要增强的 .bank 文件；未勾选文件将原样保留。"
-                    },
-                    fontSize = 10.5.sp,
-                    lineHeight = 15.sp,
-                    color = WtmColors.TextMuted
-                )
-            }
+                item(key = "file_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "选择增强文件 (${selectedRelPaths.size}/${sortedFiles.size} · ${formatFileSize(selectedBytes)})",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                            )
+                            if (installedSoundPaths.isNotEmpty() && inSoundFiles.isNotEmpty()) {
+                                StatusPill(
+                                    text = "sound 已有 ${inSoundFiles.size} 个",
+                                    color = WtmColors.SignalGreen
+                                )
+                            }
+                        }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "保存方式",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = WtmColors.TextPrimary
-                )
-                SaveModeOptionRow(
-                    selected = !overwriteExisting,
-                    title = "另存为新语音包（推荐）",
-                    subtitle = "保留原始语音包，生成一份增强后的新包方便对比试听",
-                    onClick = { overwriteExisting = false }
-                )
-                SaveModeOptionRow(
-                    selected = overwriteExisting,
-                    title = "直接覆盖当前语音包",
-                    subtitle = "原地替换当前语音包内的音频文件，节省存储空间",
-                    onClick = { overwriteExisting = true }
-                )
-            }
+                        if (sortedFiles.size > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (inSoundFiles.isNotEmpty() && inSoundFiles.size < sortedFiles.size) {
+                                    FilterChip(
+                                        selected = selectedRelPaths == inSoundFiles,
+                                        onClick = { selectedRelPaths = inSoundFiles },
+                                        shape = ObsidianShapes.Pill,
+                                        label = { Text("仅选 sound 已有 (${inSoundFiles.size})", fontSize = 11.5.sp) }
+                                    )
+                                }
+                                if (zhFiles.isNotEmpty() && zhFiles.size < sortedFiles.size) {
+                                    FilterChip(
+                                        selected = selectedRelPaths == zhFiles,
+                                        onClick = { selectedRelPaths = zhFiles },
+                                        shape = ObsidianShapes.Pill,
+                                        label = { Text("仅选中文 (_zh)", fontSize = 11.5.sp) }
+                                    )
+                                }
+                                val allSet = sortedFiles.map { it.relativePath }.toSet()
+                                FilterChip(
+                                    selected = selectedRelPaths.size == sortedFiles.size,
+                                    onClick = {
+                                        selectedRelPaths = if (selectedRelPaths.size == sortedFiles.size) emptySet() else allSet
+                                    },
+                                    shape = ObsidianShapes.Pill,
+                                    label = {
+                                        Text(
+                                            text = if (selectedRelPaths.size == sortedFiles.size) "取消全选" else "全选 (${sortedFiles.size})",
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
 
-            AnimatedVisibility(visible = !overwriteExisting) {
-                OutlinedTextField(
-                    value = customNewName,
-                    onValueChange = { customNewName = it },
-                    label = { Text("新语音包名称") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+                itemsIndexed(sortedFiles, key = { _, pf -> pf.relativePath }) { _, pf ->
+                    val checked = pf.relativePath in selectedRelPaths
+                    val existsInSound = isFileInSoundDir(pf)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .background(WtmColors.BgDark)
+                            .border(
+                                width = 0.75.dp,
+                                color = if (checked) WtmColors.TechYellow.copy(alpha = 0.42f) else WtmColors.BorderSubtle,
+                                shape = ObsidianShapes.ButtonCompact
+                            )
+                            .clickable {
+                                selectedRelPaths = if (checked) {
+                                    selectedRelPaths - pf.relativePath
+                                } else {
+                                    selectedRelPaths + pf.relativePath
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            contentDescription = null,
+                            tint = if (checked) WtmColors.TechYellow else WtmColors.TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = pf.relativePath.substringAfterLast('/'),
+                                fontSize = 12.sp,
+                                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (checked) WtmColors.TextPrimary else WtmColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = formatFileSize(pf.size),
+                                fontSize = 10.5.sp,
+                                color = WtmColors.TextMuted
+                            )
+                        }
+                        when {
+                            existsInSound -> StatusPill(text = "已在 sound 目录", color = WtmColors.SignalGreen)
+                            installedSoundPaths.isNotEmpty() -> StatusPill(text = "sound 无此文件", color = WtmColors.TextMuted)
+                            else -> StatusPill(text = "未扫描目录", color = WtmColors.TextMuted)
+                        }
+                    }
+                }
 
-            val selectedVorbisBytes = remember(sortedFiles, selectedRelPaths) {
-                sortedFiles
-                    .filter { it.relativePath in selectedRelPaths && it.fmodSummary.contains("Vorbis", ignoreCase = true) }
-                    .sumOf { it.size }
-            }
-            val selectedNonVorbisBytes = (selectedBytes - selectedVorbisBytes).coerceAtLeast(0L)
-            val unselectedBytes = (pack.totalSize - selectedBytes).coerceAtLeast(0L)
-            val estimatedOutBytes = unselectedBytes + selectedNonVorbisBytes + selectedVorbisBytes * 3L
-
-            if (selectedVorbisBytes > 0L) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(ObsidianShapes.ButtonCompact)
-                        .background(WtmColors.BgDark)
-                        .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
-                        .padding(horizontal = 11.dp, vertical = 8.dp)
-                ) {
+                item(key = "file_hint") {
                     Text(
-                        text = "体积提示：勾选文件含 Vorbis 高压缩音频，增强后转为 FADPCM 编码体积约增至 3 倍（预计总包约 ${formatFileSize(estimatedOutBytes)}），建议仅勾选手游 sound 目录已有文件。",
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = WtmColors.TextSecondary
+                        text = when {
+                            installedSoundPaths.isEmpty() ->
+                                "提示：尚未读取游戏 sound 目录；授权权限后将自动标注 sound 文件夹已有的 .bank 文件。未勾选文件将原样保留。"
+                            inSoundFiles.isNotEmpty() ->
+                                "提示：绿色标注为手机游戏 sound 文件夹已有文件（已优先默认勾选），只处理需要的文件可大幅缩短耗时；未勾选文件将原样保留。"
+                            else ->
+                                "提示：当前游戏 sound 文件夹未发现同名文件，请手动勾选需要增强的 .bank 文件；未勾选文件将原样保留。"
+                        },
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp,
+                        color = WtmColors.TextMuted
                     )
                 }
-            }
 
-                Text(
-                    text = if (nativeReady) {
-                        "引擎：原生 C/C++ 多核音频加速已启用，重编码为手游原生 FADPCM 并自带软限幅防破音。"
-                    } else {
-                        "说明：将使用多核并行解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音。"
-                    },
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    color = WtmColors.TextMuted
-                )
+                item(key = "save_mode") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "保存方式",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TextPrimary
+                        )
+                        SaveModeOptionRow(
+                            selected = !overwriteExisting,
+                            title = "另存为新语音包（推荐）",
+                            subtitle = "保留原始语音包，生成一份增强后的新包方便对比试听",
+                            onClick = { overwriteExisting = false }
+                        )
+                        SaveModeOptionRow(
+                            selected = overwriteExisting,
+                            title = "直接覆盖当前语音包",
+                            subtitle = "原地替换当前语音包内的音频文件，节省存储空间",
+                            onClick = { overwriteExisting = true }
+                        )
+                    }
+                }
+
+                if (!overwriteExisting) {
+                    item(key = "new_name_input") {
+                        OutlinedTextField(
+                            value = customNewName,
+                            onValueChange = {
+                                isNameEditedManually = true
+                                customNewName = it
+                            },
+                            label = { Text("新语音包名称") },
+                            singleLine = true,
+                            shape = ObsidianShapes.InputField,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (selectedVorbisBytes > 0L) {
+                    item(key = "vorbis_size_hint") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(ObsidianShapes.ButtonCompact)
+                                .background(WtmColors.BgDark)
+                                .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
+                                .padding(horizontal = 11.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "体积提示：勾选文件含 Vorbis 高压缩音频，增强后转为 FADPCM 编码体积约增至 3 倍（预计总包约 ${formatFileSize(estimatedOutBytes)}），建议仅勾选手游 sound 目录已有文件。",
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+
+                item(key = "engine_note") {
+                    Text(
+                        text = if (nativeReady) {
+                            "引擎：原生 C/C++ 多核音频加速已启用，重编码为手游原生 FADPCM 并自带软限幅防破音。"
+                        } else {
+                            "说明：将使用多核并行解码并重编码为手游原生 FADPCM 格式，内建软限幅器防止爆音。"
+                        },
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = WtmColors.TextMuted
+                    )
+                }
             }
 
             HorizontalDivider(color = WtmColors.BorderSubtle)
@@ -2598,13 +2599,41 @@ private fun QuickStartChecklistCard(
                         onClick = onOpenImport
                     )
                     HorizontalDivider(color = WtmColors.BorderSubtle)
-                    ChecklistStepRow(
-                        title = "4. 启动进入游戏主大厅再点悬浮窗替换",
-                        subtitle = "配完前三步后点上方「安全启动」→ 等进入车库主大厅 → 点边缘「替换语音」变绿即生效",
-                        done = false,
-                        actionText = "看指引",
-                        onClick = onOpenGuide
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .background(WtmColors.SignalGreen.copy(alpha = 0.08f))
+                            .border(0.75.dp, WtmColors.SignalGreen.copy(alpha = 0.28f), ObsidianShapes.ButtonCompact)
+                            .clickable(onClick = onOpenGuide)
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "开始使用：进大厅再点悬浮窗替换",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.SignalGreen
+                            )
+                            Text(
+                                text = "配完上面 3 项后点「安全启动」→ 等进入车库主大厅 → 点边缘「替换语音」变绿即生效",
+                                fontSize = 11.sp,
+                                lineHeight = 15.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                        Text(
+                            text = "看指引",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.SignalGreen
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,

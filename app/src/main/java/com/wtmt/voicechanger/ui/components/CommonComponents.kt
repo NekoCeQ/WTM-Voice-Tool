@@ -38,14 +38,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -75,8 +80,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.wtmt.voicechanger.ui.BusyTask
+import com.wtmt.voicechanger.ui.ToastLevel
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import com.wtmt.voicechanger.ui.theme.WtmSpacing
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -639,18 +646,26 @@ fun SheetActionRow(
     }
 }
 
+class LeveledSnackbarVisuals(
+    override val message: String,
+    val level: ToastLevel,
+    override val actionLabel: String? = null,
+    override val withDismissAction: Boolean = false,
+    override val duration: SnackbarDuration = SnackbarDuration.Short
+) : SnackbarVisuals
+
 @Composable
 fun ObsidianSnackbar(
     snackbarData: SnackbarData,
     modifier: Modifier = Modifier
 ) {
     val msg = snackbarData.visuals.message
-    val dotColor = when {
-        msg.contains("失败") || msg.contains("错误") || msg.contains("无法") -> WtmColors.AlertCrimson
-        msg.contains("成功") || msg.contains("完成") || msg.contains("已导入") ||
-            msg.contains("已获取") || msg.contains("已保存") || msg.contains("已生成") ||
-            msg.contains("已应用") || msg.contains("已恢复") -> WtmColors.SignalGreen
-        else -> WtmColors.TechYellow
+    val level = (snackbarData.visuals as? LeveledSnackbarVisuals)?.level ?: ToastLevel.INFO
+    val dotColor = when (level) {
+        ToastLevel.ERROR -> WtmColors.AlertCrimson
+        ToastLevel.WARNING -> WtmColors.WarningAmber
+        ToastLevel.SUCCESS -> WtmColors.SignalGreen
+        ToastLevel.INFO -> WtmColors.TechYellow
     }
 
     Surface(
@@ -797,7 +812,7 @@ fun PackCategoryIndicatorRow(
                 PackContentCategory.GROUND -> WtmColors.SignalGreen
                 PackContentCategory.AIR -> WtmColors.ElectricCyan
                 PackContentCategory.NAVAL -> WtmColors.PurpleTag
-                PackContentCategory.CANNON -> if (isLight) Color(0xFFD97706) else Color(0xFFF59E0B)
+                PackContentCategory.CANNON -> WtmColors.WarningAmber
             }
             val bgColor = if (lit) {
                 if (isLight) Color(0x0D0F172A) else Color(0x14FFFFFF)
@@ -912,6 +927,110 @@ fun EmptyStateCard(
 }
 
 @Composable
+fun CircularCloseButton(
+    onClick: () -> Unit,
+    contentDescription: String = "关闭",
+    modifier: Modifier = Modifier
+) {
+    val isLight = WtmColors.IsLight
+    val bgColor = if (isLight) Color.Black.copy(alpha = 0.045f) else Color.White.copy(alpha = 0.06f)
+    val rimBrush = if (isLight) {
+        Brush.verticalGradient(
+            listOf(Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.08f))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f))
+        )
+    }
+    val iconTint = WtmColors.TextPrimary.copy(alpha = if (isLight) 0.78f else 0.80f)
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = false, radius = 20.dp),
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(bgColor)
+                .border(1.dp, rimBrush, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun SheetHeader(
+    title: String,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    iconTint: Color = WtmColors.TechYellow,
+    trailing: (@Composable () -> Unit)? = null,
+    onClose: () -> Unit,
+    closeContentDescription: String = "关闭",
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = WtmColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = WtmColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (trailing != null) {
+            trailing()
+        }
+        CircularCloseButton(
+            onClick = onClose,
+            contentDescription = closeContentDescription
+        )
+    }
+}
+
+@Composable
 fun NonDraggableBottomSheetDialog(
     onDismissRequest: () -> Unit,
     heightFraction: Float = 0.82f,
@@ -937,6 +1056,8 @@ fun NonDraggableBottomSheetDialog(
                 )
                 w.setBackgroundDrawableResource(android.R.color.transparent)
                 w.setDimAmount(0.56f)
+                @Suppress("DEPRECATION")
+                w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
         }
         val dialogNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

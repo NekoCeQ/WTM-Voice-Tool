@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -68,17 +69,14 @@ import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -122,13 +120,16 @@ import com.wtmt.voicechanger.ui.WorkshopSubTab
 import com.wtmt.voicechanger.ui.components.BusyOverlayDialog
 import com.wtmt.voicechanger.ui.components.FirstLaunchDisclaimerDialog
 import com.wtmt.voicechanger.ui.components.GlassCard
+import com.wtmt.voicechanger.ui.components.LeveledSnackbarVisuals
 import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
+import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.ObsidianSnackbar
 import com.wtmt.voicechanger.ui.components.PulsingStatusDot
 import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
+import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.liquidGlassRimBrush
@@ -291,8 +292,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(Unit) {
-                    viewModel.snackbarEvents.collect { msg ->
-                        snackbarHostState.showSnackbar(msg)
+                    viewModel.snackbarEvents.collect { event ->
+                        snackbarHostState.showSnackbar(
+                            LeveledSnackbarVisuals(
+                                message = event.message,
+                                level = event.level
+                            )
+                        )
                     }
                 }
 
@@ -609,6 +615,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
+                                .imePadding()
                                 .padding(
                                     start = 16.dp,
                                     end = 16.dp,
@@ -1109,7 +1116,6 @@ private fun LiquidBottomNavigation(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UpdateAvailableBottomSheet(
     release: AppReleaseInfo,
@@ -1120,50 +1126,36 @@ private fun UpdateAvailableBottomSheet(
     val downloadUrl = release.apkDownloadUrl ?: release.htmlUrl
     val sizeSuffix = if (release.apkSizeBytes > 0L) " (${formatFileSize(release.apkSizeBytes)})" else ""
 
-    ModalBottomSheet(
+    NonDraggableBottomSheetDialog(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = WtmColors.SurfaceElevated,
-        shape = ObsidianShapes.SheetTop
+        heightFraction = 0.78f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "发现新版本",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = WtmColors.TextPrimary
-                    )
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME} -> v${release.versionName}" +
-                            if (release.publishedAt.isNotBlank()) " · ${release.publishedAt}" else "",
-                        fontSize = 12.sp,
-                        color = WtmColors.TextSecondary
-                    )
-                }
-                StatusPill(text = release.tagName, color = WtmColors.TechYellow)
-            }
+            SheetHeader(
+                title = "发现新版本",
+                subtitle = "v${BuildConfig.VERSION_NAME} -> v${release.versionName}" +
+                    if (release.publishedAt.isNotBlank()) " · ${release.publishedAt}" else "",
+                trailing = {
+                    StatusPill(text = release.tagName, color = WtmColors.TechYellow)
+                },
+                onClose = onDismiss
+            )
 
             GlassCard(
                 containerColor = WtmColors.SurfaceDark,
-                shape = ObsidianShapes.CardMedium
+                shape = ObsidianShapes.CardMedium,
+                modifier = Modifier.weight(1f, fill = false)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 220.dp)
+                        .heightIn(min = 100.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)

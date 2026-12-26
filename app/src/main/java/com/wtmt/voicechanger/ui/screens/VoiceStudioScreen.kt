@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,18 +35,15 @@ import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,15 +67,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
+import com.wtmt.voicechanger.ui.components.CircularCloseButton
 import com.wtmt.voicechanger.ui.components.GlassCard
+import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
+import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatDuration
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceStudioScreen(
     studioState: StudioState,
@@ -313,9 +311,10 @@ fun VoiceStudioScreen(
                                         color = WtmColors.TextSecondary
                                     )
                                 }
-                                IconButton(onClick = onCloseBank) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "关闭并保留草稿", tint = WtmColors.TextSecondary)
-                                }
+                                CircularCloseButton(
+                                    onClick = onCloseBank,
+                                    contentDescription = "关闭并保留草稿"
+                                )
                             }
 
                             if (bankInfo.fsb5Blocks.size > 1) {
@@ -544,52 +543,125 @@ fun VoiceStudioScreen(
     }
 
     if (showGameBankSheet) {
-        ModalBottomSheet(
+        var bankSearchQuery by remember { mutableStateOf("") }
+        var bankCategoryFilter by remember { mutableStateOf(0) } // 0=全部 1=车组语音 2=炮声与引擎
+        val filteredGameBanks = remember(gameBankItems, bankSearchQuery, bankCategoryFilter) {
+            val q = bankSearchQuery.trim().lowercase()
+            gameBankItems.filter { item ->
+                val low = item.entry.relativePath.lowercase()
+                val matchCat = when (bankCategoryFilter) {
+                    1 -> low.contains("crew") || low.contains("dialog") || low.contains("radio") || low.contains("voice")
+                    2 -> low.contains("cannon") || low.contains("weapon") || low.contains("gun") ||
+                        low.contains("engine") || low.contains("explosion") || low.contains("sfx") ||
+                        low.contains("tank") || low.contains("aircraft") || low.contains("mobile_base")
+                    else -> true
+                }
+                val matchQuery = q.isEmpty() || low.contains(q)
+                matchCat && matchQuery
+            }
+        }
+        NonDraggableBottomSheetDialog(
             onDismissRequest = { showGameBankSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.SheetTop
+            heightFraction = 0.80f
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "选择游戏原版 Bank (${gameBankItems.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WtmColors.TextPrimary
+                SheetHeader(
+                    title = "选择游戏原版 Bank (${filteredGameBanks.size}/${gameBankItems.size})",
+                    onClose = { showGameBankSheet = false }
                 )
-                LazyColumn(
-                    modifier = Modifier.height(340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(gameBankItems, key = { it.entry.relativePath }) { item ->
-                        GlassCard(
-                            containerColor = WtmColors.SurfaceDark,
-                            shape = ObsidianShapes.CardMedium,
-                            modifier = Modifier.clickable {
-                                showGameBankSheet = false
-                                onOpenGameBank(item.entry)
+                OutlinedTextField(
+                    value = bankSearchQuery,
+                    onValueChange = { bankSearchQuery = it },
+                    placeholder = { Text("搜索文件名或路径...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (bankSearchQuery.isNotEmpty()) {
+                            IconButton(onClick = { bankSearchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "清空搜索")
                             }
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = item.entry.relativePath,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = WtmColors.TextPrimary
-                                )
-                                Text(
-                                    text = "${formatFileSize(item.entry.size)} · ${item.status.label}",
-                                    fontSize = 11.5.sp,
-                                    color = WtmColors.TextSecondary
-                                )
+                        }
+                    },
+                    singleLine = true,
+                    shape = ObsidianShapes.InputField,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = bankCategoryFilter == 0,
+                        onClick = { bankCategoryFilter = 0 },
+                        shape = ObsidianShapes.Pill,
+                        label = { Text("全部", fontSize = 11.5.sp) }
+                    )
+                    FilterChip(
+                        selected = bankCategoryFilter == 1,
+                        onClick = { bankCategoryFilter = 1 },
+                        shape = ObsidianShapes.Pill,
+                        label = { Text("车组语音", fontSize = 11.5.sp) }
+                    )
+                    FilterChip(
+                        selected = bankCategoryFilter == 2,
+                        onClick = { bankCategoryFilter = 2 },
+                        shape = ObsidianShapes.Pill,
+                        label = { Text("炮声与引擎", fontSize = 11.5.sp) }
+                    )
+                }
+                if (filteredGameBanks.isEmpty()) {
+                    GlassCard(
+                        containerColor = WtmColors.SurfaceDark,
+                        shape = ObsidianShapes.CardMedium
+                    ) {
+                        Text(
+                            text = if (bankSearchQuery.isBlank() && bankCategoryFilter == 0) {
+                                "未检测到游戏目录中的 .bank 文件，请先在「设置」完成目录授权。"
+                            } else {
+                                "未找到匹配的 .bank 文件，请尝试清空关键词或切换筛选。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filteredGameBanks, key = { it.entry.relativePath }) { item ->
+                            GlassCard(
+                                containerColor = WtmColors.SurfaceDark,
+                                shape = ObsidianShapes.CardMedium,
+                                modifier = Modifier.clickable {
+                                    showGameBankSheet = false
+                                    onOpenGameBank(item.entry)
+                                }
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = item.entry.relativePath,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WtmColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "${formatFileSize(item.entry.size)} · ${item.status.label}",
+                                        fontSize = 11.5.sp,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
                             }
                         }
                     }
@@ -606,85 +678,88 @@ fun VoiceStudioScreen(
         var targetRel by remember(studioState.targetBankRelativePath) {
             mutableStateOf(studioState.targetBankRelativePath.ifBlank { displayBankName })
         }
-        ModalBottomSheet(
+        NonDraggableBottomSheetDialog(
             onDismissRequest = { showRepackSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = WtmColors.SurfaceElevated,
-            shape = ObsidianShapes.SheetTop
+            heightFraction = 0.84f
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "打包自定义语音包",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = WtmColors.TextPrimary
+                SheetHeader(
+                    title = "打包自定义语音包",
+                    onClose = { showRepackSheet = false }
                 )
-                val editedBlockCount = studioState.replacementsByBlock.count { it.value.isNotEmpty() }
-                Text(
-                    text = buildString {
-                        if (editedBlockCount > 1) {
-                            append("覆盖 $editedBlockCount 个音频块 · ")
-                        } else if (studioState.bankInfo.fsb5Blocks.size > 1 && studioState.volumeBoost.isActive) {
-                            append("覆盖全部兼容音频块 · ")
-                        }
-                        append("输出格式：${studioState.outputMode.label} · 替换 ${studioState.totalReplacedAcrossBlocks} 条语音 · 音量：${studioState.volumeBoost.shortLabel}")
-                        if (studioState.isPreloadedBank) append(" · 原位等长")
-                    },
-                    fontSize = 12.sp,
-                    color = WtmColors.ElectricCyan
-                )
-                if (studioState.isPreloadedBank) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val editedBlockCount = studioState.replacementsByBlock.count { it.value.isNotEmpty() }
                     Text(
-                        text = "提示：若开启音量增强，未替换的非大厅 UI 槽位也会原地应用增益并保持偏移不变；关闭音量增强则未替换槽位原样保留。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = WtmColors.TextSecondary
+                        text = buildString {
+                            if (editedBlockCount > 1) {
+                                append("覆盖 $editedBlockCount 个音频块 · ")
+                            } else if (studioState.bankInfo.fsb5Blocks.size > 1 && studioState.volumeBoost.isActive) {
+                                append("覆盖全部兼容音频块 · ")
+                            }
+                            append("输出格式：${studioState.outputMode.label} · 替换 ${studioState.totalReplacedAcrossBlocks} 条语音 · 音量：${studioState.volumeBoost.shortLabel}")
+                            if (studioState.isPreloadedBank) append(" · 原位等长")
+                        },
+                        fontSize = 12.sp,
+                        color = WtmColors.ElectricCyan
                     )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "全局音量增益（可选，自带软限幅防破音）",
-                        fontSize = 11.5.sp,
-                        color = WtmColors.TextSecondary
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        VolumeBoostPreset.entries.forEach { preset ->
-                            FilterChip(
-                                selected = studioState.volumeBoost == preset,
-                                onClick = { onSetVolumeBoost(preset) },
-                                shape = ObsidianShapes.Pill,
-                                label = { Text(preset.shortLabel, fontSize = 11.5.sp) }
-                            )
+                    if (studioState.isPreloadedBank) {
+                        Text(
+                            text = "提示：若开启音量增强，未替换的非大厅 UI 槽位也会原地应用增益并保持偏移不变；关闭音量增强则未替换槽位原样保留。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "全局音量增益（可选，自带软限幅防破音）",
+                            fontSize = 11.5.sp,
+                            color = WtmColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            VolumeBoostPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = studioState.volumeBoost == preset,
+                                    onClick = { onSetVolumeBoost(preset) },
+                                    shape = ObsidianShapes.Pill,
+                                    label = { Text(preset.shortLabel, fontSize = 11.5.sp) }
+                                )
+                            }
                         }
                     }
+                    OutlinedTextField(
+                        value = packName,
+                        onValueChange = { packName = it },
+                        label = { Text("语音包名称") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = targetRel,
+                        onValueChange = { targetRel = it },
+                        label = { Text("目标 Bank 路径 (位于 files/sound/)") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                OutlinedTextField(
-                    value = packName,
-                    onValueChange = { packName = it },
-                    label = { Text("语音包名称") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = targetRel,
-                    onValueChange = { targetRel = it },
-                    label = { Text("目标 Bank 路径 (位于 files/sound/)") },
-                    singleLine = true,
-                    shape = ObsidianShapes.InputField,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 ObsidianGradientButton(
                     text = "开始打包并存入首页",
                     enabled = studioState.totalReplacedAcrossBlocks > 0 || studioState.volumeBoost.isActive,

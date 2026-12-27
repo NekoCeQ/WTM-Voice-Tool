@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +29,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
@@ -56,14 +60,22 @@ private data class GuideFaqSpec(
 @Composable
 fun QuickGuideBottomSheet(
     onDismiss: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onStartSpotlightGuide: (() -> Unit)? = null
 ) {
+    var selectedSection by remember { mutableIntStateOf(0) }
+    val scrollState = rememberScrollState()
+
+    LaunchedEffect(selectedSection) {
+        scrollState.scrollTo(0)
+    }
+
     val steps = remember {
         listOf(
             GuideStepSpec(
                 number = "1",
                 title = "配置目录读写权限（选一种即可）",
-                description = "前往「设置 → 权限引擎」，按手机情况任选一种：免 Root 推荐「内置无线 ADB（离线保活）」或「Shizuku」；已 Root 直接选「Root」。配置成功后右上角状态胶囊会变绿。"
+                description = "前往「设置 → 权限引擎」，按手机情况任选一种：免 Root 优先推荐「Shizuku」，其次可选「内置无线 ADB（离线保活）」；已 Root 直接选「Root」。配置成功后右上角状态胶囊会变绿。"
             ),
             GuideStepSpec(
                 number = "2",
@@ -72,8 +84,8 @@ fun QuickGuideBottomSheet(
             ),
             GuideStepSpec(
                 number = "3",
-                title = "导入手游语音包或转换 PC 端游包",
-                description = "在首页点击「导入」选择 ZIP / 文件夹 / .bank 文件；若导入的是 PC 端游语音包，系统会自动识别并引导进入「PC 适配」无损移植。外语端游包可在顶部勾选「强制映射中文 (_zh)」让手游中文界面直接发声。"
+                title = "导入手游语音包、PC 适配或自制工坊",
+                description = "在首页点击「导入」选择 ZIP / 文件夹 / .bank 文件；首页支持「1 个车组语音包 + 1 个音效包」双槽叠加生效。PC 端游语音包会自动识别并引导进入「PC 适配」，分拆音效包也会自动聚合移植到手游大 Bank；外语端游包可勾选「强制映射中文 (_zh)」。「自制工坊」还支持试听并替换单条音轨、调节音量。"
             ),
             GuideStepSpec(
                 number = "4",
@@ -115,6 +127,18 @@ fun QuickGuideBottomSheet(
             GuideFaqSpec(
                 question = "悬浮按钮挡住了按键怎么移动或隐藏？",
                 answer = "按住悬浮按钮可拖动到屏幕任意高度，松手自动吸附左/右边缘；长按按钮约 0.8 秒可手动隐藏；不方便用悬浮窗时，也可下拉通知栏点「立即替换语音」。"
+            ),
+            GuideFaqSpec(
+                question = "语音包和音效包可以同时生效吗？",
+                answer = "可以！首页采用双槽叠加机制，可同时勾选 1 个车组语音包 + 1 个音效包。点击安全启动并在大厅热替换时，工具会自动合并两份文件写入，互不覆盖。"
+            ),
+            GuideFaqSpec(
+                question = "为什么有的端游语音包（如 RTCM）提示已剥离音轨名表无法适配？",
+                answer = "部分深度修改的端游包在打包时剥离了 FSB5 音轨名称表并重构了音频路由，工具无法自动对齐手游槽位。如遇兼容问题，请统一在本工具 GitHub 仓库或交流群内反馈，切勿打扰端游语言包原作者。"
+            ),
+            GuideFaqSpec(
+                question = "为什么 mobile_base 等部分 Bank 在自制工坊不能选 PCM16 或会被等长裁剪？",
+                answer = "mobile_base、mobile 等预加载 Bank 在游戏进入大厅前就已经读取并缓存了内部偏移。替换时必须保持原位等长与原编码格式，才能彻底避免大厅点击音效与空战爆音。"
             )
         )
     }
@@ -138,127 +162,163 @@ fun QuickGuideBottomSheet(
                 onClose = onDismiss
             )
 
+            ObsidianSegmentedBar(
+                items = listOf(0, 1),
+                selected = selectedSection,
+                labelOf = { if (it == 0) "上手步骤" else "常见问题" },
+                onSelect = { selectedSection = it }
+            )
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Key Rule Callout Banner
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(ObsidianShapes.CardMedium)
-                        .background(WtmColors.WarningAmber.copy(alpha = 0.12f))
-                        .border(0.75.dp, WtmColors.WarningAmber.copy(alpha = 0.42f), ObsidianShapes.CardMedium)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Warning,
-                        contentDescription = null,
-                        tint = WtmColors.WarningAmber,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "操作步骤：先原版进游戏 → 看到主大厅 → 再点悬浮窗替换",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = WtmColors.TextPrimary
-                        )
-                        Text(
-                            text = "点击「安全启动」并不会立刻替换语音，而是先原版过校验；请务必等进入游戏车库/主大厅后再点击屏幕边缘的「替换语音」按钮。",
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.5.sp,
-                            color = WtmColors.TextSecondary
-                        )
-                    }
-                }
-
-                GlassCard(
-                    containerColor = sheetInnerCardColor(),
-                    shape = ObsidianShapes.CardMedium
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                if (selectedSection == 0) {
+                    // Key Rule Callout Banner
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.CardMedium)
+                            .background(WtmColors.WarningAmber.copy(alpha = 0.12f))
+                            .border(0.75.dp, WtmColors.WarningAmber.copy(alpha = 0.42f), ObsidianShapes.CardMedium)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        steps.forEachIndexed { idx, step ->
-                            val badgeBg = if (step.highlight) WtmColors.SignalGreen.copy(alpha = 0.16f) else WtmColors.SurfaceHighlight
-                            val badgeTextColor = if (step.highlight) WtmColors.SignalGreen else WtmColors.TextSecondary
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.Top
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = WtmColors.WarningAmber,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "操作步骤：先原版进游戏 → 看到主大厅 → 再点悬浮窗替换",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = "点击「安全启动」并不会立刻替换语音，而是先原版过校验；请务必等进入游戏车库/主大厅后再点击屏幕边缘的「替换语音」按钮。",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                    }
+
+                    // Compact 3-step visual flow strip
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf("1. 安全启动", "2. 进主大厅", "3. 点悬浮窗替换").forEachIndexed { idx, label ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(ObsidianShapes.Pill)
+                                    .background(sheetInnerCardColor())
+                                    .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.Pill)
+                                    .padding(horizontal = 6.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(badgeBg)
-                                        .then(
-                                            if (step.highlight) {
-                                                Modifier.border(1.dp, WtmColors.SignalGreen.copy(alpha = 0.48f), CircleShape)
-                                            } else {
-                                                Modifier
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = step.number,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = badgeTextColor
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = step.title,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (step.highlight) WtmColors.SignalGreen else WtmColors.TextPrimary,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (step.highlight) {
-                                            StatusPill(text = "关键步骤", color = WtmColors.SignalGreen)
-                                        }
-                                    }
-                                    Text(
-                                        text = step.description,
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.sp,
-                                        color = WtmColors.TextSecondary
-                                    )
-                                }
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (idx == 2) WtmColors.SignalGreen else WtmColors.TextPrimary,
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center
+                                )
                             }
-                            if (idx < steps.lastIndex) {
-                                HorizontalDivider(color = WtmColors.BorderSubtle)
+                            if (idx < 2) {
+                                Text(
+                                    text = "→",
+                                    fontSize = 12.sp,
+                                    color = WtmColors.TextMuted
+                                )
                             }
                         }
                     }
-                }
 
-                Text(
-                    text = "常见问题与排障",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = WtmColors.TextPrimary,
-                    modifier = Modifier.padding(top = 4.dp, start = 2.dp)
-                )
-
-                faqs.forEach { faq ->
-                    FaqAccordionItem(faq = faq)
+                    GlassCard(
+                        containerColor = sheetInnerCardColor(),
+                        shape = ObsidianShapes.CardMedium
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            steps.forEachIndexed { idx, step ->
+                                val badgeBg = if (step.highlight) WtmColors.SignalGreen.copy(alpha = 0.16f) else WtmColors.SurfaceHighlight
+                                val badgeTextColor = if (step.highlight) WtmColors.SignalGreen else WtmColors.TextSecondary
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(badgeBg)
+                                            .then(
+                                                if (step.highlight) {
+                                                    Modifier.border(1.dp, WtmColors.SignalGreen.copy(alpha = 0.48f), CircleShape)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = step.number,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = badgeTextColor
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = step.title,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (step.highlight) WtmColors.SignalGreen else WtmColors.TextPrimary,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (step.highlight) {
+                                                StatusPill(text = "关键步骤", color = WtmColors.SignalGreen)
+                                            }
+                                        }
+                                        Text(
+                                            text = step.description,
+                                            fontSize = 12.sp,
+                                            lineHeight = 18.sp,
+                                            color = WtmColors.TextSecondary
+                                        )
+                                    }
+                                }
+                                if (idx < steps.lastIndex) {
+                                    HorizontalDivider(color = WtmColors.BorderSubtle)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    faqs.forEach { faq ->
+                        FaqAccordionItem(faq = faq)
+                    }
                 }
             }
 
@@ -267,24 +327,56 @@ fun QuickGuideBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenSettings()
-                    },
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = ObsidianShapes.ButtonCompact
-                ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text("前往权限设置", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                if (onStartSpotlightGuide != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onStartSpotlightGuide()
+                        },
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .height(44.dp),
+                        shape = ObsidianShapes.ButtonCompact,
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Text(
+                            text = "重新播放页面聚焦引导",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    ObsidianGradientButton(
+                        text = "前往设置",
+                        onClick = {
+                            onDismiss()
+                            onOpenSettings()
+                        },
+                        height = 44.dp,
+                        modifier = Modifier.weight(0.75f)
+                    )
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenSettings()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = ObsidianShapes.ButtonCompact
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("前往权限设置", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    ObsidianGradientButton(
+                        text = "我明白了",
+                        onClick = onDismiss,
+                        height = 44.dp,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                ObsidianGradientButton(
-                    text = "我明白了",
-                    onClick = onDismiss,
-                    height = 44.dp,
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
     }

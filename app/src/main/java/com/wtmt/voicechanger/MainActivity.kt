@@ -127,10 +127,10 @@ import com.wtmt.voicechanger.ui.AppTab
 import com.wtmt.voicechanger.ui.MainViewModel
 import com.wtmt.voicechanger.ui.WorkshopSubTab
 import com.wtmt.voicechanger.ui.components.BusyOverlayDialog
-import com.wtmt.voicechanger.ui.components.FirstLaunchDisclaimerDialog
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.LeveledSnackbarVisuals
 import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
+import com.wtmt.voicechanger.ui.components.LocalSpotlightRegistry
 import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
@@ -138,9 +138,15 @@ import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.ObsidianSnackbar
 import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.SheetHeader
+import com.wtmt.voicechanger.ui.components.SpotlightGuideOverlay
+import com.wtmt.voicechanger.ui.components.SpotlightRegistry
+import com.wtmt.voicechanger.ui.components.SpotlightTarget
 import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.WelcomeOnboardingScreen
+import com.wtmt.voicechanger.ui.components.WtmSpotlightSteps
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
+import com.wtmt.voicechanger.ui.components.spotlightTarget
 import com.wtmt.voicechanger.ui.screens.AboutSubScreen
 import com.wtmt.voicechanger.ui.screens.GameFilesScreen
 import com.wtmt.voicechanger.ui.screens.PacksScreen
@@ -332,6 +338,27 @@ class MainActivity : ComponentActivity() {
                     topBarOffsetPx = 0f
                 }
 
+                var showReplayWelcome by remember { mutableStateOf(false) }
+                var spotlightStepIndex by remember { mutableStateOf<Int?>(null) }
+                val spotlightRegistry = remember { SpotlightRegistry() }
+                val activeSpotlightStep = spotlightStepIndex?.let { WtmSpotlightSteps.getOrNull(it) }
+
+                val startSpotlightTour: () -> Unit = {
+                    showAboutScreen = false
+                    showGuideSheet = false
+                    viewModel.selectTab(AppTab.HOME)
+                    expandTopBar()
+                    spotlightStepIndex = 0
+                }
+
+                LaunchedEffect(spotlightStepIndex) {
+                    val idx = spotlightStepIndex ?: return@LaunchedEffect
+                    val step = WtmSpotlightSteps.getOrNull(idx) ?: return@LaunchedEffect
+                    showAboutScreen = false
+                    viewModel.selectTab(step.tab)
+                    expandTopBar()
+                }
+
                 LaunchedEffect(
                     selectedTab,
                     workshopSubTab,
@@ -392,7 +419,10 @@ class MainActivity : ComponentActivity() {
                 val bottomContentInset = navBarBottom + if (config.enableFloatingBottomBar) 96.dp else 72.dp
                 val screenInsets = PaddingValues(top = topContentInset, bottom = bottomContentInset)
 
-                CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
+                CompositionLocalProvider(
+                    LocalLiquidGlassEnabled provides config.enableLiquidGlass,
+                    LocalSpotlightRegistry provides spotlightRegistry
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -463,7 +493,8 @@ class MainActivity : ComponentActivity() {
                                             viewModel.selectTab(AppTab.WORKSHOP)
                                             viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
                                         },
-                                        onExpandTopBar = expandTopBar
+                                        onExpandTopBar = expandTopBar,
+                                        spotlightTarget = activeSpotlightStep?.target
                                     )
 
                                     AppTab.WORKSHOP -> {
@@ -523,7 +554,9 @@ class MainActivity : ComponentActivity() {
                                                     viewModel.selectWorkshopSubTab(it)
                                                     workshopTabTapTick++
                                                 },
-                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                                    .spotlightTarget(SpotlightTarget.WORKSHOP_SEGMENT_BAR),
                                                 pageFraction = pagerFraction
                                             )
                                             HorizontalPager(
@@ -635,7 +668,8 @@ class MainActivity : ComponentActivity() {
                                         onOpenLogPreview = { viewModel.openLogPreview() },
                                         onDismissLogPreview = { viewModel.dismissLogPreview() },
                                         onExportDiagnosticLogs = { viewModel.exportDiagnosticLogs() },
-                                        onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() }
+                                        onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() },
+                                        spotlightTarget = activeSpotlightStep?.target
                                     )
                                 }
                             }
@@ -717,7 +751,11 @@ class MainActivity : ComponentActivity() {
                                 onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
                                 onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
                                 onOpenGuide = { showGuideSheet = true },
-                                onOpenUrl = { openExternalUrl(it) }
+                                onOpenUrl = { openExternalUrl(it) },
+                                onReplayWelcome = {
+                                    showAboutScreen = false
+                                    showReplayWelcome = true
+                                }
                             )
                         }
 
@@ -755,12 +793,43 @@ class MainActivity : ComponentActivity() {
                 if (showGuideSheet) {
                     QuickGuideBottomSheet(
                         onDismiss = { showGuideSheet = false },
-                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
+                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                        onStartSpotlightGuide = {
+                            showGuideSheet = false
+                            startSpotlightTour()
+                        }
                     )
                 }
 
+                val activeStepIdx = spotlightStepIndex
+                if (activeStepIdx != null && config.disclaimerAccepted && !showReplayWelcome && !showAboutScreen) {
+                    CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
+                        SpotlightGuideOverlay(
+                            stepIndex = activeStepIdx,
+                            registry = spotlightRegistry,
+                            isStorageReady = storageOverview.isReady,
+                            onPrev = {
+                                spotlightStepIndex = (activeStepIdx - 1).coerceAtLeast(0)
+                            },
+                            onNext = {
+                                if (activeStepIdx < WtmSpotlightSteps.lastIndex) {
+                                    spotlightStepIndex = activeStepIdx + 1
+                                } else {
+                                    spotlightStepIndex = null
+                                }
+                            },
+                            onSkip = { spotlightStepIndex = null },
+                            onFinish = { spotlightStepIndex = null },
+                            onFinishAndOpenSettings = {
+                                spotlightStepIndex = null
+                                viewModel.selectTab(AppTab.SETTINGS)
+                            }
+                        )
+                    }
+                }
+
                 val availableRelease = updateState.availableRelease
-                if (config.disclaimerAccepted && updateState.showReleaseSheet && availableRelease != null) {
+                if (config.disclaimerAccepted && !showReplayWelcome && activeStepIdx == null && updateState.showReleaseSheet && availableRelease != null) {
                     UpdateAvailableBottomSheet(
                         release = availableRelease,
                         onDismiss = { viewModel.dismissUpdateSheet() },
@@ -775,11 +844,30 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                if (!config.disclaimerAccepted) {
-                    FirstLaunchDisclaimerDialog(
-                        onAccept = { viewModel.acceptDisclaimer() },
-                        onDeclineExit = { finish() }
-                    )
+                if (!config.disclaimerAccepted || showReplayWelcome) {
+                    val isReplay = showReplayWelcome && config.disclaimerAccepted
+                    CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
+                        WelcomeOnboardingScreen(
+                            isReplayMode = isReplay,
+                            onEnterWithSpotlightGuide = {
+                                if (isReplay) {
+                                    showReplayWelcome = false
+                                } else {
+                                    viewModel.acceptDisclaimer()
+                                }
+                                startSpotlightTour()
+                            },
+                            onSkipGuideAndEnter = {
+                                if (isReplay) {
+                                    showReplayWelcome = false
+                                } else {
+                                    viewModel.acceptDisclaimer()
+                                }
+                            },
+                            onDeclineExit = { finish() },
+                            onCloseReplay = { showReplayWelcome = false }
+                        )
+                    }
                 }
             }
         }
@@ -925,6 +1013,7 @@ private fun SharedScrollAwayTopBar(
         ) {
             Box(
                 modifier = Modifier
+                    .spotlightTarget(SpotlightTarget.TOP_HELP_BUTTON)
                     .size(32.dp)
                     .clip(CircleShape)
                     .background(if (WtmColors.IsLight) WtmColors.SurfaceElevated else WtmColors.SurfaceElevated.copy(alpha = 0.72f))
@@ -942,6 +1031,7 @@ private fun SharedScrollAwayTopBar(
 
             Row(
                 modifier = Modifier
+                    .spotlightTarget(SpotlightTarget.TOP_PERMISSION_STATUS)
                     .height(32.dp)
                     .clip(ObsidianShapes.Pill)
                     .background(statusColor.copy(alpha = if (WtmColors.IsLight) 0.12f else 0.16f))

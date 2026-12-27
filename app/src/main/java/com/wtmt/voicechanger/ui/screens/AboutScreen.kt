@@ -3,7 +3,6 @@ package com.wtmt.voicechanger.ui.screens
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,14 +60,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -76,13 +72,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.BuildConfig
-import com.wtmt.voicechanger.R
 import com.wtmt.voicechanger.ui.UpdateUiState
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.WtmAppLauncherIcon
 import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
@@ -123,7 +119,8 @@ fun AboutSubScreen(
     onCheckUpdates: () -> Unit,
     onOpenUpdateSheet: () -> Unit,
     onOpenGuide: () -> Unit,
-    onOpenUrl: (String) -> Unit
+    onOpenUrl: (String) -> Unit,
+    onReplayWelcome: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -431,6 +428,18 @@ fun AboutSubScreen(
                                 subtitle = "查看完整上手步骤与常见问题",
                                 trailingIcon = Icons.Rounded.ChevronRight,
                                 onClick = onOpenGuide
+                            )
+                            HorizontalDivider(
+                                color = WtmColors.BorderSubtle,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                            AboutActionRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconTint = WtmColors.TextSecondary,
+                                title = "重看开屏欢迎与使用条款",
+                                subtitle = "随时重新浏览首次开机欢迎页、免责条款与页面聚焦引导",
+                                trailingIcon = Icons.Rounded.ChevronRight,
+                                onClick = onReplayWelcome
                             )
                         }
                     }
@@ -785,33 +794,5 @@ private fun AboutActionRow(
                 modifier = Modifier.size(17.dp)
             )
         }
-    }
-}
-
-@Composable
-private fun WtmAppLauncherIcon() {
-    Box(
-        modifier = Modifier
-            .size(76.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .border(1.dp, WtmColors.BorderGlass, RoundedCornerShape(22.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_launcher_background),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .scale(1.36f)
-        )
-        Image(
-            painter = painterResource(id = R.drawable.ic_launcher_foreground),
-            contentDescription = "WTMVoiceTool 图标",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .scale(1.36f)
-        )
     }
 }

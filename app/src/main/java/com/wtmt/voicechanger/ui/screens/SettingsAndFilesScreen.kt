@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,10 +100,12 @@ import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.SheetHeader
+import com.wtmt.voicechanger.ui.components.SpotlightTarget
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
+import com.wtmt.voicechanger.ui.components.spotlightTarget
 import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
 import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
 import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
@@ -152,7 +156,8 @@ fun SettingsScreen(
     onOpenLogPreview: () -> Unit,
     onDismissLogPreview: () -> Unit,
     onExportDiagnosticLogs: () -> Unit,
-    onClearDiagnosticLogs: () -> Unit
+    onClearDiagnosticLogs: () -> Unit,
+    spotlightTarget: SpotlightTarget? = null
 ) {
     var pkgText by remember(config.packageName) { mutableStateOf(config.packageName) }
     var subPathText by remember(config.soundSubPath) { mutableStateOf(config.soundSubPath) }
@@ -163,8 +168,16 @@ fun SettingsScreen(
     var showManualAdbSheet by remember { mutableStateOf(false) }
     var confirmClearBackup by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(spotlightTarget) {
+        if (spotlightTarget == SpotlightTarget.SETTINGS_SHIZUKU_CARD) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = WtmSpacing.lg,
@@ -192,18 +205,8 @@ fun SettingsScreen(
             val shizukuStatus = storageOverview.statuses[AccessMode.SHIZUKU]
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProviderStatusCard(
-                    title = "Root 权限 (libsu)",
-                    status = storageOverview.statuses[AccessMode.ROOT],
-                    isSelected = selectedMode == AccessMode.ROOT,
-                    onSelect = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectAccessMode(AccessMode.ROOT)
-                    },
-                    actionLabel = "申请 / 检测 Root",
-                    onAction = onRequestRoot
-                )
-                ProviderStatusCard(
-                    title = "Shizuku 免 Root",
+                    modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
+                    title = "Shizuku 免 Root（推荐）",
                     status = shizukuStatus,
                     isSelected = selectedMode == AccessMode.SHIZUKU,
                     hint = if (selectedMode == AccessMode.SHIZUKU && shizukuStatus?.isReady != true) {
@@ -232,6 +235,17 @@ fun SettingsScreen(
                     onStopDaemon = onStopAdbDaemon,
                     onOpenDeveloperOptions = onOpenDeveloperOptions
                 )
+                ProviderStatusCard(
+                    title = "Root 权限 (libsu)",
+                    status = storageOverview.statuses[AccessMode.ROOT],
+                    isSelected = selectedMode == AccessMode.ROOT,
+                    onSelect = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAccessMode(AccessMode.ROOT)
+                    },
+                    actionLabel = "申请 / 检测 Root",
+                    onAction = onRequestRoot
+                )
                 val safLocked = remember { SafStorageProvider.isRestrictedByOs() }
                 ProviderStatusCard(
                     title = "SAF 系统目录授权",
@@ -239,7 +253,7 @@ fun SettingsScreen(
                     isSelected = selectedMode == AccessMode.SAF,
                     locked = safLocked,
                     lockedBadge = "Android 13+ 已锁定",
-                    lockedMessage = "当前为 Android ${Build.VERSION.RELEASE}（13+），系统已禁止 SAF 访问 Android/data 目录，请改用上方「内置无线 ADB」「Shizuku」或「Root」",
+                    lockedMessage = "当前为 Android ${Build.VERSION.RELEASE}（13+），系统已禁止 SAF 访问 Android/data 目录，请改用上方「Shizuku」「内置无线 ADB」或「Root」",
                     onSelect = {
                         if (!safLocked) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1337,7 +1351,8 @@ private fun ProviderStatusCard(
     lockedMessage: String? = null,
     onSelect: () -> Unit,
     actionLabel: String,
-    onAction: () -> Unit
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isReady = !locked && status?.isReady == true
     val isSelectedUnavailable = !locked && isSelected && !isReady
@@ -1357,7 +1372,7 @@ private fun ProviderStatusCard(
             else -> WtmColors.BorderGlass
         },
         shape = ObsidianShapes.CardMedium,
-        modifier = if (locked) Modifier.alpha(0.68f) else Modifier
+        modifier = if (locked) modifier.alpha(0.68f) else modifier
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

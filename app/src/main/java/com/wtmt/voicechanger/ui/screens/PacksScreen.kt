@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -84,6 +85,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,10 +128,12 @@ import com.wtmt.voicechanger.ui.components.PulsingStatusDot
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.SheetActionRow
 import com.wtmt.voicechanger.ui.components.SheetHeader
+import com.wtmt.voicechanger.ui.components.SpotlightTarget
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
+import com.wtmt.voicechanger.ui.components.spotlightTarget
 import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
 import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
 import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
@@ -183,7 +187,8 @@ fun PacksScreen(
     onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?, Set<String>?) -> Unit,
     onOpenPackFileInStudio: (String, String) -> Unit,
     onOpenPcAdapter: () -> Unit,
-    onExpandTopBar: () -> Unit = {}
+    onExpandTopBar: () -> Unit = {},
+    spotlightTarget: SpotlightTarget? = null
 ) {
     val haptic = LocalHapticFeedback.current
     var showImportSheet by remember { mutableStateOf(false) }
@@ -290,7 +295,35 @@ fun PacksScreen(
         proceedLaunchAfterCorruptionCheck(targetPacks, launchGame)
     }
 
+    val listState = rememberLazyListState()
+    val showUnofficialBanner = integrityReport.isUnofficialRelease &&
+        !config.integrityBannerDismissed &&
+        !integrityBannerDismissedSession
+    val allSetupDone = storageOverview.isReady &&
+        (!config.enableFloatingOverlay || hasOverlayPermission) &&
+        packs.isNotEmpty()
+    val showQuickStart = !config.onboardingDismissed && !allSetupDone
+
+    LaunchedEffect(spotlightTarget, showUnofficialBanner, showQuickStart, hotSwapStatus.isRunning) {
+        when (spotlightTarget) {
+            SpotlightTarget.HOME_HERO_CONSOLE -> {
+                onExpandTopBar()
+                listState.animateScrollToItem(0)
+            }
+            SpotlightTarget.HOME_IMPORT_BUTTON -> {
+                onExpandTopBar()
+                val importHeaderIndex = (if (showUnofficialBanner) 1 else 0) +
+                    1 +
+                    (if (showQuickStart) 1 else 0) +
+                    (if (hotSwapStatus.isRunning) 1 else 0)
+                listState.animateScrollToItem(importHeaderIndex)
+            }
+            else -> Unit
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -301,10 +334,7 @@ fun PacksScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 0. Dismissible Unofficial / Repackaged Build Provenance Notice (only shown for unofficial Release builds)
-        if (integrityReport.isUnofficialRelease &&
-            !config.integrityBannerDismissed &&
-            !integrityBannerDismissedSession
-        ) {
+        if (showUnofficialBanner) {
             item {
                 UnofficialBuildNoticeCard(
                     report = integrityReport,
@@ -318,6 +348,7 @@ fun PacksScreen(
         // 1. Hero Launcher Console
         item {
             LauncherHeroCard(
+                modifier = Modifier.spotlightTarget(SpotlightTarget.HOME_HERO_CONSOLE),
                 storageOverview = storageOverview,
                 selectedVoicePack = selectedVoicePack,
                 selectedCannonPack = selectedCannonPack,
@@ -338,10 +369,7 @@ fun PacksScreen(
         }
 
         // 2. Quick-Start Onboarding Checklist (auto-hides once all 3 steps are ready)
-        val allSetupDone = storageOverview.isReady &&
-            (!config.enableFloatingOverlay || hasOverlayPermission) &&
-            packs.isNotEmpty()
-        if (!config.onboardingDismissed && !allSetupDone) {
+        if (showQuickStart) {
             item {
                 QuickStartChecklistCard(
                     storageReady = storageOverview.isReady,
@@ -463,6 +491,7 @@ fun PacksScreen(
                 trailing = {
                     Row(
                         modifier = Modifier
+                            .spotlightTarget(SpotlightTarget.HOME_IMPORT_BUTTON)
                             .clip(ObsidianShapes.Pill)
                             .background(WtmColors.TechYellow.copy(alpha = 0.14f))
                             .border(1.dp, WtmColors.TechYellow.copy(alpha = 0.35f), ObsidianShapes.Pill)
@@ -1308,7 +1337,8 @@ private fun LauncherHeroCard(
     onOpenGuide: () -> Unit,
     onOpenSelectedPackMenu: () -> Unit,
     onRequestDismissFlowTip: () -> Unit,
-    onRequestRestore: () -> Unit
+    onRequestRestore: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val selectedPacks = remember(selectedVoicePack, selectedCannonPack) {
         listOfNotNull(selectedVoicePack, selectedCannonPack).distinctBy { it.id }
@@ -1332,6 +1362,7 @@ private fun LauncherHeroCard(
     val amberColor = WtmColors.WarningAmber
 
     GlassCard(
+        modifier = modifier,
         borderColor = when {
             !storageOverview.isReady -> WtmColors.AlertCrimson.copy(alpha = 0.45f)
             isActiveNow -> WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.55f else 0.72f)
@@ -2526,7 +2557,7 @@ private fun QuickStartChecklistCard(
                     HorizontalDivider(color = WtmColors.BorderSubtle)
                     ChecklistStepRow(
                         title = "1. 授予目录读写权限",
-                        subtitle = if (storageReady) "${storageLabel ?: "权限"} 已就绪" else "去设置开启 Root、Shizuku 或内置无线 ADB",
+                        subtitle = if (storageReady) "${storageLabel ?: "权限"} 已就绪" else "去设置开启 Shizuku、内置无线 ADB 或 Root",
                         done = storageReady,
                         actionText = "去授权",
                         onClick = onOpenSettings

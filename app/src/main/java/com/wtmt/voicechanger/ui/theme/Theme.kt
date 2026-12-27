@@ -1,7 +1,7 @@
 package com.wtmt.voicechanger.ui.theme
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -375,59 +376,62 @@ fun resolveIsLightTheme(themeMode: ThemeMode): Boolean = when (themeMode) {
 }
 
 @Composable
-private fun animThemeColor(target: Color, label: String): Color {
-    val animated by animateColorAsState(
-        targetValue = target,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = label
-    )
-    return animated
-}
-
-@Composable
 fun WtmTheme(
     accent: ThemeAccent = ThemeAccent.SILVER_FROST,
     themeMode: ThemeMode = ThemeMode.DARK,
     content: @Composable () -> Unit
 ) {
     val isLight = resolveIsLightTheme(themeMode)
-    val palette = paletteForAccent(accent, isLight)
+    val lightProgress by animateFloatAsState(
+        targetValue = if (isLight) 1f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "wtm_theme_light_progress"
+    )
+    val effectiveIsLight = lightProgress >= 0.5f
+    fun mix(dark: Color, light: Color): Color = lerp(dark, light, lightProgress)
 
-    val bgDark = if (isLight) Color(0xFFF5F1E6) else Color(0xFF0A0A0C)
-    val ambientIndigo = if (isLight) Color(0x103D3529) else Color(0x1AFFFFFF)
-    val ambientViolet = if (isLight) Color(0x0A3D3529) else Color(0x12A1A1AA)
-    val surfaceDark = if (isLight) Color(0xFFFCFBF7) else Color(0xFF141418)
-    val surfaceElevated = if (isLight) Color(0xFFFFFEFA) else Color(0xFF1B1B20)
-    val surfaceGlass = if (isLight) Color(0xF7FCFBF7) else Color(0xF0141418)
-    val surfaceGlassElevated = if (isLight) Color(0xFAFFFEFA) else Color(0xF21B1B20)
-    val surfaceHighlight = if (isLight) Color(0xFFE8E2D4) else Color(0xFF25252C)
-    val borderSubtle = if (isLight) Color(0x1C3D3529) else Color(0x1FFFFFFF)
-    val borderGlass = if (isLight) Color(0x283D3529) else Color(0x29FFFFFF)
-    val borderBright = if (isLight) Color(0x3D3D3529) else Color(0x40FFFFFF)
-    val topBarHazeTint = if (isLight) Color(0xC4F5F1E6) else Color(0x660A0A0C)
-    val topBarOverlayTint = if (isLight) Color(0xDCF5F1E6) else Color(0x880A0A0C)
-    val bottomBarHazeTint = if (isLight) Color(0xC2FCFBF7) else Color(0x66141418)
-    val dockedBarHazeTint = if (isLight) Color(0xD6FCFBF7) else Color(0x88141418)
-    val glassHighlightStrong = if (isLight) Color(0x1A3D3529) else Color(0x2EFFFFFF)
-    val glassHighlightSoft = if (isLight) Color(0x0D3D3529) else Color(0x14FFFFFF)
-    val electricCyan = if (isLight) Color(0xFF0284C7) else Color(0xFF38BDF8)
-    val signalGreen = if (isLight) Color(0xFF059669) else Color(0xFF34D399)
-    val alertCrimson = if (isLight) Color(0xFFDC2626) else Color(0xFFFF4D6A)
-    val warningAmber = if (isLight) Color(0xFFD97706) else Color(0xFFF59E0B)
-    val purpleTag = if (isLight) Color(0xFF7C3AED) else Color(0xFFC084FC)
-    val textPrimary = if (isLight) Color(0xFF1F1E1B) else Color(0xFFF5F5F7)
-    val textSecondary = if (isLight) Color(0xFF5C574E) else Color(0xFFA1A1AA)
-    val textMuted = if (isLight) Color(0xFF878073) else Color(0xFF76767F)
-    val animAccent = animThemeColor(palette.accent, "accent")
-    val animGoldStart = animThemeColor(palette.gradientStart, "goldStart")
-    val animGoldEnd = animThemeColor(palette.gradientEnd, "goldEnd")
-    val animAmbientGold = palette.ambientGlow
-    val animOnAccent = animThemeColor(palette.onAccent, "onAccent")
-    val animPrimaryContainer = animThemeColor(palette.containerColor, "primaryContainer")
-    val animOnPrimaryContainer = animThemeColor(palette.onContainerColor, "onPrimaryContainer")
+    val darkPalette = paletteForAccent(accent, isLight = false)
+    val lightPalette = paletteForAccent(accent, isLight = true)
+
+    val bgDark = mix(Color(0xFF0A0A0C), Color(0xFFF5F1E6))
+    val ambientIndigo = mix(Color(0x1AFFFFFF), Color(0x103D3529))
+    val ambientViolet = mix(Color(0x12A1A1AA), Color(0x0A3D3529))
+    val surfaceDark = mix(Color(0xFF141418), Color(0xFFFCFBF7))
+    val surfaceElevated = mix(Color(0xFF1B1B20), Color(0xFFFFFEFA))
+    val surfaceGlass = mix(Color(0xF0141418), Color(0xF7FCFBF7))
+    val surfaceGlassElevated = mix(Color(0xF21B1B20), Color(0xFAFFFEFA))
+    val surfaceHighlight = mix(Color(0xFF25252C), Color(0xFFE8E2D4))
+    val borderSubtle = mix(Color(0x1FFFFFFF), Color(0x1C3D3529))
+    val borderGlass = mix(Color(0x29FFFFFF), Color(0x283D3529))
+    val borderBright = mix(Color(0x40FFFFFF), Color(0x3D3D3529))
+    val topBarHazeTint = mix(Color(0x660A0A0C), Color(0xC4F5F1E6))
+    val topBarOverlayTint = mix(Color(0x880A0A0C), Color(0xDCF5F1E6))
+    val bottomBarHazeTint = mix(Color(0x66141418), Color(0xC2FCFBF7))
+    val dockedBarHazeTint = mix(Color(0x88141418), Color(0xD6FCFBF7))
+    val glassHighlightStrong = mix(Color(0x2EFFFFFF), Color(0x1A3D3529))
+    val glassHighlightSoft = mix(Color(0x14FFFFFF), Color(0x0D3D3529))
+    val electricCyan = mix(Color(0xFF38BDF8), Color(0xFF0284C7))
+    val signalGreen = mix(Color(0xFF34D399), Color(0xFF059669))
+    val alertCrimson = mix(Color(0xFFFF4D6A), Color(0xFFDC2626))
+    val warningAmber = mix(Color(0xFFF59E0B), Color(0xFFD97706))
+    val purpleTag = mix(Color(0xFFC084FC), Color(0xFF7C3AED))
+    val textPrimary = mix(Color(0xFFF5F5F7), Color(0xFF1F1E1B))
+    val textSecondary = mix(Color(0xFFA1A1AA), Color(0xFF5C574E))
+    val textMuted = mix(Color(0xFF76767F), Color(0xFF878073))
+    val animAccent = mix(darkPalette.accent, lightPalette.accent)
+    val animGoldStart = mix(darkPalette.gradientStart, lightPalette.gradientStart)
+    val animGoldEnd = mix(darkPalette.gradientEnd, lightPalette.gradientEnd)
+    val animAmbientGold = mix(darkPalette.ambientGlow, lightPalette.ambientGlow)
+    val animOnAccent = mix(darkPalette.onAccent, lightPalette.onAccent)
+    val animPrimaryContainer = mix(darkPalette.containerColor, lightPalette.containerColor)
+    val animOnPrimaryContainer = mix(darkPalette.onContainerColor, lightPalette.onContainerColor)
+    val onSecondaryColor = mix(Color(0xFF082F49), Color.White)
+    val onTertiaryColor = mix(Color(0xFF052E16), Color.White)
+    val errorContainerColor = mix(Color(0xFF3B0D18), Color(0xFFFEE2E2))
+    val onErrorContainerColor = mix(Color(0xFFFECDD3), Color(0xFF991B1B))
 
     WtmColors.applyAnimated(
-        isLight = isLight,
+        isLight = effectiveIsLight,
         bgDark = bgDark,
         ambientIndigo = ambientIndigo,
         ambientViolet = ambientViolet,
@@ -460,22 +464,22 @@ fun WtmTheme(
         onAccent = animOnAccent
     )
 
-    val colorScheme = if (isLight) {
+    val colorScheme = if (effectiveIsLight) {
         lightColorScheme(
             primary = animAccent,
             onPrimary = animOnAccent,
             primaryContainer = animPrimaryContainer,
             onPrimaryContainer = animOnPrimaryContainer,
             secondary = electricCyan,
-            onSecondary = Color.White,
+            onSecondary = onSecondaryColor,
             secondaryContainer = animPrimaryContainer,
             onSecondaryContainer = animOnPrimaryContainer,
             tertiary = signalGreen,
-            onTertiary = Color.White,
+            onTertiary = onTertiaryColor,
             error = alertCrimson,
             onError = Color.White,
-            errorContainer = Color(0xFFFEE2E2),
-            onErrorContainer = Color(0xFF991B1B),
+            errorContainer = errorContainerColor,
+            onErrorContainer = onErrorContainerColor,
             background = bgDark,
             onBackground = textPrimary,
             surface = surfaceDark,
@@ -491,15 +495,15 @@ fun WtmTheme(
             primaryContainer = animPrimaryContainer,
             onPrimaryContainer = animOnPrimaryContainer,
             secondary = electricCyan,
-            onSecondary = Color(0xFF082F49),
+            onSecondary = onSecondaryColor,
             secondaryContainer = animPrimaryContainer,
             onSecondaryContainer = animOnPrimaryContainer,
             tertiary = signalGreen,
-            onTertiary = Color(0xFF052E16),
+            onTertiary = onTertiaryColor,
             error = alertCrimson,
             onError = Color.White,
-            errorContainer = Color(0xFF3B0D18),
-            onErrorContainer = Color(0xFFFECDD3),
+            errorContainer = errorContainerColor,
+            onErrorContainer = onErrorContainerColor,
             background = bgDark,
             onBackground = textPrimary,
             surface = surfaceDark,

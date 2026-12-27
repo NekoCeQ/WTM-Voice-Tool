@@ -273,7 +273,7 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(config.disclaimerAccepted, pendingStartSpotlight) {
                     if (config.disclaimerAccepted && pendingStartSpotlight) {
-                        kotlinx.coroutines.delay(280L)
+                        kotlinx.coroutines.delay(460L)
                         spotlightRegistry.setOverlayActive(true)
                         spotlightStepIndex = 0
                         pendingStartSpotlight = false
@@ -884,7 +884,7 @@ class MainActivity : ComponentActivity() {
                 }
                 AnimatedVisibility(
                     visible = isSpotlightVisible,
-                    enter = EnterTransition.None,
+                    enter = fadeIn(animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)),
                     exit = fadeOut(animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -949,6 +949,14 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val showWizardOverlay = showReplayWelcome || showConfigWizard
+                var pendingReplaySpotlight by remember { mutableStateOf(false) }
+                LaunchedEffect(pendingReplaySpotlight) {
+                    if (pendingReplaySpotlight) {
+                        kotlinx.coroutines.delay(240L)
+                        startSpotlightTour()
+                        pendingReplaySpotlight = false
+                    }
+                }
                 var cachedReplayMode by remember { mutableStateOf(false) }
                 var cachedQuizOnly by remember { mutableStateOf(false) }
                 LaunchedEffect(showReplayWelcome, showConfigWizard) {
@@ -988,7 +996,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel.applyOnboardingQuizResult(quizResult)
                                 showReplayWelcome = false
                                 showConfigWizard = false
-                                startSpotlightTour()
+                                pendingReplaySpotlight = true
                             },
                             onApplyAndEnter = { quizResult ->
                                 viewModel.applyOnboardingQuizResult(quizResult)

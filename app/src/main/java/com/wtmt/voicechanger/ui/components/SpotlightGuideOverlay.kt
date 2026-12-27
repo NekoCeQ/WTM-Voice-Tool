@@ -2,10 +2,9 @@ package com.wtmt.voicechanger.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,7 +35,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -293,10 +295,12 @@ fun SpotlightGuideOverlay(
     // - Once settled (isPositioning == false): snap to the stationary target rect and converge/fade in cleanly.
     // - When moving between two visible targets on the same page: glide smoothly with animateTo.
     val holeTargetRect = clampedTargetRect ?: lastValidHoleRect ?: fallbackCenterRect
+    val targetCornerRadiusPx = with(density) { step.cornerRadiusDp.dp.toPx() }
     val holeRectAnim = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
+    val holeCornerAnim = remember { Animatable(0f) }
     var holeInitialized by remember { mutableStateOf(false) }
     var holeWasPositioning by remember { mutableStateOf(false) }
-    LaunchedEffect(holeTargetRect, isPositioning, clampedTargetRect) {
+    LaunchedEffect(holeTargetRect, targetCornerRadiusPx, isPositioning, clampedTargetRect) {
         if (isPositioning) {
             holeWasPositioning = true
             return@LaunchedEffect
@@ -304,16 +308,24 @@ fun SpotlightGuideOverlay(
         val target = clampedTargetRect ?: return@LaunchedEffect
         if (!holeInitialized || holeWasPositioning) {
             holeRectAnim.snapTo(target)
+            holeCornerAnim.snapTo(targetCornerRadiusPx)
             holeInitialized = true
             holeWasPositioning = false
         } else {
-            holeRectAnim.animateTo(
-                targetValue = target,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
+            coroutineScope {
+                launch {
+                    holeRectAnim.animateTo(
+                        targetValue = target,
+                        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                    )
+                }
+                launch {
+                    holeCornerAnim.animateTo(
+                        targetValue = targetCornerRadiusPx,
+                        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
         }
     }
 
@@ -324,21 +336,20 @@ fun SpotlightGuideOverlay(
         } else {
             if (WtmColors.IsLight) 0.62f else 0.72f
         },
-        animationSpec = tween(160),
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "spotlight_mask_alpha"
     )
     val contentAlphaState = animateFloatAsState(
         targetValue = if (isPositioning) 0f else 1f,
-        animationSpec = tween(if (isPositioning) 110 else 180),
+        animationSpec = tween(durationMillis = if (isPositioning) 180 else 320, easing = FastOutSlowInEasing),
         label = "spotlight_content_alpha"
     )
     val holeScaleState = animateFloatAsState(
-        targetValue = if (isPositioning) 1.045f else 1f,
-        animationSpec = tween(if (isPositioning) 110 else 200),
+        targetValue = if (isPositioning) 1.04f else 1f,
+        animationSpec = tween(durationMillis = if (isPositioning) 180 else 340, easing = FastOutSlowInEasing),
         label = "spotlight_hole_scale"
     )
     val highlightColor = WtmColors.TechYellow
-    val cornerRadiusPx = with(density) { step.cornerRadiusDp.dp.toPx() }
 
     val minBubbleY = statusTopPx + edgeMarginPx
     val maxBubbleBottom = (overlaySize.height - navBottomPx - edgeMarginPx).coerceAtLeast(minBubbleY + 1f)
@@ -378,13 +389,14 @@ fun SpotlightGuideOverlay(
         } else {
             bubbleYAnim.animateTo(
                 targetValue = targetBubbleY,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
+                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
             )
         }
     }
+
+    val currentOnNext by rememberUpdatedState(onNext)
+    val currentOnFinish by rememberUpdatedState(onFinish)
+    val tapSlopPx = with(density) { 8.dp.toPx() }
 
     Box(
         modifier = Modifier
@@ -395,8 +407,15 @@ fun SpotlightGuideOverlay(
                     overlaySize = coords.size
                 }
             }
-            .pointerInput(Unit) {
-                detectTapGestures { /* consume touches to prevent accidental pass-through */ }
+            .pointerInput(isLast, isPositioning) {
+                detectTapGestures { tapOffset ->
+                    if (!isPositioning && holeInitialized && contentAlphaState.value > 0.6f) {
+                        val hitRect = holeRectAnim.value.inflate(tapSlopPx)
+                        if (hitRect.contains(tapOffset)) {
+                            if (isLast) currentOnFinish() else currentOnNext()
+                        }
+                    }
+                }
             }
     ) {
         Canvas(
@@ -418,7 +437,7 @@ fun SpotlightGuideOverlay(
                 )
                 val holeSize = Size(scaledWidth, scaledHeight)
                 val maxCorner = minOf(holeSize.width, holeSize.height) / 2f
-                val safeCorner = minOf(cornerRadiusPx, maxCorner).coerceAtLeast(0f)
+                val safeCorner = minOf(holeCornerAnim.value, maxCorner).coerceAtLeast(0f)
                 val radius = CornerRadius(safeCorner, safeCorner)
 
                 drawRoundRect(

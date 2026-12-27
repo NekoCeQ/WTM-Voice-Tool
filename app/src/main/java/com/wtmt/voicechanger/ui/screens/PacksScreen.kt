@@ -192,6 +192,7 @@ fun PacksScreen(
     onOpenPackFileInStudio: (String, String) -> Unit,
     onOpenPcAdapter: () -> Unit,
     onExpandTopBar: () -> Unit = {},
+    scrollToTopTick: Int = 0,
     topBarCollapsePx: Float = 0f,
     onTopScrollOffsetChanged: (Float) -> Unit = {},
     spotlightTarget: SpotlightTarget? = null
@@ -302,6 +303,12 @@ fun PacksScreen(
     }
 
     val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick > 0) {
+            listState.scrollToItem(0, 0)
+            onExpandTopBar()
+        }
+    }
     LaunchedEffect(listState, topBarCollapsePx) {
         if (topBarCollapsePx <= 0f) return@LaunchedEffect
         snapshotFlow {
@@ -330,9 +337,13 @@ fun PacksScreen(
         when (spotlightTarget) {
             SpotlightTarget.TOP_PERMISSION_STATUS,
             SpotlightTarget.TOP_HELP_BUTTON -> {
+                if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                    listState.scrollToItem(0, 0)
+                }
                 onExpandTopBar()
+                withFrameNanos {}
+                withFrameNanos {}
                 if (spotlightRegistry?.isPositioning == true) {
-                    withFrameNanos {}
                     spotlightRegistry.setPositioning(false)
                 }
                 return@LaunchedEffect
@@ -360,13 +371,19 @@ fun PacksScreen(
             visible.offset > layoutInfo.viewportStartOffset + 24 &&
             (visible.offset + visible.size) < layoutInfo.viewportEndOffset - 24
         if (!fullyInSafeViewport) {
-            spotlightRegistry?.setPositioning(true)
-            delay(110L)
-            listState.animateScrollToItem(index = targetIdx, scrollOffset = scrollOffset)
+            if (spotlightRegistry?.isPositioning != true) {
+                spotlightRegistry?.setPositioning(true)
+            }
+            delay(190L)
+            listState.scrollToItem(index = targetIdx, scrollOffset = scrollOffset)
+            withFrameNanos {}
             withFrameNanos {}
             spotlightRegistry?.setPositioning(false)
         } else {
-            spotlightRegistry?.setPositioning(false)
+            if (spotlightRegistry?.isPositioning == true) {
+                withFrameNanos {}
+                spotlightRegistry.setPositioning(false)
+            }
         }
     }
 

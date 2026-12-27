@@ -364,6 +364,7 @@ class MainActivity : ComponentActivity() {
 
                 var showReplayWelcome by remember { mutableStateOf(false) }
                 var showConfigWizard by remember { mutableStateOf(false) }
+                var homeScrollToTopTick by remember { mutableIntStateOf(0) }
                 val spotlightSteps = remember(config.preferredAccessMode) {
                     buildSpotlightSteps(config.preferredAccessMode)
                 }
@@ -395,7 +396,7 @@ class MainActivity : ComponentActivity() {
                         showAboutScreen = false
                         viewModel.selectTab(step.tab)
                         expandTopBar()
-                        delay(160L)
+                        delay(190L)
                         if (step.tab != AppTab.HOME && step.tab != AppTab.SETTINGS) {
                             withFrameNanos {}
                             spotlightRegistry.setPositioning(false)
@@ -505,6 +506,7 @@ class MainActivity : ComponentActivity() {
                                             viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
                                         },
                                         onExpandTopBar = expandTopBar,
+                                        scrollToTopTick = homeScrollToTopTick,
                                         topBarCollapsePx = topBarHeightPx,
                                         onTopScrollOffsetChanged = reportTopScrollOffset,
                                         spotlightTarget = activeSpotlightStep?.target
@@ -866,12 +868,23 @@ class MainActivity : ComponentActivity() {
                                     spotlightStepIndex = activeStepIdx + 1
                                 } else {
                                     spotlightStepIndex = null
+                                    expandTopBar()
+                                    homeScrollToTopTick++
                                 }
                             },
-                            onSkip = { spotlightStepIndex = null },
-                            onFinish = { spotlightStepIndex = null },
+                            onSkip = {
+                                spotlightStepIndex = null
+                                expandTopBar()
+                                homeScrollToTopTick++
+                            },
+                            onFinish = {
+                                spotlightStepIndex = null
+                                expandTopBar()
+                                homeScrollToTopTick++
+                            },
                             onFinishAndOpenSettings = {
                                 spotlightStepIndex = null
+                                expandTopBar()
                                 viewModel.selectTab(AppTab.SETTINGS)
                             }
                         )

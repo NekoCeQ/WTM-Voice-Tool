@@ -83,12 +83,13 @@ class SpotlightRegistry {
     @Volatile
     private var overlayActive = false
 
-    var isPositioning by mutableStateOf(false)
-        private set
+    private var _isPositioning by mutableStateOf(false)
+    val isPositioning: Boolean
+        get() = _isPositioning
 
     fun setPositioning(positioning: Boolean) {
-        if (isPositioning != positioning) {
-            isPositioning = positioning
+        if (_isPositioning != positioning) {
+            _isPositioning = positioning
         }
     }
 
@@ -123,7 +124,7 @@ class SpotlightRegistry {
             bounds.clear()
             bounds.putAll(latestBounds)
         } else {
-            isPositioning = false
+            _isPositioning = false
             bounds.clear()
         }
     }

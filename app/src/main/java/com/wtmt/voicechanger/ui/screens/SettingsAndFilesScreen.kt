@@ -68,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +119,7 @@ import com.wtmt.voicechanger.ui.theme.WtmTextStyles
 import com.wtmt.voicechanger.ui.theme.paletteForAccent
 import com.wtmt.voicechanger.util.DiagnosticLogStats
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -161,6 +163,8 @@ fun SettingsScreen(
     onExportDiagnosticLogs: () -> Unit,
     onClearDiagnosticLogs: () -> Unit,
     onOpenConfigWizard: () -> Unit = {},
+    topBarCollapsePx: Float = 0f,
+    onTopScrollOffsetChanged: (Float) -> Unit = {},
     spotlightTarget: SpotlightTarget? = null
 ) {
     var pkgText by remember(config.packageName) { mutableStateOf(config.packageName) }
@@ -173,6 +177,18 @@ fun SettingsScreen(
     var confirmClearBackup by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
+    LaunchedEffect(listState, topBarCollapsePx) {
+        if (topBarCollapsePx <= 0f) return@LaunchedEffect
+        snapshotFlow {
+            if (listState.firstVisibleItemIndex == 0) {
+                listState.firstVisibleItemScrollOffset.toFloat().coerceIn(0f, topBarCollapsePx)
+            } else {
+                topBarCollapsePx
+            }
+        }
+            .distinctUntilChanged()
+            .collect { onTopScrollOffsetChanged(it) }
+    }
 
     val spotlightRegistry = LocalSpotlightRegistry.current
     LaunchedEffect(spotlightTarget) {

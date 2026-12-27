@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,10 +46,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -83,6 +86,7 @@ import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
 import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun VoiceStudioScreen(
@@ -105,7 +109,10 @@ fun VoiceStudioScreen(
     onResumeDraft: () -> Unit,
     onDiscardDraft: () -> Unit,
     onRepackAndSave: (String, String) -> Unit,
-    topContentPadding: Dp = 0.dp
+    topContentPadding: Dp = 0.dp,
+    isPageActive: Boolean = true,
+    topBarCollapsePx: Float = 0f,
+    onTopScrollOffsetChanged: (Float) -> Unit = {}
 ) {
     var showGameBankSheet by remember { mutableStateOf(false) }
     var showRepackSheet by remember { mutableStateOf(false) }
@@ -115,10 +122,19 @@ fun VoiceStudioScreen(
     }
 
     if (studioState.sourceFile == null || studioState.bankInfo == null) {
+        val scrollState = rememberScrollState()
+        LaunchedEffect(scrollState, isPageActive, topBarCollapsePx) {
+            if (!isPageActive || topBarCollapsePx <= 0f) return@LaunchedEffect
+            snapshotFlow {
+                scrollState.value.toFloat().coerceIn(0f, topBarCollapsePx)
+            }
+                .distinctUntilChanged()
+                .collect { onTopScrollOffsetChanged(it) }
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -285,8 +301,23 @@ fun VoiceStudioScreen(
             }
         }
 
+        val listState = rememberLazyListState()
+        LaunchedEffect(listState, isPageActive, topBarCollapsePx) {
+            if (!isPageActive || topBarCollapsePx <= 0f) return@LaunchedEffect
+            snapshotFlow {
+                if (listState.firstVisibleItemIndex == 0) {
+                    listState.firstVisibleItemScrollOffset.toFloat().coerceIn(0f, topBarCollapsePx)
+                } else {
+                    topBarCollapsePx
+                }
+            }
+                .distinctUntilChanged()
+                .collect { onTopScrollOffsetChanged(it) }
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)

@@ -90,6 +90,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,6 +137,7 @@ import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
 import com.wtmt.voicechanger.ui.components.spotlightTarget
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
 import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
 import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
@@ -190,6 +192,8 @@ fun PacksScreen(
     onOpenPackFileInStudio: (String, String) -> Unit,
     onOpenPcAdapter: () -> Unit,
     onExpandTopBar: () -> Unit = {},
+    topBarCollapsePx: Float = 0f,
+    onTopScrollOffsetChanged: (Float) -> Unit = {},
     spotlightTarget: SpotlightTarget? = null
 ) {
     val haptic = LocalHapticFeedback.current
@@ -298,6 +302,18 @@ fun PacksScreen(
     }
 
     val listState = rememberLazyListState()
+    LaunchedEffect(listState, topBarCollapsePx) {
+        if (topBarCollapsePx <= 0f) return@LaunchedEffect
+        snapshotFlow {
+            if (listState.firstVisibleItemIndex == 0) {
+                listState.firstVisibleItemScrollOffset.toFloat().coerceIn(0f, topBarCollapsePx)
+            } else {
+                topBarCollapsePx
+            }
+        }
+            .distinctUntilChanged()
+            .collect { onTopScrollOffsetChanged(it) }
+    }
     val showUnofficialBanner = integrityReport.isUnofficialRelease &&
         !config.integrityBannerDismissed &&
         !integrityBannerDismissedSession

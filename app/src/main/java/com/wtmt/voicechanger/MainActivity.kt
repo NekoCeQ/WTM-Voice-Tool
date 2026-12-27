@@ -20,7 +20,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -87,7 +86,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -104,12 +102,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -164,9 +158,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 import java.io.File
 
@@ -365,12 +357,8 @@ class MainActivity : ComponentActivity() {
                 val topBarHeightDp = 58.dp
                 val topBarHeightPx = with(density) { topBarHeightDp.toPx() }
                 val topBarOffsetPxState = remember { mutableFloatStateOf(0f) }
-                val topBarScope = rememberCoroutineScope()
-                var topBarSnapJob by remember { mutableStateOf<Job?>(null) }
 
                 val expandTopBar: () -> Unit = {
-                    topBarSnapJob?.cancel()
-                    topBarSnapJob = null
                     topBarOffsetPxState.floatValue = 0f
                 }
 
@@ -429,60 +417,11 @@ class MainActivity : ComponentActivity() {
                     expandTopBar()
                 }
 
-                val topBarScrollConnection = remember(topBarHeightPx) {
-                    object : NestedScrollConnection {
-                        override fun onPostScroll(
-                            consumed: Offset,
-                            available: Offset,
-                            source: NestedScrollSource
-                        ): Offset {
-                            if (isSpotlightVisibleState.value) {
-                                topBarOffsetPxState.floatValue = 0f
-                                return Offset.Zero
-                            }
-                            topBarSnapJob?.cancel()
-                            topBarSnapJob = null
-                            val current = topBarOffsetPxState.floatValue
-                            topBarOffsetPxState.floatValue = when {
-                                // 已经滑回页面最顶部，继续下拉时顺滑展开顶栏
-                                available.y > 0f -> (current + available.y).coerceIn(-topBarHeightPx, 0f)
-                                // 手指向上浏览下方内容，顺滑收起顶栏
-                                consumed.y < 0f -> (current + consumed.y).coerceIn(-topBarHeightPx, 0f)
-                                // 在列表中间/底部向下回滑（consumed.y > 0 && available.y == 0）：保持现状绝不冒出挡卡片
-                                else -> current
-                            }
-                            return Offset.Zero
-                        }
-
-                        override suspend fun onPostFling(
-                            consumed: Velocity,
-                            available: Velocity
-                        ): Velocity {
-                            if (isSpotlightVisibleState.value) {
-                                topBarOffsetPxState.floatValue = 0f
-                                return Velocity.Zero
-                            }
-                            val currentOffset = topBarOffsetPxState.floatValue
-                            if (currentOffset < 0f && currentOffset > -topBarHeightPx) {
-                                val target = when {
-                                    available.y > 0f -> 0f
-                                    available.y < 0f -> -topBarHeightPx
-                                    currentOffset > -topBarHeightPx * 0.5f -> 0f
-                                    else -> -topBarHeightPx
-                                }
-                                topBarSnapJob?.cancel()
-                                topBarSnapJob = topBarScope.launch {
-                                    animate(
-                                        initialValue = currentOffset,
-                                        targetValue = target,
-                                        animationSpec = tween(durationMillis = 180)
-                                    ) { value, _ ->
-                                        topBarOffsetPxState.floatValue = value
-                                    }
-                                }
-                            }
-                            return Velocity.Zero
-                        }
+                val reportTopScrollOffset: (Float) -> Unit = { scrollOffsetPx ->
+                    topBarOffsetPxState.floatValue = if (isSpotlightVisibleState.value) {
+                        0f
+                    } else {
+                        (-scrollOffsetPx).coerceIn(-topBarHeightPx, 0f)
                     }
                 }
 
@@ -497,9 +436,7 @@ class MainActivity : ComponentActivity() {
                     LocalSpotlightRegistry provides spotlightRegistry
                 ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(topBarScrollConnection)
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         // Layer 1 (hazeSource): Living background + Edge-to-edge scrolling screens
                         Box(
@@ -568,6 +505,8 @@ class MainActivity : ComponentActivity() {
                                             viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
                                         },
                                         onExpandTopBar = expandTopBar,
+                                        topBarCollapsePx = topBarHeightPx,
+                                        onTopScrollOffsetChanged = reportTopScrollOffset,
                                         spotlightTarget = activeSpotlightStep?.target
                                     )
 
@@ -645,7 +584,10 @@ class MainActivity : ComponentActivity() {
                                                         onClearSession = { viewModel.clearPcSession() },
                                                         onDirectImportAsMobile = { viewModel.importPcSessionDirectlyAsMobilePack() },
                                                         onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) },
-                                                        topContentPadding = workshopInnerTopPadding
+                                                        topContentPadding = workshopInnerTopPadding,
+                                                        isPageActive = pagerState.currentPage == 0,
+                                                        topBarCollapsePx = topBarHeightPx,
+                                                        onTopScrollOffsetChanged = reportTopScrollOffset
                                                     )
 
                                                     WorkshopSubTab.STUDIO -> VoiceStudioScreen(
@@ -671,7 +613,10 @@ class MainActivity : ComponentActivity() {
                                                         onResumeDraft = { viewModel.resumeStudioDraft() },
                                                         onDiscardDraft = { viewModel.discardStudioDraft() },
                                                         onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) },
-                                                        topContentPadding = workshopInnerTopPadding
+                                                        topContentPadding = workshopInnerTopPadding,
+                                                        isPageActive = pagerState.currentPage == 1,
+                                                        topBarCollapsePx = topBarHeightPx,
+                                                        onTopScrollOffsetChanged = reportTopScrollOffset
                                                     )
                                                 }
                                             }
@@ -716,7 +661,9 @@ class MainActivity : ComponentActivity() {
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                         onOpenInStudio = { viewModel.openGameFileInStudio(it) },
                                         onExportFile = { viewModel.exportGameFile(it) },
-                                        onExpandTopBar = expandTopBar
+                                        onExpandTopBar = expandTopBar,
+                                        topBarCollapsePx = topBarHeightPx,
+                                        onTopScrollOffsetChanged = reportTopScrollOffset
                                     )
 
                                     AppTab.SETTINGS -> SettingsScreen(
@@ -767,6 +714,8 @@ class MainActivity : ComponentActivity() {
                                         onExportDiagnosticLogs = { viewModel.exportDiagnosticLogs() },
                                         onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() },
                                         onOpenConfigWizard = { showConfigWizard = true },
+                                        topBarCollapsePx = topBarHeightPx,
+                                        onTopScrollOffsetChanged = reportTopScrollOffset,
                                         spotlightTarget = activeSpotlightStep?.target
                                     )
                                 }

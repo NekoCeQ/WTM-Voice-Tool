@@ -15,8 +15,8 @@ android {
         applicationId = "com.wtmt.voicechanger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 82
-        versionName = "2.12.4.15"
+        versionCode = 83
+        versionName = "2.12.4.16"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -70,6 +70,12 @@ android {
                 )
                 else -> signingConfigs.getByName("debug")
             }
+        }
+        create("beta") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta"
+            matchingFallbacks += listOf("release")
         }
         debug {
             applicationIdSuffix = ".debug"

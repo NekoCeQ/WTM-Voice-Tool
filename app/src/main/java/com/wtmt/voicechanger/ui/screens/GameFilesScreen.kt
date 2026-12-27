@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -36,10 +37,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -65,6 +68,7 @@ import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTextStyles
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private enum class FileFilter(val label: String) {
     ALL("全部"),
@@ -85,7 +89,9 @@ fun GameFilesScreen(
     onOpenSettings: () -> Unit,
     onOpenInStudio: (GameFileEntry) -> Unit,
     onExportFile: (GameFileEntry) -> Unit,
-    onExpandTopBar: () -> Unit = {}
+    onExpandTopBar: () -> Unit = {},
+    topBarCollapsePx: Float = 0f,
+    onTopScrollOffsetChanged: (Float) -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(FileFilter.ALL) }
@@ -106,8 +112,22 @@ fun GameFilesScreen(
     }
 
     val totalSize = remember(gameFiles) { gameFiles.sumOf { it.entry.size } }
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState, topBarCollapsePx) {
+        if (topBarCollapsePx <= 0f) return@LaunchedEffect
+        snapshotFlow {
+            if (listState.firstVisibleItemIndex == 0) {
+                listState.firstVisibleItemScrollOffset.toFloat().coerceIn(0f, topBarCollapsePx)
+            } else {
+                topBarCollapsePx
+            }
+        }
+            .distinctUntilChanged()
+            .collect { onTopScrollOffsetChanged(it) }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,

@@ -118,7 +118,6 @@ import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.SmartZipPrompt
-import com.wtmt.voicechanger.ui.components.AnimatedAudioWave
 import com.wtmt.voicechanger.ui.components.EmptyStateCard
 import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.GlassCard
@@ -303,6 +302,9 @@ fun PacksScreen(
         (!config.enableFloatingOverlay || hasOverlayPermission) &&
         packs.isNotEmpty()
     val showQuickStart = !config.onboardingDismissed && !allSetupDone
+    val cannonOnlyCount = remember(packs) {
+        packs.count { PackContentDetector.isCannonOnlyPack(it) }
+    }
 
     LaunchedEffect(spotlightTarget, showUnofficialBanner, showQuickStart, hotSwapStatus.isRunning) {
         when (spotlightTarget) {
@@ -335,7 +337,7 @@ fun PacksScreen(
     ) {
         // 0. Dismissible Unofficial / Repackaged Build Provenance Notice (only shown for unofficial Release builds)
         if (showUnofficialBanner) {
-            item {
+            item(contentType = "unofficial_banner") {
                 UnofficialBuildNoticeCard(
                     report = integrityReport,
                     onOpenOfficialRepo = onOpenOfficialRepo,
@@ -346,7 +348,7 @@ fun PacksScreen(
         }
 
         // 1. Hero Launcher Console
-        item {
+        item(contentType = "hero") {
             LauncherHeroCard(
                 modifier = Modifier.spotlightTarget(SpotlightTarget.HOME_HERO_CONSOLE),
                 storageOverview = storageOverview,
@@ -370,7 +372,7 @@ fun PacksScreen(
 
         // 2. Quick-Start Onboarding Checklist (auto-hides once all 3 steps are ready)
         if (showQuickStart) {
-            item {
+            item(contentType = "quick_start") {
                 QuickStartChecklistCard(
                     storageReady = storageOverview.isReady,
                     storageLabel = storageOverview.selectedMode.shortLabel,
@@ -387,7 +389,7 @@ fun PacksScreen(
 
         // 3. Active Hot-Swap Live Pill (only shown when service is active)
         if (hotSwapStatus.isRunning) {
-            item {
+            item(contentType = "hotswap_live") {
                 GlassCard(
                     borderColor = WtmColors.TechYellow.copy(alpha = 0.45f),
                     containerColor = WtmColors.SurfaceElevated,
@@ -480,7 +482,7 @@ fun PacksScreen(
         }
 
         // 3. Voice Packs Section Header
-        item {
+        item(contentType = "section_header") {
             SectionHeader(
                 title = if (packs.size >= 4 && packCategoryFilter != 0) {
                     "我的语音包 (${filteredPacks.size}/${packs.size})"
@@ -518,12 +520,12 @@ fun PacksScreen(
         }
 
         if (packs.isEmpty()) {
-            item {
+            item(contentType = "empty_state") {
                 EmptyLibraryCard(onOpenImport = { showImportSheet = true })
             }
         } else {
             if (packs.size >= 4) {
-                item {
+                item(contentType = "filter_chips") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -539,7 +541,6 @@ fun PacksScreen(
                             border = wtmFilterChipBorder(selected = packCategoryFilter == 0),
                             label = { Text("全部 (${packs.size})", fontSize = 11.5.sp) }
                         )
-                        val cannonOnlyCount = packs.count { PackContentDetector.isCannonOnlyPack(it) }
                         FilterChip(
                             selected = packCategoryFilter == 1,
                             onClick = { packCategoryFilter = 1; onExpandTopBar() },
@@ -561,7 +562,7 @@ fun PacksScreen(
             }
 
             if (filteredPacks.isEmpty()) {
-                item {
+                item(contentType = "empty_state") {
                     GlassCard {
                         Text(
                             text = "当前分类下暂无语音包，可切换「全部」查看。",
@@ -572,7 +573,7 @@ fun PacksScreen(
                     }
                 }
             } else {
-                items(filteredPacks, key = { it.id }) { pack ->
+                items(filteredPacks, key = { it.id }, contentType = { "pack_row" }) { pack ->
                     val isSelected = pack.id in selectedPackIds
                     val isActiveOnDisk = pack.id in activePackIds
                     val isDualSlotActive = selectedVoicePack != null && selectedCannonPack != null
@@ -1446,7 +1447,12 @@ private fun LauncherHeroCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AnimatedAudioWave(color = WtmColors.SignalGreen, isActive = true)
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = WtmColors.SignalGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1766,14 +1772,6 @@ private fun SelectableVoicePackRow(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val sourceColor = when (pack.sourceType) {
-        PackSourceType.MOBILE_IMPORT -> WtmColors.TextSecondary
-        PackSourceType.PC_ADAPTED -> WtmColors.TextSecondary
-        PackSourceType.CUSTOM_STUDIO -> WtmColors.TextSecondary
-    }
-    val coveredSummary = remember(pack.id, pack.files) {
-        PcVoicePackAdapter.summarizePackCoveredLanguages(pack.files.map { it.relativePath })
-    }
     val languageBadge = remember(pack.id, pack.files) {
         PcVoicePackAdapter.formatPackLanguagesBadge(pack.files.map { it.relativePath })
     }
@@ -1798,10 +1796,10 @@ private fun SelectableVoicePackRow(
 
     val rowInteraction = remember { MutableInteractionSource() }
     val isRowPressed by rowInteraction.collectIsPressedAsState()
-    val rowScale by animateFloatAsState(
+    val rowScaleState = animateFloatAsState(
         targetValue = if (isRowPressed) 0.985f else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
         ),
         label = "pack_row_press_scale"
@@ -1823,8 +1821,9 @@ private fun SelectableVoicePackRow(
         shape = ObsidianShapes.CardMedium,
         modifier = modifier
             .graphicsLayer {
-                scaleX = rowScale
-                scaleY = rowScale
+                val s = rowScaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(ObsidianShapes.CardMedium)
             .clickable(

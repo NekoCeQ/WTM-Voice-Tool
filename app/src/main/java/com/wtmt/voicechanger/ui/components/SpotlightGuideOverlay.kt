@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.ui.AppTab
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class SpotlightTarget {
@@ -70,17 +71,48 @@ enum class SpotlightTarget {
 }
 
 class SpotlightRegistry {
+    private val latestBounds = HashMap<SpotlightTarget, Rect>()
     val bounds = mutableStateMapOf<SpotlightTarget, Rect>()
 
+    @Volatile
+    private var overlayActive = false
+
     fun update(target: SpotlightTarget, rect: Rect) {
-        if (rect.width > 1f && rect.height > 1f) {
+        if (rect.width <= 1f || rect.height <= 1f) return
+        val prev = latestBounds[target]
+        if (prev != null &&
+            abs(prev.left - rect.left) < 0.5f &&
+            abs(prev.top - rect.top) < 0.5f &&
+            abs(prev.right - rect.right) < 0.5f &&
+            abs(prev.bottom - rect.bottom) < 0.5f
+        ) {
+            return
+        }
+        latestBounds[target] = rect
+        if (overlayActive) {
             bounds[target] = rect
         }
     }
 
     fun clear(target: SpotlightTarget) {
-        bounds.remove(target)
+        latestBounds.remove(target)
+        if (overlayActive) {
+            bounds.remove(target)
+        }
     }
+
+    fun setOverlayActive(active: Boolean) {
+        if (overlayActive == active) return
+        overlayActive = active
+        if (active) {
+            bounds.clear()
+            bounds.putAll(latestBounds)
+        } else {
+            bounds.clear()
+        }
+    }
+
+    fun peek(target: SpotlightTarget): Rect? = latestBounds[target]
 }
 
 val LocalSpotlightRegistry = compositionLocalOf<SpotlightRegistry?> { null }
@@ -187,7 +219,7 @@ fun SpotlightGuideOverlay(
     var overlaySize by remember { mutableStateOf(IntSize.Zero) }
     var bubbleHeightPx by remember { mutableIntStateOf(0) }
 
-    val rawRect = registry.bounds[step.target]
+    val rawRect = registry.bounds[step.target] ?: registry.peek(step.target)
     val clampedTargetRect = if (rawRect != null && overlaySize.width > 0 && overlaySize.height > 0) {
         val localLeft = (rawRect.left - overlayOrigin.x - padPx).coerceIn(minClampPx, overlaySize.width - minClampPx)
         val localTop = (rawRect.top - overlayOrigin.y - padPx).coerceIn(minClampPx, overlaySize.height - minClampPx)

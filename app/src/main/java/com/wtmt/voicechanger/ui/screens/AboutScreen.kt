@@ -682,18 +682,19 @@ private fun AboutTopBar(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val topBarHazeStyle = remember(WtmColors.BgDark, WtmColors.TopBarOverlayTint) {
+        HazeStyle(
+            backgroundColor = WtmColors.BgDark,
+            tint = HazeTint(WtmColors.TopBarOverlayTint),
+            blurRadius = 16.dp,
+            noiseFactor = 0f
+        )
+    }
     val bgModifier = if (liquidEnabled) {
-        Modifier
-            .hazeEffect(
-                state = hazeState,
-                style = HazeStyle(
-                    backgroundColor = WtmColors.BgDark,
-                    tint = HazeTint(WtmColors.TopBarHazeTint),
-                    blurRadius = 24.dp,
-                    noiseFactor = 0f
-                )
-            )
-            .background(WtmColors.TopBarOverlayTint)
+        Modifier.hazeEffect(
+            state = hazeState,
+            style = topBarHazeStyle
+        )
     } else {
         Modifier.background(WtmColors.SurfaceDark.copy(alpha = 0.96f))
     }

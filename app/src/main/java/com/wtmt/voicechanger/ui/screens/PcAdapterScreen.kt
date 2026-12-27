@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.adapter.BankMappingItem
@@ -97,7 +98,8 @@ fun PcAdapterScreen(
     onUpdateTargetPath: (String, String) -> Unit,
     onClearSession: () -> Unit,
     onDirectImportAsMobile: () -> Unit,
-    onBuildPack: (String, String) -> Unit
+    onBuildPack: (String, String) -> Unit,
+    topContentPadding: Dp = 0.dp
 ) {
     var editingMappingItem by remember { mutableStateOf<BankMappingItem?>(null) }
     var showBuildSheet by remember { mutableStateOf(false) }
@@ -110,7 +112,7 @@ fun PcAdapterScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             GlassCard(containerColor = WtmColors.SurfaceElevated) {
@@ -270,8 +272,8 @@ fun PcAdapterScreen(
         return
     }
 
-    val enabledCount = session.items.count { it.enabled }
-    val unmatchedCount = session.items.count { it.confidence == MatchConfidence.UNMATCHED }
+    val enabledCount = remember(session.items) { session.items.count { it.enabled } }
+    val unmatchedCount = remember(session.items) { session.items.count { it.confidence == MatchConfidence.UNMATCHED } }
     val displayedItems = remember(session.items, mappingFilter) {
         if (session.items.size < 8) session.items
         else when (mappingFilter) {
@@ -284,10 +286,10 @@ fun PcAdapterScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
+            item(contentType = "session_summary") {
                 GlassCard(containerColor = WtmColors.SurfaceElevated) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -615,7 +617,7 @@ fun PcAdapterScreen(
             }
 
             if (session.items.size >= 8) {
-                item {
+                item(contentType = "mapping_filter") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -651,7 +653,7 @@ fun PcAdapterScreen(
                 }
             }
 
-            items(displayedItems, key = { it.id }) { item ->
+            items(displayedItems, key = { it.id }, contentType = { "mapping_card" }) { item ->
                 BankMappingCard(
                     item = item,
                     onToggle = { onToggleEnabled(item.id, it) },
@@ -807,7 +809,7 @@ fun PcAdapterScreen(
                             .weight(1f, fill = false),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(sortedGameBanks) { gb ->
+                        items(sortedGameBanks, key = { it }, contentType = { "game_bank_option" }) { gb ->
                             val isExact = gb == targetText
                             val isSubMatch = q.isNotEmpty() && gb.lowercase().contains(q)
                             GlassCard(

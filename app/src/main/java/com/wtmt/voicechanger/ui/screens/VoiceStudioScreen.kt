@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.data.GameSoundItem
@@ -103,7 +104,8 @@ fun VoiceStudioScreen(
     onCloseBank: () -> Unit,
     onResumeDraft: () -> Unit,
     onDiscardDraft: () -> Unit,
-    onRepackAndSave: (String, String) -> Unit
+    onRepackAndSave: (String, String) -> Unit,
+    topContentPadding: Dp = 0.dp
 ) {
     var showGameBankSheet by remember { mutableStateOf(false) }
     var showRepackSheet by remember { mutableStateOf(false) }
@@ -117,7 +119,7 @@ fun VoiceStudioScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             val draftSummary = studioState.draftSummary
@@ -286,10 +288,10 @@ fun VoiceStudioScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item {
+                item(contentType = "studio_controls") {
                     GlassCard(containerColor = WtmColors.SurfaceElevated) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -451,7 +453,7 @@ fun VoiceStudioScreen(
                 }
 
                 if (block != null && block.samples.isNotEmpty()) {
-                    item {
+                    item(contentType = "studio_search") {
                         OutlinedTextField(
                             value = studioState.searchQuery,
                             onValueChange = onSearchChange,
@@ -471,7 +473,7 @@ fun VoiceStudioScreen(
                         )
                     }
 
-                    items(filteredSamples, key = { it.index }) { sample ->
+                    items(filteredSamples, key = { it.index }, contentType = { "studio_sample" }) { sample ->
                         StudioSampleRow(
                             sample = sample,
                             canDecodeOriginal = block.mode.canPreviewAudio,
@@ -486,7 +488,7 @@ fun VoiceStudioScreen(
                         )
                     }
                 } else {
-                    item {
+                    item(contentType = "studio_empty") {
                         GlassCard {
                             Text(
                                 text = "该 Bank 未包含可编辑的 FSB5 音频槽位（可能是纯事件索引 Bank，请选择对应的 *.assets.bank）。",
@@ -664,7 +666,7 @@ fun VoiceStudioScreen(
                             .weight(1f, fill = false),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(filteredGameBanks, key = { it.entry.relativePath }) { item ->
+                        items(filteredGameBanks, key = { it.entry.relativePath }, contentType = { "studio_game_bank" }) { item ->
                             GlassCard(
                                 containerColor = sheetInnerCardColor(),
                                 shape = ObsidianShapes.CardMedium,

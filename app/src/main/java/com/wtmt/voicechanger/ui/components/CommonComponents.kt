@@ -4,8 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,9 +65,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -143,26 +145,30 @@ fun ObsidianAmbientBackground(modifier: Modifier = Modifier) {
 
     val glowColor = WtmColors.TechYellow.copy(alpha = if (isLight) 0.06f else 0.08f)
 
-    Canvas(
+    Spacer(
         modifier = modifier
             .fillMaxSize()
             .background(WtmColors.BgDark)
-    ) {
-        val center = Offset(
-            x = size.width * 0.5f,
-            y = -size.width * 0.15f
-        )
-        val radius = size.width * 1.1f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(glowColor, Color.Transparent),
-                center = center,
-                radius = radius
-            ),
-            radius = radius,
-            center = center
-        )
-    }
+            .drawWithCache {
+                val center = Offset(
+                    x = size.width * 0.5f,
+                    y = -size.width * 0.15f
+                )
+                val radius = size.width * 1.1f
+                val brush = Brush.radialGradient(
+                    colors = listOf(glowColor, Color.Transparent),
+                    center = center,
+                    radius = radius
+                )
+                onDrawBehind {
+                    drawCircle(
+                        brush = brush,
+                        radius = radius,
+                        center = center
+                    )
+                }
+            }
+    )
 }
 
 /**
@@ -277,7 +283,7 @@ fun <T> ObsidianSegmentedBar(
     labelOf: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    pageFraction: Float? = null
+    pageFractionProvider: (() -> Float)? = null
 ) {
     val selectedIndex = items.indexOf(selected).coerceAtLeast(0)
     val isLight = WtmColors.IsLight
@@ -294,23 +300,22 @@ fun <T> ObsidianSegmentedBar(
             .padding(4.dp)
     ) {
         val segmentWidth = maxWidth / items.size.coerceAtLeast(1)
-        val animatedOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
+        val animatedIndexState = animateFloatAsState(
+            targetValue = selectedIndex.toFloat(),
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMedium
             ),
-            label = "seg_offset"
+            label = "seg_index"
         )
-        val indicatorOffset = if (pageFraction != null) {
-            segmentWidth * pageFraction.coerceIn(0f, (items.size - 1).coerceAtLeast(0).toFloat())
-        } else {
-            animatedOffset
-        }
 
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffset)
+                .graphicsLayer {
+                    val maxIdx = (items.size - 1).coerceAtLeast(0).toFloat()
+                    val frac = (pageFractionProvider?.invoke() ?: animatedIndexState.value).coerceIn(0f, maxIdx)
+                    translationX = frac * size.width
+                }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .then(
@@ -367,46 +372,63 @@ fun AnimatedAudioWave(
     isActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    if (!isActive) {
+        val staticFracs = remember { floatArrayOf(0.30f, 0.50f, 0.35f, 0.25f) }
+        Canvas(modifier = modifier.size(width = 18.dp, height = 14.dp)) {
+            val barWidth = 2.5.dp.toPx()
+            val gap = 2.5.dp.toPx()
+            val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+            for (i in staticFracs.indices) {
+                val h = size.height * staticFracs[i]
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(x = i * (barWidth + gap), y = size.height - h),
+                    size = Size(width = barWidth, height = h),
+                    cornerRadius = corner
+                )
+            }
+        }
+        return
+    }
+
     val transition = rememberInfiniteTransition(label = "audio_wave")
-    val bar1 by transition.animateFloat(
+    val bar1State = transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "b1"
     )
-    val bar2 by transition.animateFloat(
+    val bar2State = transition.animateFloat(
         initialValue = 0.9f,
         targetValue = 0.2f,
         animationSpec = infiniteRepeatable(tween(340, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "b2"
     )
-    val bar3 by transition.animateFloat(
+    val bar3State = transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 0.95f,
         animationSpec = infiniteRepeatable(tween(510, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "b3"
     )
-    val bar4 by transition.animateFloat(
+    val bar4State = transition.animateFloat(
         initialValue = 0.75f,
         targetValue = 0.25f,
         animationSpec = infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "b4"
     )
 
-    val heights = if (isActive) listOf(bar1, bar2, bar3, bar4) else listOf(0.3f, 0.5f, 0.35f, 0.25f)
-
-    Row(
-        modifier = modifier.height(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        heights.forEach { frac ->
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .fillMaxHeight(frac)
-                    .clip(ObsidianShapes.Pill)
-                    .background(color)
+    Canvas(modifier = modifier.size(width = 18.dp, height = 14.dp)) {
+        val barWidth = 2.5.dp.toPx()
+        val gap = 2.5.dp.toPx()
+        val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val fracs = floatArrayOf(bar1State.value, bar2State.value, bar3State.value, bar4State.value)
+        for (i in fracs.indices) {
+            val h = size.height * fracs[i]
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x = i * (barWidth + gap), y = size.height - h),
+                size = Size(width = barWidth, height = h),
+                cornerRadius = corner
             )
         }
     }

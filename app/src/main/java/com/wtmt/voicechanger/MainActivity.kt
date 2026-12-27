@@ -21,7 +21,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -90,13 +89,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -109,9 +108,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
-import kotlin.math.roundToInt
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -271,6 +268,29 @@ class MainActivity : ComponentActivity() {
             }
 
             WtmTheme(accent = config.themeAccent, themeMode = config.themeMode) {
+                var spotlightStepIndex by remember { mutableStateOf<Int?>(null) }
+                val spotlightRegistry = remember { SpotlightRegistry() }
+
+                if (!config.disclaimerAccepted) {
+                    CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
+                        WelcomeOnboardingScreen(
+                            isReplayMode = false,
+                            onEnterWithSpotlightGuide = {
+                                viewModel.selectTab(AppTab.HOME)
+                                spotlightRegistry.setOverlayActive(true)
+                                spotlightStepIndex = 0
+                                viewModel.acceptDisclaimer()
+                            },
+                            onSkipGuideAndEnter = {
+                                viewModel.acceptDisclaimer()
+                            },
+                            onDeclineExit = { finish() },
+                            onCloseReplay = {}
+                        )
+                    }
+                    return@WtmTheme
+                }
+
                 val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
                 val packs by viewModel.packs.collectAsStateWithLifecycle()
                 val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
@@ -328,26 +348,30 @@ class MainActivity : ComponentActivity() {
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val topBarHeightDp = 58.dp
                 val topBarHeightPx = with(density) { topBarHeightDp.toPx() }
-                var topBarOffsetPx by remember { mutableFloatStateOf(0f) }
+                val topBarOffsetPxState = remember { mutableFloatStateOf(0f) }
                 val topBarScope = rememberCoroutineScope()
                 var topBarSnapJob by remember { mutableStateOf<Job?>(null) }
 
                 val expandTopBar: () -> Unit = {
                     topBarSnapJob?.cancel()
                     topBarSnapJob = null
-                    topBarOffsetPx = 0f
+                    topBarOffsetPxState.floatValue = 0f
                 }
 
                 var showReplayWelcome by remember { mutableStateOf(false) }
-                var spotlightStepIndex by remember { mutableStateOf<Int?>(null) }
-                val spotlightRegistry = remember { SpotlightRegistry() }
                 val activeSpotlightStep = spotlightStepIndex?.let { WtmSpotlightSteps.getOrNull(it) }
+                val isSpotlightVisible = spotlightStepIndex != null && config.disclaimerAccepted && !showReplayWelcome && !showAboutScreen
+
+                LaunchedEffect(isSpotlightVisible) {
+                    spotlightRegistry.setOverlayActive(isSpotlightVisible)
+                }
 
                 val startSpotlightTour: () -> Unit = {
                     showAboutScreen = false
                     showGuideSheet = false
                     viewModel.selectTab(AppTab.HOME)
                     expandTopBar()
+                    spotlightRegistry.setOverlayActive(true)
                     spotlightStepIndex = 0
                 }
 
@@ -379,10 +403,10 @@ class MainActivity : ComponentActivity() {
                         ): Offset {
                             topBarSnapJob?.cancel()
                             topBarSnapJob = null
-                            topBarOffsetPx = if (available.y > 0f) {
+                            topBarOffsetPxState.floatValue = if (available.y > 0f) {
                                 0f
                             } else {
-                                (topBarOffsetPx + consumed.y).coerceIn(-topBarHeightPx, 0f)
+                                (topBarOffsetPxState.floatValue + consumed.y).coerceIn(-topBarHeightPx, 0f)
                             }
                             return Offset.Zero
                         }
@@ -391,22 +415,22 @@ class MainActivity : ComponentActivity() {
                             consumed: Velocity,
                             available: Velocity
                         ): Velocity {
-                            if (topBarOffsetPx < 0f && topBarOffsetPx > -topBarHeightPx) {
+                            val currentOffset = topBarOffsetPxState.floatValue
+                            if (currentOffset < 0f && currentOffset > -topBarHeightPx) {
                                 val target = when {
                                     available.y > 0f -> 0f
                                     available.y < 0f -> -topBarHeightPx
-                                    topBarOffsetPx > -topBarHeightPx * 0.5f -> 0f
+                                    currentOffset > -topBarHeightPx * 0.5f -> 0f
                                     else -> -topBarHeightPx
                                 }
                                 topBarSnapJob?.cancel()
-                                val start = topBarOffsetPx
                                 topBarSnapJob = topBarScope.launch {
                                     animate(
-                                        initialValue = start,
+                                        initialValue = currentOffset,
                                         targetValue = target,
                                         animationSpec = tween(durationMillis = 180)
                                     ) { value, _ ->
-                                        topBarOffsetPx = value
+                                        topBarOffsetPxState.floatValue = value
                                     }
                                 }
                             }
@@ -418,6 +442,8 @@ class MainActivity : ComponentActivity() {
                 val topContentInset = statusBarTop + topBarHeightDp + 4.dp
                 val bottomContentInset = navBarBottom + if (config.enableFloatingBottomBar) 96.dp else 72.dp
                 val screenInsets = PaddingValues(top = topContentInset, bottom = bottomContentInset)
+                val gameFileEntries = remember(gameFiles) { gameFiles.map { it.entry } }
+                val tabStateHolder = rememberSaveableStateHolder()
 
                 CompositionLocalProvider(
                     LocalLiquidGlassEnabled provides config.enableLiquidGlass,
@@ -438,15 +464,16 @@ class MainActivity : ComponentActivity() {
 
                             Crossfade(
                                 targetState = selectedTab,
-                                animationSpec = tween(durationMillis = 180),
+                                animationSpec = tween(durationMillis = 120),
                                 label = "main_tab_crossfade"
                             ) { currentTab ->
+                                tabStateHolder.SaveableStateProvider(currentTab) {
                                 when (currentTab) {
                                     AppTab.HOME -> PacksScreen(
                                         config = config,
                                         storageOverview = storageOverview,
                                         packs = packs,
-                                        gameFiles = gameFiles.map { it.entry },
+                                        gameFiles = gameFileEntries,
                                         backupManifest = backupManifest,
                                         hotSwapStatus = hotSwapStatus,
                                         hasOverlayPermission = hasOverlayPermission,
@@ -498,8 +525,6 @@ class MainActivity : ComponentActivity() {
                                     )
 
                                     AppTab.WORKSHOP -> {
-                                        val workshopTopPadding = (topContentInset + with(density) { topBarOffsetPx.toDp() })
-                                            .coerceAtLeast(statusBarTop + 4.dp)
                                         val pagerState = rememberPagerState(
                                             initialPage = workshopSubTab.ordinal,
                                             pageCount = { WorkshopSubTab.entries.size }
@@ -539,30 +564,25 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                         }
-                                        val pagerFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                            .coerceIn(0f, (WorkshopSubTab.entries.size - 1).toFloat())
-                                        Column(
+                                        val workshopBarBackdrop = remember(WtmColors.BgDark) {
+                                            Brush.verticalGradient(
+                                                colorStops = arrayOf(
+                                                    0.0f to WtmColors.BgDark.copy(alpha = 0.96f),
+                                                    0.80f to WtmColors.BgDark.copy(alpha = 0.90f),
+                                                    1.0f to Color.Transparent
+                                                )
+                                            )
+                                        }
+                                        val workshopInnerTopPadding = topContentInset + 64.dp
+                                        Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(top = workshopTopPadding, bottom = bottomContentInset)
+                                                .padding(bottom = bottomContentInset)
                                         ) {
-                                            ObsidianSegmentedBar(
-                                                items = WorkshopSubTab.entries,
-                                                selected = workshopSubTab,
-                                                labelOf = { it.label },
-                                                onSelect = {
-                                                    viewModel.selectWorkshopSubTab(it)
-                                                    workshopTabTapTick++
-                                                },
-                                                modifier = Modifier
-                                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                                                    .spotlightTarget(SpotlightTarget.WORKSHOP_SEGMENT_BAR),
-                                                pageFraction = pagerFraction
-                                            )
                                             HorizontalPager(
                                                 state = pagerState,
                                                 beyondViewportPageCount = 1,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier.fillMaxSize()
                                             ) { page ->
                                                 when (WorkshopSubTab.entries[page]) {
                                                     WorkshopSubTab.PC_ADAPTER -> PcAdapterScreen(
@@ -577,7 +597,8 @@ class MainActivity : ComponentActivity() {
                                                         onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
                                                         onClearSession = { viewModel.clearPcSession() },
                                                         onDirectImportAsMobile = { viewModel.importPcSessionDirectlyAsMobilePack() },
-                                                        onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) }
+                                                        onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) },
+                                                        topContentPadding = workshopInnerTopPadding
                                                     )
 
                                                     WorkshopSubTab.STUDIO -> VoiceStudioScreen(
@@ -602,9 +623,38 @@ class MainActivity : ComponentActivity() {
                                                         onCloseBank = { viewModel.closeStudioBank() },
                                                         onResumeDraft = { viewModel.resumeStudioDraft() },
                                                         onDiscardDraft = { viewModel.discardStudioDraft() },
-                                                        onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) }
+                                                        onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) },
+                                                        topContentPadding = workshopInnerTopPadding
                                                     )
                                                 }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .fillMaxWidth()
+                                                    .padding(top = statusBarTop + 4.dp)
+                                                    .graphicsLayer {
+                                                        translationY = (topBarHeightPx + topBarOffsetPxState.floatValue)
+                                                            .coerceIn(0f, topBarHeightPx)
+                                                    }
+                                                    .background(workshopBarBackdrop)
+                                            ) {
+                                                ObsidianSegmentedBar(
+                                                    items = WorkshopSubTab.entries,
+                                                    selected = workshopSubTab,
+                                                    labelOf = { it.label },
+                                                    onSelect = {
+                                                        viewModel.selectWorkshopSubTab(it)
+                                                        workshopTabTapTick++
+                                                    },
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                                        .spotlightTarget(SpotlightTarget.WORKSHOP_SEGMENT_BAR),
+                                                    pageFractionProvider = {
+                                                        (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                                            .coerceIn(0f, (WorkshopSubTab.entries.size - 1).toFloat())
+                                                    }
+                                                )
                                             }
                                         }
                                     }
@@ -672,6 +722,7 @@ class MainActivity : ComponentActivity() {
                                         spotlightTarget = activeSpotlightStep?.target
                                     )
                                 }
+                                }
                             }
                         }
 
@@ -693,7 +744,6 @@ class MainActivity : ComponentActivity() {
                         )
 
                         // Layer 2.5: Single shared scroll-away TopBar (clipped cleanly beneath system status bar)
-                        val topBarAlpha = (1f + topBarOffsetPx / topBarHeightPx).coerceIn(0f, 1f)
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
@@ -707,9 +757,11 @@ class MainActivity : ComponentActivity() {
                                 storageOverview = storageOverview,
                                 onHelpClick = { showGuideSheet = true },
                                 onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
-                                modifier = Modifier
-                                    .offset { IntOffset(0, topBarOffsetPx.roundToInt()) }
-                                    .graphicsLayer { alpha = topBarAlpha }
+                                modifier = Modifier.graphicsLayer {
+                                    val offset = topBarOffsetPxState.floatValue
+                                    translationY = offset
+                                    alpha = (1f + offset / topBarHeightPx).coerceIn(0f, 1f)
+                                }
                             )
                         }
 
@@ -844,25 +896,16 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                if (!config.disclaimerAccepted || showReplayWelcome) {
-                    val isReplay = showReplayWelcome && config.disclaimerAccepted
+                if (showReplayWelcome) {
                     CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
                         WelcomeOnboardingScreen(
-                            isReplayMode = isReplay,
+                            isReplayMode = true,
                             onEnterWithSpotlightGuide = {
-                                if (isReplay) {
-                                    showReplayWelcome = false
-                                } else {
-                                    viewModel.acceptDisclaimer()
-                                }
+                                showReplayWelcome = false
                                 startSpotlightTour()
                             },
                             onSkipGuideAndEnter = {
-                                if (isReplay) {
-                                    showReplayWelcome = false
-                                } else {
-                                    viewModel.acceptDisclaimer()
-                                }
+                                showReplayWelcome = false
                             },
                             onDeclineExit = { finish() },
                             onCloseReplay = { showReplayWelcome = false }
@@ -1082,15 +1125,18 @@ private fun LiquidBottomNavigation(
     val selectedIndex = tabs.indexOfFirst { it.tab == selectedTab }.coerceAtLeast(0)
 
     if (floatingEnabled) {
+        val floatingHazeStyle = remember(WtmColors.BgDark, WtmColors.BottomBarHazeTint) {
+            HazeStyle(
+                backgroundColor = WtmColors.BgDark,
+                tint = HazeTint(WtmColors.BottomBarHazeTint),
+                blurRadius = 16.dp,
+                noiseFactor = 0f
+            )
+        }
         val dockBlurMod = if (liquidEnabled) {
             Modifier.hazeEffect(
                 state = hazeState,
-                style = HazeStyle(
-                    backgroundColor = WtmColors.BgDark,
-                    tint = HazeTint(WtmColors.BottomBarHazeTint),
-                    blurRadius = 22.dp,
-                    noiseFactor = 0f
-                )
+                style = floatingHazeStyle
             )
         } else {
             Modifier.background(WtmColors.SurfaceElevated.copy(alpha = 0.96f))
@@ -1122,15 +1168,14 @@ private fun LiquidBottomNavigation(
                     .padding(5.dp)
             ) {
                 val tabWidth = maxWidth / tabs.size
-                val indicatorOffset by animateDpAsState(
-                    targetValue = tabWidth * selectedIndex,
+                val indicatorIndexState = animateFloatAsState(
+                    targetValue = selectedIndex.toFloat(),
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
                         stiffness = Spring.StiffnessMedium
                     ),
                     label = "floating_dock_indicator"
                 )
-                val clampedIndicatorOffset = indicatorOffset.coerceIn(0.dp, (maxWidth - tabWidth).coerceAtLeast(0.dp))
 
                 Box(
                     modifier = Modifier
@@ -1140,7 +1185,9 @@ private fun LiquidBottomNavigation(
                     // Sliding clean pill indicator clamped inside outer track
                     Box(
                         modifier = Modifier
-                            .offset(x = clampedIndicatorOffset)
+                            .graphicsLayer {
+                                translationX = indicatorIndexState.value.coerceIn(0f, (tabs.size - 1).toFloat()) * size.width
+                            }
                             .width(tabWidth)
                             .fillMaxHeight()
                             .clip(ObsidianShapes.Pill)
@@ -1162,7 +1209,7 @@ private fun LiquidBottomNavigation(
                         tabs.forEach { spec ->
                             val isSelected = spec.tab == selectedTab
                             val interaction = remember { MutableInteractionSource() }
-                            val iconScale by animateFloatAsState(
+                            val iconScaleState = animateFloatAsState(
                                 targetValue = if (isSelected) 1.06f else 1.0f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioNoBouncy,
@@ -1200,7 +1247,11 @@ private fun LiquidBottomNavigation(
                                         tint = iconTint,
                                         modifier = Modifier
                                             .size(24.dp)
-                                            .scale(iconScale)
+                                            .graphicsLayer {
+                                                val s = iconScaleState.value
+                                                scaleX = s
+                                                scaleY = s
+                                            }
                                     )
                                     Text(
                                         text = spec.tab.label,
@@ -1223,15 +1274,18 @@ private fun LiquidBottomNavigation(
         }
     } else {
         // Classic docked full-width bar
+        val dockedHazeStyle = remember(WtmColors.BgDark, WtmColors.DockedBarHazeTint) {
+            HazeStyle(
+                backgroundColor = WtmColors.BgDark,
+                tint = HazeTint(WtmColors.DockedBarHazeTint),
+                blurRadius = 16.dp,
+                noiseFactor = 0f
+            )
+        }
         val dockedBg = if (liquidEnabled) {
             Modifier.hazeEffect(
                 state = hazeState,
-                style = HazeStyle(
-                    backgroundColor = WtmColors.BgDark,
-                    tint = HazeTint(WtmColors.DockedBarHazeTint),
-                    blurRadius = 20.dp,
-                    noiseFactor = 0f
-                )
+                style = dockedHazeStyle
             )
         } else {
             Modifier.background(WtmColors.SurfaceDark)

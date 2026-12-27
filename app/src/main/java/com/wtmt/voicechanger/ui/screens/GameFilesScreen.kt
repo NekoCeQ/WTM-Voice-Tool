@@ -117,7 +117,7 @@ fun GameFilesScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(contentType = "files_overview") {
             GlassCard(containerColor = WtmColors.SurfaceElevated) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -166,7 +166,7 @@ fun GameFilesScreen(
         }
 
         if (!storageOverview.isReady) {
-            item {
+            item(contentType = "files_empty") {
                 EmptyStateCard(
                     icon = Icons.Rounded.Lock,
                     iconTint = WtmColors.AlertCrimson,
@@ -178,7 +178,7 @@ fun GameFilesScreen(
                 )
             }
         } else {
-            item {
+            item(contentType = "files_search") {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it; onExpandTopBar() },
@@ -198,7 +198,7 @@ fun GameFilesScreen(
                 )
             }
 
-            item {
+            item(contentType = "files_filter") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -220,7 +220,7 @@ fun GameFilesScreen(
             }
 
             if (filtered.isEmpty()) {
-                item {
+                item(contentType = "files_empty") {
                     EmptyStateCard(
                         icon = Icons.Rounded.FolderOpen,
                         iconTint = WtmColors.TextSecondary,
@@ -243,13 +243,13 @@ fun GameFilesScreen(
                     )
                 }
             } else {
-                item {
+                item(contentType = "files_header") {
                     SectionHeader(
                         title = "文件列表 (${filtered.size})",
                         subtitle = "轻点任意文件可提取导出或送入自制工坊"
                     )
                 }
-                items(filtered, key = { it.entry.relativePath }) { item ->
+                items(filtered, key = { it.entry.relativePath }, contentType = { "game_file_row" }) { item ->
                     val statusColor = when (item.status) {
                         GameFileStatus.MODDED -> WtmColors.TechYellow
                         GameFileStatus.ADDED -> WtmColors.PurpleTag

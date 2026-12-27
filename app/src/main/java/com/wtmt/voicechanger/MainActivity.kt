@@ -20,6 +20,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -87,6 +88,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -108,6 +110,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -137,6 +140,7 @@ import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
 import com.wtmt.voicechanger.ui.screens.AboutSubScreen
 import com.wtmt.voicechanger.ui.screens.GameFilesScreen
 import com.wtmt.voicechanger.ui.screens.PacksScreen
@@ -155,6 +159,8 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 import java.io.File
 
@@ -316,11 +322,25 @@ class MainActivity : ComponentActivity() {
                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val topBarHeightDp = 58.dp
                 val topBarHeightPx = with(density) { topBarHeightDp.toPx() }
-                var contentScrolledPx by remember { mutableFloatStateOf(0f) }
-                val topBarOffsetPx = (-contentScrolledPx).coerceIn(-topBarHeightPx, 0f)
+                var topBarOffsetPx by remember { mutableFloatStateOf(0f) }
+                val topBarScope = rememberCoroutineScope()
+                var topBarSnapJob by remember { mutableStateOf<Job?>(null) }
 
-                LaunchedEffect(selectedTab, workshopSubTab) {
-                    contentScrolledPx = 0f
+                val expandTopBar: () -> Unit = {
+                    topBarSnapJob?.cancel()
+                    topBarSnapJob = null
+                    topBarOffsetPx = 0f
+                }
+
+                LaunchedEffect(
+                    selectedTab,
+                    workshopSubTab,
+                    packs.size,
+                    pcSession?.stagingDir?.absolutePath,
+                    studioState.sourceFile?.absolutePath,
+                    studioState.searchQuery
+                ) {
+                    expandTopBar()
                 }
 
                 val topBarScrollConnection = remember(topBarHeightPx) {
@@ -330,12 +350,40 @@ class MainActivity : ComponentActivity() {
                             available: Offset,
                             source: NestedScrollSource
                         ): Offset {
-                            contentScrolledPx = if (available.y > 0f) {
+                            topBarSnapJob?.cancel()
+                            topBarSnapJob = null
+                            topBarOffsetPx = if (available.y > 0f) {
                                 0f
                             } else {
-                                (contentScrolledPx - consumed.y).coerceAtLeast(0f)
+                                (topBarOffsetPx + consumed.y).coerceIn(-topBarHeightPx, 0f)
                             }
                             return Offset.Zero
+                        }
+
+                        override suspend fun onPostFling(
+                            consumed: Velocity,
+                            available: Velocity
+                        ): Velocity {
+                            if (topBarOffsetPx < 0f && topBarOffsetPx > -topBarHeightPx) {
+                                val target = when {
+                                    available.y > 0f -> 0f
+                                    available.y < 0f -> -topBarHeightPx
+                                    topBarOffsetPx > -topBarHeightPx * 0.5f -> 0f
+                                    else -> -topBarHeightPx
+                                }
+                                topBarSnapJob?.cancel()
+                                val start = topBarOffsetPx
+                                topBarSnapJob = topBarScope.launch {
+                                    animate(
+                                        initialValue = start,
+                                        targetValue = target,
+                                        animationSpec = tween(durationMillis = 180)
+                                    ) { value, _ ->
+                                        topBarOffsetPx = value
+                                    }
+                                }
+                            }
+                            return Velocity.Zero
                         }
                     }
                 }
@@ -414,7 +462,8 @@ class MainActivity : ComponentActivity() {
                                         onOpenPcAdapter = {
                                             viewModel.selectTab(AppTab.WORKSHOP)
                                             viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
-                                        }
+                                        },
+                                        onExpandTopBar = expandTopBar
                                     )
 
                                     AppTab.WORKSHOP -> {
@@ -536,7 +585,8 @@ class MainActivity : ComponentActivity() {
                                         onRefresh = { viewModel.refreshStorageAndGameDir() },
                                         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                                         onOpenInStudio = { viewModel.openGameFileInStudio(it) },
-                                        onExportFile = { viewModel.exportGameFile(it) }
+                                        onExportFile = { viewModel.exportGameFile(it) },
+                                        onExpandTopBar = expandTopBar
                                     )
 
                                     AppTab.SETTINGS -> SettingsScreen(
@@ -877,8 +927,8 @@ private fun SharedScrollAwayTopBar(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
-                    .background(if (WtmColors.IsLight) Color.White.copy(alpha = 0.88f) else WtmColors.SurfaceElevated.copy(alpha = 0.72f))
-                    .border(0.75.dp, WtmColors.BorderSubtle, CircleShape)
+                    .background(if (WtmColors.IsLight) WtmColors.SurfaceElevated else WtmColors.SurfaceElevated.copy(alpha = 0.72f))
+                    .border(0.75.dp, WtmColors.BorderGlass, CircleShape)
                     .clickable(onClick = onHelpClick),
                 contentAlignment = Alignment.Center
             ) {
@@ -969,14 +1019,14 @@ private fun LiquidBottomNavigation(
                     .shadow(
                         elevation = if (WtmColors.IsLight) 10.dp else 18.dp,
                         shape = ObsidianShapes.Pill,
-                        ambientColor = Color(0xFF0F172A).copy(alpha = if (WtmColors.IsLight) 0.14f else 1f),
-                        spotColor = Color(0xFF0F172A).copy(alpha = if (WtmColors.IsLight) 0.18f else 1f)
+                        ambientColor = (if (WtmColors.IsLight) Color(0xFF3D3529) else Color(0xFF0F172A)).copy(alpha = if (WtmColors.IsLight) 0.14f else 1f),
+                        spotColor = (if (WtmColors.IsLight) Color(0xFF3D3529) else Color(0xFF0F172A)).copy(alpha = if (WtmColors.IsLight) 0.18f else 1f)
                     )
                     .clip(ObsidianShapes.Pill)
                     .then(dockBlurMod)
                     .border(
                         width = 0.75.dp,
-                        color = WtmColors.BorderSubtle,
+                        color = WtmColors.BorderGlass,
                         shape = ObsidianShapes.Pill
                     )
                     .padding(5.dp)
@@ -1006,14 +1056,14 @@ private fun LiquidBottomNavigation(
                             .clip(ObsidianShapes.Pill)
                             .background(
                                 if (WtmColors.IsLight) {
-                                    WtmColors.TechYellow.copy(alpha = 0.12f)
+                                    WtmColors.TechYellow.copy(alpha = 0.14f)
                                 } else {
                                     Color.White.copy(alpha = 0.12f)
                                 }
                             )
                             .border(
                                 width = 0.5.dp,
-                                color = WtmColors.BorderSubtle,
+                                color = WtmColors.BorderGlass,
                                 shape = ObsidianShapes.Pill
                             )
                     )
@@ -1120,10 +1170,17 @@ private fun LiquidBottomNavigation(
                             .clip(ObsidianShapes.Pill)
                             .background(
                                 if (isSelected) {
-                                    if (WtmColors.IsLight) WtmColors.TechYellow.copy(alpha = 0.12f)
-                                    else WtmColors.GlassHighlightSoft
+                                    if (WtmColors.IsLight) WtmColors.TechYellow.copy(alpha = 0.14f)
+                                    else Color.White.copy(alpha = 0.12f)
                                 } else {
                                     Color.Transparent
+                                }
+                            )
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(0.5.dp, WtmColors.BorderSubtle, ObsidianShapes.Pill)
+                                } else {
+                                    Modifier
                                 }
                             )
                             .clickable { onSelectTab(spec.tab) },
@@ -1191,7 +1248,7 @@ private fun UpdateAvailableBottomSheet(
             )
 
             GlassCard(
-                containerColor = WtmColors.SurfaceDark,
+                containerColor = sheetInnerCardColor(),
                 shape = ObsidianShapes.CardMedium,
                 modifier = Modifier.weight(1f, fill = false)
             ) {

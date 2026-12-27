@@ -48,13 +48,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -101,7 +99,12 @@ import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
+import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
+import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
+import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmSpacing
@@ -382,6 +385,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .consumeHorizontalOverscroll()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -512,7 +516,8 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(ObsidianShapes.ButtonCompact)
-                            .background(WtmColors.BgDark)
+                            .background(sheetInnerCardColor())
+                            .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
                             .padding(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm)
                     ) {
                         Text(
@@ -530,6 +535,7 @@ fun SettingsScreen(
                                 label = { Text("游戏包名") },
                                 singleLine = true,
                                 shape = ObsidianShapes.InputField,
+                                colors = wtmOutlinedTextFieldColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
@@ -538,6 +544,7 @@ fun SettingsScreen(
                                 label = { Text("音频相对路径") },
                                 singleLine = true,
                                 shape = ObsidianShapes.InputField,
+                                colors = wtmOutlinedTextFieldColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
@@ -547,6 +554,7 @@ fun SettingsScreen(
                                 placeholder = { Text(AppConfig.DEFAULT_SOUND_DIR) },
                                 singleLine = true,
                                 shape = ObsidianShapes.InputField,
+                                colors = wtmOutlinedTextFieldColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
 
@@ -937,11 +945,12 @@ private fun WirelessAdbProviderCard(
     val isSelectedUnavailable = isSelected && !isReady
 
     GlassCard(
+        containerColor = WtmColors.SurfaceElevated,
         borderColor = when {
             isSelected && isReady -> WtmColors.SignalGreen.copy(alpha = 0.65f)
             isSelectedUnavailable -> WtmColors.AlertCrimson.copy(alpha = 0.65f)
             pairingState.isSearching -> WtmColors.ElectricCyan.copy(alpha = 0.6f)
-            else -> WtmColors.BorderSubtle
+            else -> WtmColors.BorderGlass
         },
         shape = ObsidianShapes.CardMedium
     ) {
@@ -1025,7 +1034,8 @@ private fun WirelessAdbProviderCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(ObsidianShapes.ButtonCompact)
-                        .background(WtmColors.BgDark)
+                        .background(sheetInnerCardColor())
+                        .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
                         .padding(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm)
                 ) {
                     Text(
@@ -1179,19 +1189,25 @@ private fun ManualWirelessAdbSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .consumeHorizontalOverscroll()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm)
                 ) {
                     FilterChip(
                         selected = modeIndex == 0,
                         onClick = { modeIndex = 0 },
                         shape = ObsidianShapes.Pill,
+                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                        border = wtmFilterChipBorder(selected = modeIndex == 0),
                         label = { Text("手动配对（首次）", style = MaterialTheme.typography.labelMedium) }
                     )
                     FilterChip(
                         selected = modeIndex == 1,
                         onClick = { modeIndex = 1 },
                         shape = ObsidianShapes.Pill,
+                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                        border = wtmFilterChipBorder(selected = modeIndex == 1),
                         label = { Text("指定端口激活", style = MaterialTheme.typography.labelMedium) }
                     )
                 }
@@ -1208,6 +1224,7 @@ private fun ManualWirelessAdbSheet(
                         label = { Text("配对端口号（IP 冒号后面的 5 位数字）") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -1216,6 +1233,7 @@ private fun ManualWirelessAdbSheet(
                         label = { Text("6 位配对码") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
@@ -1230,6 +1248,7 @@ private fun ManualWirelessAdbSheet(
                         label = { Text("主机地址（本机默认 127.0.0.1）") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -1238,6 +1257,7 @@ private fun ManualWirelessAdbSheet(
                         label = { Text("无线调试连接端口（留空自动发现）") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1329,11 +1349,12 @@ private fun ProviderStatusCard(
     }
 
     GlassCard(
+        containerColor = WtmColors.SurfaceElevated,
         borderColor = when {
             locked -> WtmColors.BorderSubtle
             isSelected && isReady -> WtmColors.SignalGreen.copy(alpha = 0.65f)
             isSelectedUnavailable -> WtmColors.AlertCrimson.copy(alpha = 0.65f)
-            else -> WtmColors.BorderSubtle
+            else -> WtmColors.BorderGlass
         },
         shape = ObsidianShapes.CardMedium,
         modifier = if (locked) Modifier.alpha(0.68f) else Modifier

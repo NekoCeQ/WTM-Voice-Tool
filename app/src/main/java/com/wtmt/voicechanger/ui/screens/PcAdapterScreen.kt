@@ -74,7 +74,12 @@ import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.PackCategoryIndicatorRow
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
+import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
+import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
+import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 
@@ -399,6 +404,7 @@ fun PcAdapterScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .consumeHorizontalOverscroll()
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -462,6 +468,7 @@ fun PcAdapterScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .consumeHorizontalOverscroll()
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -470,6 +477,8 @@ fun PcAdapterScreen(
                                         selected = session.languageTarget == target,
                                         onClick = { onChangeLanguageTarget(target) },
                                         shape = ObsidianShapes.Pill,
+                                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                                        border = wtmFilterChipBorder(selected = session.languageTarget == target),
                                         label = { Text(target.label, fontSize = 11.5.sp) }
                                     )
                                 }
@@ -485,6 +494,7 @@ fun PcAdapterScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .consumeHorizontalOverscroll()
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -493,6 +503,8 @@ fun PcAdapterScreen(
                                         selected = session.volumeBoost == preset,
                                         onClick = { onChangeVolumeBoost(preset) },
                                         shape = ObsidianShapes.Pill,
+                                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                                        border = wtmFilterChipBorder(selected = session.volumeBoost == preset),
                                         label = {
                                             Text(
                                                 text = if (preset == VolumeBoostPreset.ORIGINAL) "原音量 (最快)" else preset.shortLabel,
@@ -607,6 +619,7 @@ fun PcAdapterScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .consumeHorizontalOverscroll()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -614,18 +627,24 @@ fun PcAdapterScreen(
                             selected = mappingFilter == 0,
                             onClick = { mappingFilter = 0 },
                             shape = ObsidianShapes.Pill,
+                            colors = wtmFilterChipColors(inSheetOrCard = false),
+                            border = wtmFilterChipBorder(selected = mappingFilter == 0),
                             label = { Text("全部 (${session.items.size})", fontSize = 11.5.sp) }
                         )
                         FilterChip(
                             selected = mappingFilter == 1,
                             onClick = { mappingFilter = 1 },
                             shape = ObsidianShapes.Pill,
+                            colors = wtmFilterChipColors(inSheetOrCard = false),
+                            border = wtmFilterChipBorder(selected = mappingFilter == 1),
                             label = { Text("已启用 ($enabledCount)", fontSize = 11.5.sp) }
                         )
                         FilterChip(
                             selected = mappingFilter == 2,
                             onClick = { mappingFilter = 2 },
                             shape = ObsidianShapes.Pill,
+                            colors = wtmFilterChipColors(inSheetOrCard = false),
+                            border = wtmFilterChipBorder(selected = mappingFilter == 2),
                             label = { Text("未匹配 ($unmatchedCount)", fontSize = 11.5.sp) }
                         )
                     }
@@ -761,6 +780,7 @@ fun PcAdapterScreen(
                     label = { Text("目标相对路径 (位于 files/sound/)") },
                     singleLine = true,
                     shape = ObsidianShapes.InputField,
+                    colors = wtmOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (session.detectedGameBanks.isNotEmpty()) {
@@ -794,7 +814,7 @@ fun PcAdapterScreen(
                                 containerColor = when {
                                     isExact -> WtmColors.SurfaceHighlight
                                     isSubMatch -> WtmColors.ElectricCyan.copy(alpha = 0.08f)
-                                    else -> WtmColors.SurfaceDark
+                                    else -> sheetInnerCardColor()
                                 },
                                 borderColor = when {
                                     isExact -> WtmColors.TechYellow.copy(alpha = 0.6f)
@@ -858,6 +878,7 @@ fun PcAdapterScreen(
                         label = { Text("语音包名称") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -866,6 +887,7 @@ fun PcAdapterScreen(
                         label = { Text("作者 / 来源备注") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -952,7 +974,9 @@ private fun BankMappingCard(
                     PcVoicePackAdapter.detectLanguageFromFilename(item.targetRelativePath)
                 }
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .consumeHorizontalOverscroll()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     StatusPill(text = item.confidence.label, color = confColor)

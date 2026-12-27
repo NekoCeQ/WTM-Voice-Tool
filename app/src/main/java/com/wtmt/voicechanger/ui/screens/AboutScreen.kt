@@ -83,6 +83,7 @@ import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.update.UpdateChecker
@@ -606,7 +607,8 @@ fun AboutSubScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(ObsidianShapes.ButtonCompact)
-                                                .background(WtmColors.BgDark)
+                                                .background(sheetInnerCardColor())
+                                                .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
                                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
@@ -679,7 +681,7 @@ private fun AboutTopBar(
                     backgroundColor = WtmColors.BgDark,
                     tint = HazeTint(WtmColors.TopBarHazeTint),
                     blurRadius = 24.dp,
-                    noiseFactor = 0.04f
+                    noiseFactor = 0f
                 )
             )
             .background(WtmColors.TopBarOverlayTint)
@@ -717,7 +719,7 @@ private fun AboutTopBar(
         }
         HorizontalDivider(
             thickness = 0.5.dp,
-            color = WtmColors.BorderSubtle
+            color = WtmColors.BorderGlass
         )
     }
 }

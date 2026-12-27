@@ -176,7 +176,7 @@ fun FirstLaunchDisclaimerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(ObsidianShapes.ButtonCompact)
-                        .background(WtmColors.SurfaceDark)
+                        .background(sheetInnerCardColor())
                         .border(
                             width = 1.dp,
                             color = if (agreed) WtmColors.TechYellow.copy(alpha = 0.55f) else WtmColors.BorderSubtle,

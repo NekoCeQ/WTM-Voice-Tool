@@ -127,7 +127,12 @@ import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.SheetActionRow
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
+import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
+import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
+import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTextStyles
@@ -177,7 +182,8 @@ fun PacksScreen(
     onExportPack: (String) -> Unit,
     onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?, Set<String>?) -> Unit,
     onOpenPackFileInStudio: (String, String) -> Unit,
-    onOpenPcAdapter: () -> Unit
+    onOpenPcAdapter: () -> Unit,
+    onExpandTopBar: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     var showImportSheet by remember { mutableStateOf(false) }
@@ -492,26 +498,33 @@ fun PacksScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .consumeHorizontalOverscroll()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         FilterChip(
                             selected = packCategoryFilter == 0,
-                            onClick = { packCategoryFilter = 0 },
+                            onClick = { packCategoryFilter = 0; onExpandTopBar() },
                             shape = ObsidianShapes.Pill,
+                            colors = wtmFilterChipColors(inSheetOrCard = false),
+                            border = wtmFilterChipBorder(selected = packCategoryFilter == 0),
                             label = { Text("全部 (${packs.size})", fontSize = 11.5.sp) }
                         )
                         val cannonOnlyCount = packs.count { PackContentDetector.isCannonOnlyPack(it) }
                         FilterChip(
                             selected = packCategoryFilter == 1,
-                            onClick = { packCategoryFilter = 1 },
+                            onClick = { packCategoryFilter = 1; onExpandTopBar() },
                             shape = ObsidianShapes.Pill,
+                            colors = wtmFilterChipColors(inSheetOrCard = false),
+                            border = wtmFilterChipBorder(selected = packCategoryFilter == 1),
                             label = { Text("车组语音 (${packs.size - cannonOnlyCount})", fontSize = 11.5.sp) }
                         )
                         FilterChip(
                             selected = packCategoryFilter == 2,
-                            onClick = { packCategoryFilter = 2 },
+                            onClick = { packCategoryFilter = 2; onExpandTopBar() },
                             shape = ObsidianShapes.Pill,
+                            colors = wtmFilterChipColors(inSheetOrCard = false),
+                            border = wtmFilterChipBorder(selected = packCategoryFilter == 2),
                             label = { Text("音效包 ($cannonOnlyCount)", fontSize = 11.5.sp) }
                         )
                     }
@@ -782,7 +795,7 @@ fun PacksScreen(
                     }
 
                     GlassCard(
-                        containerColor = WtmColors.SurfaceDark,
+                        containerColor = sheetInnerCardColor(),
                         shape = ObsidianShapes.CardMedium
                     ) {
                         Column(
@@ -1026,7 +1039,7 @@ fun PacksScreen(
                 ) {
                     items(pack.files, key = { it.relativePath }) { pf ->
                         GlassCard(
-                            containerColor = WtmColors.SurfaceDark,
+                            containerColor = sheetInnerCardColor(),
                             shape = ObsidianShapes.CardMedium,
                             modifier = Modifier.animateItem()
                         ) {
@@ -1323,7 +1336,7 @@ private fun LauncherHeroCard(
             !storageOverview.isReady -> WtmColors.AlertCrimson.copy(alpha = 0.45f)
             isActiveNow -> WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.55f else 0.72f)
             WtmColors.IsLight -> WtmColors.BorderGlass
-            else -> WtmColors.BorderBright
+            else -> WtmColors.BorderGlass
         },
         containerColor = WtmColors.SurfaceDark
     ) {
@@ -1358,6 +1371,7 @@ private fun LauncherHeroCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .consumeHorizontalOverscroll()
                             .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1886,10 +1900,10 @@ private fun EditPackDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, shape = ObsidianShapes.InputField)
-                OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("作者") }, singleLine = true, shape = ObsidianShapes.InputField)
-                OutlinedTextField(value = version, onValueChange = { version = it }, label = { Text("版本") }, singleLine = true, shape = ObsidianShapes.InputField)
-                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("简介") }, maxLines = 3, shape = ObsidianShapes.InputField)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors())
+                OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("作者") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors())
+                OutlinedTextField(value = version, onValueChange = { version = it }, label = { Text("版本") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors())
+                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("简介") }, maxLines = 3, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors())
             }
         },
         confirmButton = {
@@ -2012,6 +2026,7 @@ private fun VolumeBoostBottomSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .consumeHorizontalOverscroll()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -2025,6 +2040,8 @@ private fun VolumeBoostBottomSheet(
                                         }
                                     },
                                     shape = ObsidianShapes.Pill,
+                                    colors = wtmFilterChipColors(inSheetOrCard = true),
+                                    border = wtmFilterChipBorder(selected = selectedPreset == preset),
                                     label = {
                                         Text(
                                             text = if (preset == VolumeBoostPreset.AUTO_BALANCE) "智能均衡 (推荐)" else preset.shortLabel,
@@ -2038,7 +2055,7 @@ private fun VolumeBoostBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(ObsidianShapes.ButtonCompact)
-                                .background(WtmColors.BgDark)
+                                .background(sheetInnerCardColor())
                                 .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
                                 .padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
@@ -2080,6 +2097,7 @@ private fun VolumeBoostBottomSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .consumeHorizontalOverscroll()
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -2088,6 +2106,8 @@ private fun VolumeBoostBottomSheet(
                                         selected = selectedRelPaths == inSoundFiles,
                                         onClick = { selectedRelPaths = inSoundFiles },
                                         shape = ObsidianShapes.Pill,
+                                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                                        border = wtmFilterChipBorder(selected = selectedRelPaths == inSoundFiles),
                                         label = { Text("仅选 sound 已有 (${inSoundFiles.size})", fontSize = 11.5.sp) }
                                     )
                                 }
@@ -2096,6 +2116,8 @@ private fun VolumeBoostBottomSheet(
                                         selected = selectedRelPaths == zhFiles,
                                         onClick = { selectedRelPaths = zhFiles },
                                         shape = ObsidianShapes.Pill,
+                                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                                        border = wtmFilterChipBorder(selected = selectedRelPaths == zhFiles),
                                         label = { Text("仅选中文 (_zh)", fontSize = 11.5.sp) }
                                     )
                                 }
@@ -2106,6 +2128,8 @@ private fun VolumeBoostBottomSheet(
                                         selectedRelPaths = if (selectedRelPaths.size == sortedFiles.size) emptySet() else allSet
                                     },
                                     shape = ObsidianShapes.Pill,
+                                    colors = wtmFilterChipColors(inSheetOrCard = true),
+                                    border = wtmFilterChipBorder(selected = selectedRelPaths.size == sortedFiles.size),
                                     label = {
                                         Text(
                                             text = if (selectedRelPaths.size == sortedFiles.size) "取消全选" else "全选 (${sortedFiles.size})",
@@ -2221,6 +2245,7 @@ private fun VolumeBoostBottomSheet(
                             label = { Text("新语音包名称") },
                             singleLine = true,
                             shape = ObsidianShapes.InputField,
+                            colors = wtmOutlinedTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

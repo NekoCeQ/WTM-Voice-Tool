@@ -57,7 +57,11 @@ import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.SectionHeader
 import com.wtmt.voicechanger.ui.components.SheetActionRow
 import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
+import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
+import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTextStyles
@@ -80,7 +84,8 @@ fun GameFilesScreen(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInStudio: (GameFileEntry) -> Unit,
-    onExportFile: (GameFileEntry) -> Unit
+    onExportFile: (GameFileEntry) -> Unit,
+    onExpandTopBar: () -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(FileFilter.ALL) }
@@ -176,19 +181,20 @@ fun GameFilesScreen(
             item {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = { query = it; onExpandTopBar() },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("搜索目录内文件名...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
+                            IconButton(onClick = { query = ""; onExpandTopBar() }) {
                                 Icon(Icons.Rounded.Close, contentDescription = "清空搜索")
                             }
                         }
                     },
                     singleLine = true,
-                    shape = ObsidianShapes.InputField
+                    shape = ObsidianShapes.InputField,
+                    colors = wtmOutlinedTextFieldColors(WtmColors.SurfaceDark)
                 )
             }
 
@@ -196,14 +202,17 @@ fun GameFilesScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .consumeHorizontalOverscroll()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FileFilter.entries.forEach { f ->
                         FilterChip(
                             selected = filter == f,
-                            onClick = { filter = f },
+                            onClick = { filter = f; onExpandTopBar() },
                             shape = ObsidianShapes.Pill,
+                            colors = wtmFilterChipColors(inSheetOrCard = false),
+                            border = wtmFilterChipBorder(selected = filter == f),
                             label = { Text(f.label, fontSize = 12.sp) }
                         )
                     }
@@ -228,6 +237,7 @@ fun GameFilesScreen(
                             } else {
                                 query = ""
                                 filter = FileFilter.ALL
+                                onExpandTopBar()
                             }
                         }
                     )

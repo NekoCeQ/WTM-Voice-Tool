@@ -42,14 +42,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,11 +71,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.R
@@ -168,7 +176,9 @@ fun GlassCard(
     content: @Composable () -> Unit
 ) {
     val liquidEnabled = LocalLiquidGlassEnabled.current
-    val isAccentBorder = borderColor != WtmColors.BorderGlass && borderColor != WtmColors.BorderSubtle
+    val isAccentBorder = borderColor != WtmColors.BorderGlass &&
+        borderColor != WtmColors.BorderSubtle &&
+        borderColor != WtmColors.BorderBright
 
     val resolvedFill = if (liquidEnabled) {
         when (containerColor) {
@@ -266,13 +276,16 @@ fun <T> ObsidianSegmentedBar(
 ) {
     val selectedIndex = items.indexOf(selected).coerceAtLeast(0)
     val isLight = WtmColors.IsLight
+    val trackBg = if (isLight) WtmColors.SurfaceHighlight else Color(0xFF0E0E12)
+    val thumbBg = if (isLight) WtmColors.SurfaceElevated else Color(0xFF2B2B34)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
             .clip(ObsidianShapes.Pill)
-            .background(if (isLight) WtmColors.SurfaceHighlight.copy(alpha = 0.85f) else WtmColors.SurfaceDark)
+            .background(trackBg)
+            .border(0.75.dp, WtmColors.BorderGlass, ObsidianShapes.Pill)
             .padding(4.dp)
     ) {
         val segmentWidth = maxWidth / items.size.coerceAtLeast(1)
@@ -290,7 +303,6 @@ fun <T> ObsidianSegmentedBar(
             animatedOffset
         }
 
-        // Clean matte sliding pill
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
@@ -301,15 +313,20 @@ fun <T> ObsidianSegmentedBar(
                         Modifier.shadow(
                             elevation = 1.5.dp,
                             shape = ObsidianShapes.Pill,
-                            ambientColor = Color(0x140F172A),
-                            spotColor = Color(0x1A0F172A)
+                            ambientColor = Color(0x183D3529),
+                            spotColor = Color(0x203D3529)
                         )
                     } else {
                         Modifier
                     }
                 )
                 .clip(ObsidianShapes.Pill)
-                .background(if (isLight) Color.White else WtmColors.SurfaceHighlight)
+                .background(thumbBg)
+                .border(
+                    width = if (isLight) 0.5.dp else 0.75.dp,
+                    color = if (isLight) WtmColors.BorderSubtle else WtmColors.BorderGlass,
+                    shape = ObsidianShapes.Pill
+                )
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -693,7 +710,7 @@ fun PackCategoryIndicatorRow(
                 PackContentCategory.CANNON -> WtmColors.WarningAmber
             }
             val bgColor = if (lit) {
-                if (isLight) Color(0x0D0F172A) else Color(0x14FFFFFF)
+                if (isLight) WtmColors.SurfaceHighlight.copy(alpha = 0.75f) else Color(0x14FFFFFF)
             } else {
                 Color.Transparent
             }
@@ -954,7 +971,7 @@ fun NonDraggableBottomSheetDialog(
                 .heightIn(max = maxSheetHeight),
             color = WtmColors.SurfaceElevated,
             shape = ObsidianShapes.SheetTop,
-            tonalElevation = 6.dp
+            tonalElevation = 0.dp
         ) {
             Box(
                 modifier = Modifier
@@ -966,3 +983,65 @@ fun NonDraggableBottomSheetDialog(
         }
     }
 }
+
+/**
+ * Distinct inner card / recessed field fill inside elevated sheets, dialogs, and cards.
+ */
+@Composable
+fun sheetInnerCardColor(): Color =
+    if (WtmColors.IsLight) Color(0xFFF1ECE0) else WtmColors.SurfaceDark
+
+/**
+ * Unified FilterChip colors with solid pill fill so unselected chips never float bare over canvas/sheets.
+ */
+@Composable
+fun wtmFilterChipColors(inSheetOrCard: Boolean = false): SelectableChipColors {
+    val unselectedFill = if (inSheetOrCard) sheetInnerCardColor() else WtmColors.SurfaceDark
+    return FilterChipDefaults.filterChipColors(
+        containerColor = unselectedFill,
+        labelColor = WtmColors.TextSecondary,
+        iconColor = WtmColors.TextSecondary,
+        disabledContainerColor = unselectedFill.copy(alpha = 0.55f),
+        disabledLabelColor = WtmColors.TextMuted,
+        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        disabledSelectedContainerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+    )
+}
+
+@Composable
+fun wtmFilterChipBorder(selected: Boolean, enabled: Boolean = true): BorderStroke = when {
+    !enabled -> BorderStroke(0.75.dp, WtmColors.BorderSubtle)
+    selected -> BorderStroke(
+        0.75.dp,
+        WtmColors.TechYellow.copy(alpha = if (WtmColors.IsLight) 0.50f else 0.45f)
+    )
+    else -> BorderStroke(0.75.dp, WtmColors.BorderGlass)
+}
+
+@Composable
+fun wtmOutlinedTextFieldColors(containerColor: Color = sheetInnerCardColor()): TextFieldColors =
+    OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = containerColor,
+        unfocusedContainerColor = containerColor,
+        disabledContainerColor = containerColor.copy(alpha = 0.6f),
+        focusedBorderColor = WtmColors.TechYellow,
+        unfocusedBorderColor = WtmColors.BorderGlass
+    )
+
+private val HorizontalOverscrollConsumer = object : NestedScrollConnection {
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource
+    ): Offset = Offset(x = available.x, y = 0f)
+
+    override suspend fun onPostFling(
+        consumed: Velocity,
+        available: Velocity
+    ): Velocity = Velocity(x = available.x, y = 0f)
+}
+
+fun Modifier.consumeHorizontalOverscroll(): Modifier =
+    this.nestedScroll(HorizontalOverscrollConsumer)

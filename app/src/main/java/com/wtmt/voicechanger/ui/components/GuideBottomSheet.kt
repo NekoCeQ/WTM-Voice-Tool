@@ -179,7 +179,7 @@ fun QuickGuideBottomSheet(
                 }
 
                 GlassCard(
-                    containerColor = WtmColors.SurfaceDark,
+                    containerColor = sheetInnerCardColor(),
                     shape = ObsidianShapes.CardMedium
                 ) {
                     Column(
@@ -295,7 +295,7 @@ private fun FaqAccordionItem(faq: GuideFaqSpec) {
     var expanded by remember { mutableStateOf(false) }
 
     GlassCard(
-        containerColor = WtmColors.SurfaceDark,
+        containerColor = sheetInnerCardColor(),
         borderColor = if (expanded) WtmColors.TechYellow.copy(alpha = 0.45f) else WtmColors.BorderSubtle,
         shape = ObsidianShapes.CardMedium,
         modifier = Modifier.clickable { expanded = !expanded }

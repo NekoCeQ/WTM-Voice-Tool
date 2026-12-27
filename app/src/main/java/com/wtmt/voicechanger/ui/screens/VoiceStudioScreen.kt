@@ -73,8 +73,13 @@ import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
+import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatDuration
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
+import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
+import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
+import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 
@@ -319,7 +324,9 @@ fun VoiceStudioScreen(
 
                             if (bankInfo.fsb5Blocks.size > 1) {
                                 Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    modifier = Modifier
+                                        .consumeHorizontalOverscroll()
+                                        .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     bankInfo.fsb5Blocks.forEachIndexed { idx, b ->
@@ -333,6 +340,8 @@ fun VoiceStudioScreen(
                                             selected = idx == studioState.selectedBlockIndex,
                                             onClick = { onSelectBlock(idx) },
                                             shape = ObsidianShapes.Pill,
+                                            colors = wtmFilterChipColors(inSheetOrCard = true),
+                                            border = wtmFilterChipBorder(selected = idx == studioState.selectedBlockIndex),
                                             label = { Text(chipLabel, fontSize = 11.sp) }
                                         )
                                     }
@@ -457,7 +466,8 @@ fun VoiceStudioScreen(
                                 }
                             },
                             singleLine = true,
-                            shape = ObsidianShapes.InputField
+                            shape = ObsidianShapes.InputField,
+                            colors = wtmOutlinedTextFieldColors(WtmColors.SurfaceDark)
                         )
                     }
 
@@ -511,6 +521,8 @@ fun VoiceStudioScreen(
                                 selected = studioState.outputMode == Fsb5Mode.FADPCM,
                                 onClick = { onSetOutputMode(Fsb5Mode.FADPCM) },
                                 shape = ObsidianShapes.Pill,
+                                colors = wtmFilterChipColors(inSheetOrCard = true),
+                                border = wtmFilterChipBorder(selected = studioState.outputMode == Fsb5Mode.FADPCM),
                                 label = { Text("FADPCM", fontSize = 11.5.sp) }
                             )
                             FilterChip(
@@ -518,6 +530,11 @@ fun VoiceStudioScreen(
                                 enabled = !studioState.isPreloadedBank,
                                 onClick = { onSetOutputMode(Fsb5Mode.PCM16) },
                                 shape = ObsidianShapes.Pill,
+                                colors = wtmFilterChipColors(inSheetOrCard = true),
+                                border = wtmFilterChipBorder(
+                                    selected = studioState.outputMode == Fsb5Mode.PCM16,
+                                    enabled = !studioState.isPreloadedBank
+                                ),
                                 label = {
                                     Text(
                                         text = if (studioState.isPreloadedBank) "PCM16 (已锁定)" else "PCM16",
@@ -589,11 +606,13 @@ fun VoiceStudioScreen(
                     },
                     singleLine = true,
                     shape = ObsidianShapes.InputField,
+                    colors = wtmOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .consumeHorizontalOverscroll()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -601,24 +620,30 @@ fun VoiceStudioScreen(
                         selected = bankCategoryFilter == 0,
                         onClick = { bankCategoryFilter = 0 },
                         shape = ObsidianShapes.Pill,
+                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                        border = wtmFilterChipBorder(selected = bankCategoryFilter == 0),
                         label = { Text("全部", fontSize = 11.5.sp) }
                     )
                     FilterChip(
                         selected = bankCategoryFilter == 1,
                         onClick = { bankCategoryFilter = 1 },
                         shape = ObsidianShapes.Pill,
+                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                        border = wtmFilterChipBorder(selected = bankCategoryFilter == 1),
                         label = { Text("车组语音", fontSize = 11.5.sp) }
                     )
                     FilterChip(
                         selected = bankCategoryFilter == 2,
                         onClick = { bankCategoryFilter = 2 },
                         shape = ObsidianShapes.Pill,
+                        colors = wtmFilterChipColors(inSheetOrCard = true),
+                        border = wtmFilterChipBorder(selected = bankCategoryFilter == 2),
                         label = { Text("音效与引擎", fontSize = 11.5.sp) }
                     )
                 }
                 if (filteredGameBanks.isEmpty()) {
                     GlassCard(
-                        containerColor = WtmColors.SurfaceDark,
+                        containerColor = sheetInnerCardColor(),
                         shape = ObsidianShapes.CardMedium
                     ) {
                         Text(
@@ -641,7 +666,7 @@ fun VoiceStudioScreen(
                     ) {
                         items(filteredGameBanks, key = { it.entry.relativePath }) { item ->
                             GlassCard(
-                                containerColor = WtmColors.SurfaceDark,
+                                containerColor = sheetInnerCardColor(),
                                 shape = ObsidianShapes.CardMedium,
                                 modifier = Modifier.clickable {
                                     showGameBankSheet = false
@@ -730,6 +755,7 @@ fun VoiceStudioScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .consumeHorizontalOverscroll()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -738,6 +764,8 @@ fun VoiceStudioScreen(
                                     selected = studioState.volumeBoost == preset,
                                     onClick = { onSetVolumeBoost(preset) },
                                     shape = ObsidianShapes.Pill,
+                                    colors = wtmFilterChipColors(inSheetOrCard = true),
+                                    border = wtmFilterChipBorder(selected = studioState.volumeBoost == preset),
                                     label = { Text(preset.shortLabel, fontSize = 11.5.sp) }
                                 )
                             }
@@ -749,6 +777,7 @@ fun VoiceStudioScreen(
                         label = { Text("语音包名称") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -757,6 +786,7 @@ fun VoiceStudioScreen(
                         label = { Text("目标 Bank 路径 (位于 files/sound/)") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

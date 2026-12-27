@@ -82,13 +82,13 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
                 onAccent = Color.White
             )
             ThemeAccent.SILVER_FROST -> ThemeAccentPalette(
-                accent = Color(0xFF18181B),
-                gradientStart = Color(0xFF18181B),
-                gradientEnd = Color(0xFF27272A),
-                ambientGlow = Color(0x1218181B),
-                containerColor = Color(0xFFE4E4E7),
-                onContainerColor = Color(0xFF18181B),
-                onAccent = Color.White
+                accent = Color(0xFF262420),
+                gradientStart = Color(0xFF262420),
+                gradientEnd = Color(0xFF36332D),
+                ambientGlow = Color(0x123D3529),
+                containerColor = Color(0xFFE6E0D2),
+                onContainerColor = Color(0xFF1F1E1B),
+                onAccent = Color(0xFFFCFBF7)
             )
         }
     }
@@ -174,11 +174,11 @@ object WtmColors {
     var SurfaceHighlight by mutableStateOf(Color(0xFF23293D))
         private set
 
-    var BorderSubtle by mutableStateOf(Color(0x18FFFFFF))
+    var BorderSubtle by mutableStateOf(Color(0x1FFFFFFF))
         private set
-    var BorderGlass by mutableStateOf(Color(0x1AFFFFFF))
+    var BorderGlass by mutableStateOf(Color(0x29FFFFFF))
         private set
-    var BorderBright by mutableStateOf(Color(0x4DFFFFFF))
+    var BorderBright by mutableStateOf(Color(0x40FFFFFF))
         private set
 
     // Adaptive glass chrome tokens (TopBar / Floating Dock / Specular Highlights)
@@ -393,31 +393,31 @@ fun WtmTheme(
     val isLight = resolveIsLightTheme(themeMode)
     val palette = paletteForAccent(accent, isLight)
 
-    val bgDark = animThemeColor(if (isLight) Color(0xFFF3F3F5) else Color(0xFF0A0A0C), "bgDark")
-    val ambientIndigo = animThemeColor(if (isLight) Color(0x1018181B) else Color(0x1AFFFFFF), "ambientIndigo")
-    val ambientViolet = animThemeColor(if (isLight) Color(0x0A18181B) else Color(0x12A1A1AA), "ambientViolet")
-    val surfaceDark = animThemeColor(if (isLight) Color(0xFFFFFFFF) else Color(0xFF141418), "surfaceDark")
-    val surfaceElevated = animThemeColor(if (isLight) Color(0xFFFFFFFF) else Color(0xFF1B1B20), "surfaceElevated")
-    val surfaceGlass = animThemeColor(if (isLight) Color(0xF7FFFFFF) else Color(0xF0141418), "surfaceGlass")
-    val surfaceGlassElevated = animThemeColor(if (isLight) Color(0xFAFFFFFF) else Color(0xF21B1B20), "surfaceGlassElevated")
-    val surfaceHighlight = animThemeColor(if (isLight) Color(0xFFE8E8EC) else Color(0xFF25252C), "surfaceHighlight")
-    val borderSubtle = animThemeColor(if (isLight) Color(0x14000000) else Color(0x14FFFFFF), "borderSubtle")
-    val borderGlass = animThemeColor(if (isLight) Color(0x17000000) else Color(0x1AFFFFFF), "borderGlass")
-    val borderBright = animThemeColor(if (isLight) Color(0x33000000) else Color(0x38FFFFFF), "borderBright")
-    val topBarHazeTint = animThemeColor(if (isLight) Color(0xC2F3F3F5) else Color(0x660A0A0C), "topBarHaze")
-    val topBarOverlayTint = animThemeColor(if (isLight) Color(0xDCF3F3F5) else Color(0x880A0A0C), "topBarOverlay")
-    val bottomBarHazeTint = animThemeColor(if (isLight) Color(0xB8FFFFFF) else Color(0x66141418), "bottomBarHaze")
-    val dockedBarHazeTint = animThemeColor(if (isLight) Color(0xC8FFFFFF) else Color(0x88141418), "dockedBarHaze")
-    val glassHighlightStrong = animThemeColor(if (isLight) Color(0x1A000000) else Color(0x2EFFFFFF), "glassStrong")
-    val glassHighlightSoft = animThemeColor(if (isLight) Color(0x0A000000) else Color(0x12FFFFFF), "glassSoft")
+    val bgDark = animThemeColor(if (isLight) Color(0xFFF5F1E6) else Color(0xFF0A0A0C), "bgDark")
+    val ambientIndigo = animThemeColor(if (isLight) Color(0x103D3529) else Color(0x1AFFFFFF), "ambientIndigo")
+    val ambientViolet = animThemeColor(if (isLight) Color(0x0A3D3529) else Color(0x12A1A1AA), "ambientViolet")
+    val surfaceDark = animThemeColor(if (isLight) Color(0xFFFCFBF7) else Color(0xFF141418), "surfaceDark")
+    val surfaceElevated = animThemeColor(if (isLight) Color(0xFFFFFEFA) else Color(0xFF1B1B20), "surfaceElevated")
+    val surfaceGlass = animThemeColor(if (isLight) Color(0xF7FCFBF7) else Color(0xF0141418), "surfaceGlass")
+    val surfaceGlassElevated = animThemeColor(if (isLight) Color(0xFAFFFEFA) else Color(0xF21B1B20), "surfaceGlassElevated")
+    val surfaceHighlight = animThemeColor(if (isLight) Color(0xFFE8E2D4) else Color(0xFF25252C), "surfaceHighlight")
+    val borderSubtle = animThemeColor(if (isLight) Color(0x1C3D3529) else Color(0x1FFFFFFF), "borderSubtle")
+    val borderGlass = animThemeColor(if (isLight) Color(0x283D3529) else Color(0x29FFFFFF), "borderGlass")
+    val borderBright = animThemeColor(if (isLight) Color(0x3D3D3529) else Color(0x40FFFFFF), "borderBright")
+    val topBarHazeTint = animThemeColor(if (isLight) Color(0xC4F5F1E6) else Color(0x660A0A0C), "topBarHaze")
+    val topBarOverlayTint = animThemeColor(if (isLight) Color(0xDCF5F1E6) else Color(0x880A0A0C), "topBarOverlay")
+    val bottomBarHazeTint = animThemeColor(if (isLight) Color(0xC2FCFBF7) else Color(0x66141418), "bottomBarHaze")
+    val dockedBarHazeTint = animThemeColor(if (isLight) Color(0xD6FCFBF7) else Color(0x88141418), "dockedBarHaze")
+    val glassHighlightStrong = animThemeColor(if (isLight) Color(0x1A3D3529) else Color(0x2EFFFFFF), "glassStrong")
+    val glassHighlightSoft = animThemeColor(if (isLight) Color(0x0D3D3529) else Color(0x14FFFFFF), "glassSoft")
     val electricCyan = animThemeColor(if (isLight) Color(0xFF0284C7) else Color(0xFF38BDF8), "cyan")
     val signalGreen = animThemeColor(if (isLight) Color(0xFF059669) else Color(0xFF34D399), "green")
     val alertCrimson = animThemeColor(if (isLight) Color(0xFFDC2626) else Color(0xFFFF4D6A), "crimson")
     val warningAmber = animThemeColor(if (isLight) Color(0xFFD97706) else Color(0xFFF59E0B), "amber")
     val purpleTag = animThemeColor(if (isLight) Color(0xFF7C3AED) else Color(0xFFC084FC), "purple")
-    val textPrimary = animThemeColor(if (isLight) Color(0xFF111114) else Color(0xFFF5F5F7), "textPrimary")
-    val textSecondary = animThemeColor(if (isLight) Color(0xFF55555E) else Color(0xFFA1A1AA), "textSecondary")
-    val textMuted = animThemeColor(if (isLight) Color(0xFF7A7A84) else Color(0xFF76767F), "textMuted")
+    val textPrimary = animThemeColor(if (isLight) Color(0xFF1F1E1B) else Color(0xFFF5F5F7), "textPrimary")
+    val textSecondary = animThemeColor(if (isLight) Color(0xFF5C574E) else Color(0xFFA1A1AA), "textSecondary")
+    val textMuted = animThemeColor(if (isLight) Color(0xFF878073) else Color(0xFF76767F), "textMuted")
     val animAccent = animThemeColor(palette.accent, "accent")
     val animGoldStart = animThemeColor(palette.gradientStart, "goldStart")
     val animGoldEnd = animThemeColor(palette.gradientEnd, "goldEnd")

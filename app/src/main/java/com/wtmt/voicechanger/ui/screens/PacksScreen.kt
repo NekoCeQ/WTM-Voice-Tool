@@ -6,6 +6,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1612,7 +1616,11 @@ private fun LauncherHeroCard(
                 }
 
                 // Compact 3-Step Visual Flow Strip (clean divider, no nested border box)
-                if (showFlowTip && storageOverview.isReady && selectedPacks.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = showFlowTip && storageOverview.isReady && selectedPacks.isNotEmpty(),
+                    enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(200)),
+                    exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(160))
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
                         Row(

@@ -389,17 +389,15 @@ private fun FaqAccordionItem(faq: GuideFaqSpec) {
     GlassCard(
         containerColor = sheetInnerCardColor(),
         borderColor = if (expanded) WtmColors.TechYellow.copy(alpha = 0.45f) else WtmColors.BorderSubtle,
-        shape = ObsidianShapes.CardMedium,
-        onClick = { expanded = !expanded }
+        shape = ObsidianShapes.CardMedium
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(ObsidianShapes.CardMedium)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -422,7 +420,8 @@ private fun FaqAccordionItem(faq: GuideFaqSpec) {
                     text = faq.answer,
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
-                    color = WtmColors.TextSecondary
+                    color = WtmColors.TextSecondary,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
                 )
             }
         }

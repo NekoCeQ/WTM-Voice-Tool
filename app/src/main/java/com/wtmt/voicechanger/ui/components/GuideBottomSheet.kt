@@ -390,7 +390,7 @@ private fun FaqAccordionItem(faq: GuideFaqSpec) {
         containerColor = sheetInnerCardColor(),
         borderColor = if (expanded) WtmColors.TechYellow.copy(alpha = 0.45f) else WtmColors.BorderSubtle,
         shape = ObsidianShapes.CardMedium,
-        modifier = Modifier.clickable { expanded = !expanded }
+        onClick = { expanded = !expanded }
     ) {
         Column(
             modifier = Modifier

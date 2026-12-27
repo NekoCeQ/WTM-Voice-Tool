@@ -184,6 +184,8 @@ fun GlassCard(
     borderWidth: Dp = 1.dp,
     containerColor: Color = WtmColors.SurfaceGlass,
     shape: Shape = ObsidianShapes.CardLarge,
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val liquidEnabled = LocalLiquidGlassEnabled.current
@@ -211,14 +213,28 @@ fun GlassCard(
         else -> BorderStroke(0.75.dp, WtmColors.BorderSubtle)
     }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = resolvedFill,
-        border = resolvedBorder,
-        shadowElevation = 0.dp
-    ) {
-        content()
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = resolvedFill,
+            border = resolvedBorder,
+            shadowElevation = 0.dp
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = resolvedFill,
+            border = resolvedBorder,
+            shadowElevation = 0.dp
+        ) {
+            content()
+        }
     }
 }
 

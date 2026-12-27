@@ -1489,7 +1489,11 @@ private fun LauncherHeroCard(
                             )
                         }
                         if (selectedNeedsReAdapt) {
-                            Box(modifier = Modifier.clickable(onClick = onOpenSelectedPackMenu)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(ObsidianShapes.Pill)
+                                    .clickable(onClick = onOpenSelectedPackMenu)
+                            ) {
                                 StatusPill(
                                     text = "建议重新适配",
                                     color = amberColor
@@ -1619,6 +1623,7 @@ private fun LauncherHeroCard(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .clip(ObsidianShapes.ButtonCompact)
                                     .clickable(onClick = onOpenGuide)
                                     .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2551,6 +2556,7 @@ private fun QuickStartChecklistCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(ObsidianShapes.ButtonCompact)
                     .clickable { expanded = !expanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically

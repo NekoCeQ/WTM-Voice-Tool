@@ -279,9 +279,8 @@ fun GameFilesScreen(
                     }
                     GlassCard(
                         shape = ObsidianShapes.CardMedium,
-                        modifier = Modifier
-                            .animateItem()
-                            .clickable { selectedItem = item }
+                        modifier = Modifier.animateItem(),
+                        onClick = { selectedItem = item }
                     ) {
                         Row(
                             modifier = Modifier

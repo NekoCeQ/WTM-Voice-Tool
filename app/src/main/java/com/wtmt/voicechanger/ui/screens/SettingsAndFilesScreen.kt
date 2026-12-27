@@ -791,6 +791,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(ObsidianShapes.ButtonCompact)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenAbout()
@@ -1053,6 +1054,7 @@ private fun WirelessAdbProviderCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(ObsidianShapes.ButtonCompact)
                     .clickable(onClick = onSelect),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -1391,6 +1393,7 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(ObsidianShapes.ButtonCompact)
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1459,6 +1462,7 @@ private fun ProviderStatusCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(ObsidianShapes.ButtonCompact)
                     .clickable(enabled = !locked, onClick = onSelect),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically

@@ -774,9 +774,8 @@ private fun QuizOptionCard(option: QuizOptionItem) {
         containerColor = WtmColors.SurfaceElevated,
         borderColor = borderColor,
         shape = ObsidianShapes.CardMedium,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = option.onClick)
+        modifier = Modifier.fillMaxWidth(),
+        onClick = option.onClick
     ) {
         Row(
             modifier = Modifier

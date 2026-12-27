@@ -492,6 +492,7 @@ fun AboutSubScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(ObsidianShapes.ButtonCompact)
                                     .clickable(enabled = integrityReport.formattedSha256.isNotBlank()) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         clipboard.setText(AnnotatedString(integrityReport.formattedSha256))
@@ -578,6 +579,7 @@ fun AboutSubScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(ObsidianShapes.ButtonCompact)
                                     .clickable { licensesExpanded = !licensesExpanded }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -746,6 +748,7 @@ private fun AboutActionRow(
     val rowModifier = if (onClick != null) {
         Modifier
             .fillMaxWidth()
+            .clip(ObsidianShapes.ButtonCompact)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     } else {

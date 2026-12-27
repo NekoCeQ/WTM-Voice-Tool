@@ -173,6 +173,7 @@ fun PcAdapterScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(ObsidianShapes.ButtonCompact)
                                 .clickable { showHowItWorks = !showHowItWorks }
                                 .padding(vertical = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -855,7 +856,7 @@ fun PcAdapterScreen(
                                     else -> WtmColors.BorderSubtle
                                 },
                                 shape = ObsidianShapes.ButtonCompact,
-                                modifier = Modifier.clickable { targetText = gb }
+                                onClick = { targetText = gb }
                             ) {
                                 Text(
                                     text = gb,
@@ -979,7 +980,9 @@ private fun BankMappingCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.clickable(onClick = onEditTarget)
+                    modifier = Modifier
+                        .clip(ObsidianShapes.ButtonCompact)
+                        .clickable(onClick = onEditTarget)
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowForward,

@@ -701,7 +701,7 @@ fun VoiceStudioScreen(
                             GlassCard(
                                 containerColor = sheetInnerCardColor(),
                                 shape = ObsidianShapes.CardMedium,
-                                modifier = Modifier.clickable {
+                                onClick = {
                                     showGameBankSheet = false
                                     onOpenGameBank(item.entry)
                                 }

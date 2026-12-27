@@ -3,7 +3,6 @@ package com.wtmt.voicechanger.ui.components
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -155,7 +154,7 @@ fun WelcomeOnboardingScreen(
                     .height(44.dp)
             ) {
                 val canGoBack = (step == 2 && quizPagerState.currentPage > 0) || step > startStep
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = canGoBack,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f),

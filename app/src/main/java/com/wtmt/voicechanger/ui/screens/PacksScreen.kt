@@ -90,6 +90,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -119,6 +120,7 @@ import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.SmartZipPrompt
 import com.wtmt.voicechanger.ui.components.EmptyStateCard
+import com.wtmt.voicechanger.ui.components.LocalSpotlightRegistry
 import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
@@ -133,6 +135,7 @@ import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
 import com.wtmt.voicechanger.ui.components.spotlightTarget
+import kotlinx.coroutines.delay
 import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
 import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
 import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
@@ -306,7 +309,22 @@ fun PacksScreen(
         packs.count { PackContentDetector.isCannonOnlyPack(it) }
     }
 
+    val spotlightRegistry = LocalSpotlightRegistry.current
     LaunchedEffect(spotlightTarget, showUnofficialBanner, showQuickStart, hotSwapStatus.isRunning) {
+        when (spotlightTarget) {
+            SpotlightTarget.TOP_PERMISSION_STATUS,
+            SpotlightTarget.TOP_HELP_BUTTON -> {
+                onExpandTopBar()
+                if (spotlightRegistry?.isPositioning == true) {
+                    withFrameNanos {}
+                    spotlightRegistry.setPositioning(false)
+                }
+                return@LaunchedEffect
+            }
+            SpotlightTarget.HOME_HERO_CONSOLE,
+            SpotlightTarget.HOME_IMPORT_BUTTON -> Unit
+            else -> return@LaunchedEffect
+        }
         val (targetIdx, scrollOffset) = when (spotlightTarget) {
             SpotlightTarget.HOME_HERO_CONSOLE -> 0 to 0
             SpotlightTarget.HOME_IMPORT_BUTTON -> {
@@ -319,13 +337,20 @@ fun PacksScreen(
             else -> return@LaunchedEffect
         }
         onExpandTopBar()
+        withFrameNanos {}
         val layoutInfo = listState.layoutInfo
         val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
         val fullyInSafeViewport = visible != null &&
             visible.offset > layoutInfo.viewportStartOffset + 24 &&
             (visible.offset + visible.size) < layoutInfo.viewportEndOffset - 24
         if (!fullyInSafeViewport) {
-            listState.scrollToItem(index = targetIdx, scrollOffset = scrollOffset)
+            spotlightRegistry?.setPositioning(true)
+            delay(110L)
+            listState.animateScrollToItem(index = targetIdx, scrollOffset = scrollOffset)
+            withFrameNanos {}
+            spotlightRegistry?.setPositioning(false)
+        } else {
+            spotlightRegistry?.setPositioning(false)
         }
     }
 

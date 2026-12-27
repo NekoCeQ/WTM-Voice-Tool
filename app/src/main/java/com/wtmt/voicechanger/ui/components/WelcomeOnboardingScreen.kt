@@ -28,6 +28,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +69,7 @@ import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class OnboardingPackIntent(val label: String, val tip: String) {
     MOBILE_PACK("已有手游语音包 / 音效包", "进入后在首页点「+ 导入」即可直接选中启动"),
@@ -103,11 +110,16 @@ fun WelcomeOnboardingScreen(
     var step by remember(startAtQuizOnly) { mutableIntStateOf(startStep) }
     var agreed by remember(isReplayMode) { mutableStateOf(isReplayMode) }
     var quizResult by remember(initialResult) { mutableStateOf(initialResult) }
-    var quizSubStep by remember(startAtQuizOnly) { mutableIntStateOf(0) }
+    val quizPagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    val scope = rememberCoroutineScope()
 
     BackHandler {
         when {
-            step == 2 && quizSubStep > 0 -> quizSubStep -= 1
+            step == 2 && quizPagerState.currentPage > 0 -> {
+                scope.launch {
+                    quizPagerState.animateScrollToPage((quizPagerState.currentPage - 1).coerceAtLeast(0))
+                }
+            }
             step > startStep -> step -= 1
             isReplayMode || startAtQuizOnly -> onCloseReplay()
             else -> Unit
@@ -134,7 +146,7 @@ fun WelcomeOnboardingScreen(
                     .fillMaxWidth()
                     .height(44.dp)
             ) {
-                val canGoBack = (step == 2 && quizSubStep > 0) || step > startStep
+                val canGoBack = (step == 2 && quizPagerState.currentPage > 0) || step > startStep
                 if (canGoBack) {
                     Box(
                         modifier = Modifier
@@ -144,8 +156,10 @@ fun WelcomeOnboardingScreen(
                             .background(WtmColors.SurfaceElevated)
                             .border(0.75.dp, WtmColors.BorderSubtle, CircleShape)
                             .clickable {
-                                if (step == 2 && quizSubStep > 0) {
-                                    quizSubStep -= 1
+                                if (step == 2 && quizPagerState.currentPage > 0) {
+                                    scope.launch {
+                                        quizPagerState.animateScrollToPage((quizPagerState.currentPage - 1).coerceAtLeast(0))
+                                    }
                                 } else {
                                     step -= 1
                                 }
@@ -220,8 +234,8 @@ fun WelcomeOnboardingScreen(
                     .weight(1f),
                 transitionSpec = {
                     val forward = targetState > initialState
-                    (slideInHorizontally(tween(260)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(260))) togetherWith
-                        (slideOutHorizontally(tween(260)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(180)))
+                    (slideInHorizontally(tween(200)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(140)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(140)))
                 },
                 label = "welcome_step_transition"
             ) { currentStep ->
@@ -235,7 +249,7 @@ fun WelcomeOnboardingScreen(
                         isReplayMode = isReplayMode,
                         onToggleAgreed = { agreed = it },
                         onContinue = {
-                            quizSubStep = 0
+                            scope.launch { quizPagerState.scrollToPage(0) }
                             step = 2
                         },
                         onDeclineExit = onDeclineExit,
@@ -243,10 +257,12 @@ fun WelcomeOnboardingScreen(
                     )
 
                     2 -> WelcomeQuizStep(
-                        subStep = quizSubStep,
+                        pagerState = quizPagerState,
                         result = quizResult,
                         storageOverview = storageOverview,
-                        onSelectSubStep = { quizSubStep = it },
+                        onSelectSubStep = { target ->
+                            scope.launch { quizPagerState.animateScrollToPage(target.coerceIn(0, 2)) }
+                        },
                         onUpdateResult = { quizResult = it },
                         onFinishQuiz = { step = 3 }
                     )
@@ -412,14 +428,12 @@ private fun WelcomeTermsStep(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                WtmDisclaimerClauses.forEachIndexed { idx, clause ->
+                itemsIndexed(WtmDisclaimerClauses, key = { idx, _ -> idx }) { idx, clause ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = clause.title,
@@ -436,6 +450,7 @@ private fun WelcomeTermsStep(
                         )
                     }
                     if (idx < WtmDisclaimerClauses.lastIndex) {
+                        Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
                     }
                 }
@@ -506,13 +521,14 @@ private fun WelcomeTermsStep(
 
 @Composable
 private fun WelcomeQuizStep(
-    subStep: Int,
+    pagerState: PagerState,
     result: OnboardingQuizResult,
     storageOverview: StorageOverview?,
     onSelectSubStep: (Int) -> Unit,
     onUpdateResult: (OnboardingQuizResult) -> Unit,
     onFinishQuiz: () -> Unit
 ) {
+    val currentSubStep = pagerState.currentPage
     val isAndroid13Plus = remember { Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU }
     val rootReady = storageOverview?.statuses?.get(AccessMode.ROOT)?.isReady == true
     val shizukuStatus = storageOverview?.statuses?.get(AccessMode.SHIZUKU)
@@ -537,7 +553,7 @@ private fun WelcomeQuizStep(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             StatusPill(
-                text = "快速配置 ${subStep + 1} / 3",
+                text = "快速配置 ${currentSubStep + 1} / 3",
                 color = WtmColors.TechYellow
             )
             Text(
@@ -549,7 +565,7 @@ private fun WelcomeQuizStep(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "点选后自动进入下一题，随时可返回修改",
+                text = "点选自动进入下一题，也可左右滑动自由切换修改",
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
                 color = WtmColors.TextSecondary,
@@ -565,7 +581,7 @@ private fun WelcomeQuizStep(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             repeat(3) { idx ->
-                val filled = idx <= subStep
+                val filled = idx <= currentSubStep
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -574,22 +590,17 @@ private fun WelcomeQuizStep(
                         .background(
                             if (filled) WtmColors.TechYellow else WtmColors.TextMuted.copy(alpha = 0.24f)
                         )
-                        .clickable(enabled = idx < subStep) { onSelectSubStep(idx) }
+                        .clickable { onSelectSubStep(idx) }
                 )
             }
         }
 
-        AnimatedContent(
-            targetState = subStep,
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            transitionSpec = {
-                val forward = targetState > initialState
-                (slideInHorizontally(tween(220)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(tween(200)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(150)))
-            },
-            label = "welcome_quiz_substep"
+                .weight(1f)
         ) { q ->
             val (questionTitle, options) = when (q) {
                 0 -> {

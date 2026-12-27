@@ -280,7 +280,7 @@ class ShizukuStorageProvider(
                         ProviderStatus(
                             mode = mode,
                             state = ProviderState.NOT_INSTALLED,
-                            message = "未检测到 Shizuku（免 Root 用户需先安装并启动 Shizuku）"
+                            message = "未检测到 Shizuku（请先安装并启动 Shizuku）"
                         )
                     }
                 }

@@ -1,10 +1,12 @@
 package com.wtmt.voicechanger.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,6 +63,7 @@ import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.ui.AppTab
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -78,6 +82,15 @@ class SpotlightRegistry {
 
     @Volatile
     private var overlayActive = false
+
+    var isPositioning by mutableStateOf(false)
+        private set
+
+    fun setPositioning(positioning: Boolean) {
+        if (isPositioning != positioning) {
+            isPositioning = positioning
+        }
+    }
 
     fun update(target: SpotlightTarget, rect: Rect) {
         if (rect.width <= 1f || rect.height <= 1f) return
@@ -110,6 +123,7 @@ class SpotlightRegistry {
             bounds.clear()
             bounds.putAll(latestBounds)
         } else {
+            isPositioning = false
             bounds.clear()
         }
     }
@@ -238,6 +252,15 @@ fun SpotlightGuideOverlay(
     var lockedPlaceBelow by remember(stepIndex) { mutableStateOf<Boolean?>(null) }
     var lastTargetBubbleY by remember { mutableStateOf<Float?>(null) }
 
+    val isPositioning = registry.isPositioning
+    LaunchedEffect(stepIndex, isPositioning) {
+        if (isPositioning) {
+            // Hard safeguard so positioning state can never get stuck on rapid taps or cancellations
+            delay(900L)
+            registry.setPositioning(false)
+        }
+    }
+
     val rawRect = registry.bounds[step.target] ?: registry.peek(step.target)
     val clampedTargetRect = if (rawRect != null && overlaySize.width > 0 && overlaySize.height > 0) {
         val localLeft = (rawRect.left - overlayOrigin.x - padPx).coerceIn(minClampPx, overlaySize.width - minClampPx)
@@ -264,22 +287,55 @@ fun SpotlightGuideOverlay(
         Rect.Zero
     }
 
-    // Hold State<Rect> and read .value only inside Canvas draw phase to prevent per-frame recomposition
+    // Two-stage choreography:
+    // - When switching tabs / scrolling (isPositioning == true): fade out frame & bubble, gently lighten scrim.
+    // - Once settled (isPositioning == false): snap to the stationary target rect and converge/fade in cleanly.
+    // - When moving between two visible targets on the same page: glide smoothly with animateTo.
     val holeTargetRect = clampedTargetRect ?: lastValidHoleRect ?: fallbackCenterRect
-    val animatedHoleRectState = animateRectAsState(
-        targetValue = holeTargetRect,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "spotlight_hole_rect"
-    )
-
-    val maskColor = if (WtmColors.IsLight) {
-        Color(0xFF141310).copy(alpha = 0.62f)
-    } else {
-        Color.Black.copy(alpha = 0.72f)
+    val holeRectAnim = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
+    var holeInitialized by remember { mutableStateOf(false) }
+    var holeWasPositioning by remember { mutableStateOf(false) }
+    LaunchedEffect(holeTargetRect, isPositioning, clampedTargetRect) {
+        if (isPositioning) {
+            holeWasPositioning = true
+            return@LaunchedEffect
+        }
+        val target = clampedTargetRect ?: return@LaunchedEffect
+        if (!holeInitialized || holeWasPositioning) {
+            holeRectAnim.snapTo(target)
+            holeInitialized = true
+            holeWasPositioning = false
+        } else {
+            holeRectAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
     }
+
+    val maskBaseColor = if (WtmColors.IsLight) Color(0xFF141310) else Color.Black
+    val maskAlphaState = animateFloatAsState(
+        targetValue = if (isPositioning) {
+            if (WtmColors.IsLight) 0.30f else 0.36f
+        } else {
+            if (WtmColors.IsLight) 0.62f else 0.72f
+        },
+        animationSpec = tween(160),
+        label = "spotlight_mask_alpha"
+    )
+    val contentAlphaState = animateFloatAsState(
+        targetValue = if (isPositioning) 0f else 1f,
+        animationSpec = tween(if (isPositioning) 110 else 180),
+        label = "spotlight_content_alpha"
+    )
+    val holeScaleState = animateFloatAsState(
+        targetValue = if (isPositioning) 1.045f else 1f,
+        animationSpec = tween(if (isPositioning) 110 else 200),
+        label = "spotlight_hole_scale"
+    )
     val highlightColor = WtmColors.TechYellow
     val cornerRadiusPx = with(density) { step.cornerRadiusDp.dp.toPx() }
 
@@ -304,15 +360,30 @@ fun SpotlightGuideOverlay(
         }
     }
 
-    // Hold State<Float> and read .value only inside layout offset lambda to avoid recomposing GlassCard
-    val animatedBubbleYState = animateFloatAsState(
-        targetValue = targetBubbleY,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "spotlight_bubble_y"
-    )
+    // Hold Animatable<Float> and read .value only inside layout offset lambda to avoid recomposing GlassCard
+    val bubbleYAnim = remember { Animatable(0f) }
+    var bubbleYInitialized by remember { mutableStateOf(false) }
+    var bubbleWasPositioning by remember { mutableStateOf(false) }
+    LaunchedEffect(targetBubbleY, isPositioning, clampedTargetRect, bubbleHeightPx) {
+        if (isPositioning) {
+            bubbleWasPositioning = true
+            return@LaunchedEffect
+        }
+        if (clampedTargetRect == null || bubbleHeightPx <= 0) return@LaunchedEffect
+        if (!bubbleYInitialized || bubbleWasPositioning) {
+            bubbleYAnim.snapTo(targetBubbleY)
+            bubbleYInitialized = true
+            bubbleWasPositioning = false
+        } else {
+            bubbleYAnim.animateTo(
+                targetValue = targetBubbleY,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -332,32 +403,39 @@ fun SpotlightGuideOverlay(
                 .fillMaxSize()
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         ) {
-            drawRect(color = maskColor)
+            drawRect(color = maskBaseColor.copy(alpha = maskAlphaState.value))
 
-            val holeRect = animatedHoleRectState.value
-            if ((clampedTargetRect != null || lastValidHoleRect != null) && holeRect.width > 2f && holeRect.height > 2f) {
-                val topLeft = Offset(holeRect.left, holeRect.top)
-                val holeSize = Size(holeRect.width, holeRect.height)
+            val baseHole = holeRectAnim.value
+            val contentAlpha = contentAlphaState.value
+            if (holeInitialized && contentAlpha > 0.01f && baseHole.width > 2f && baseHole.height > 2f) {
+                val scale = holeScaleState.value
+                val scaledWidth = baseHole.width * scale
+                val scaledHeight = baseHole.height * scale
+                val topLeft = Offset(
+                    baseHole.center.x - scaledWidth / 2f,
+                    baseHole.center.y - scaledHeight / 2f
+                )
+                val holeSize = Size(scaledWidth, scaledHeight)
                 val maxCorner = minOf(holeSize.width, holeSize.height) / 2f
                 val safeCorner = minOf(cornerRadiusPx, maxCorner).coerceAtLeast(0f)
                 val radius = CornerRadius(safeCorner, safeCorner)
 
                 drawRoundRect(
-                    color = Color.Transparent,
+                    color = Color.Black.copy(alpha = contentAlpha),
                     topLeft = topLeft,
                     size = holeSize,
                     cornerRadius = radius,
                     blendMode = BlendMode.Clear
                 )
                 drawRoundRect(
-                    color = highlightColor.copy(alpha = 0.22f),
+                    color = highlightColor.copy(alpha = 0.22f * contentAlpha),
                     topLeft = topLeft,
                     size = holeSize,
                     cornerRadius = radius,
                     style = Stroke(width = outerStrokePx)
                 )
                 drawRoundRect(
-                    color = highlightColor,
+                    color = highlightColor.copy(alpha = contentAlpha),
                     topLeft = topLeft,
                     size = holeSize,
                     cornerRadius = radius,
@@ -369,7 +447,8 @@ fun SpotlightGuideOverlay(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(0, animatedBubbleYState.value.roundToInt()) }
+                .offset { IntOffset(0, bubbleYAnim.value.roundToInt()) }
+                .graphicsLayer { alpha = contentAlphaState.value }
                 .padding(horizontal = with(density) { horizontalMarginPx.toDp() }),
             contentAlignment = Alignment.TopCenter
         ) {

@@ -92,6 +92,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -164,6 +165,7 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 import java.io.File
@@ -391,6 +393,7 @@ class MainActivity : ComponentActivity() {
                     showConfigWizard = false
                     viewModel.selectTab(AppTab.HOME)
                     expandTopBar()
+                    spotlightRegistry.setPositioning(false)
                     spotlightRegistry.setOverlayActive(true)
                     spotlightStepIndex = 0
                 }
@@ -398,9 +401,21 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(spotlightStepIndex, spotlightSteps) {
                     val idx = spotlightStepIndex ?: return@LaunchedEffect
                     val step = spotlightSteps.getOrNull(idx) ?: return@LaunchedEffect
-                    showAboutScreen = false
-                    viewModel.selectTab(step.tab)
-                    expandTopBar()
+                    val previousTab = selectedTab
+                    if (step.tab != previousTab) {
+                        spotlightRegistry.setPositioning(true)
+                        showAboutScreen = false
+                        viewModel.selectTab(step.tab)
+                        expandTopBar()
+                        delay(160L)
+                        if (step.tab != AppTab.HOME && step.tab != AppTab.SETTINGS) {
+                            withFrameNanos {}
+                            spotlightRegistry.setPositioning(false)
+                        }
+                    } else {
+                        showAboutScreen = false
+                        expandTopBar()
+                    }
                 }
 
                 LaunchedEffect(

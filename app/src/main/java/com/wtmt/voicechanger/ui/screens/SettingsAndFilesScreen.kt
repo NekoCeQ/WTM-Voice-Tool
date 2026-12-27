@@ -68,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -95,6 +96,7 @@ import com.wtmt.voicechanger.storage.SafStorageProvider
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.UpdateUiState
 import com.wtmt.voicechanger.ui.components.GlassCard
+import com.wtmt.voicechanger.ui.components.LocalSpotlightRegistry
 import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
@@ -115,6 +117,7 @@ import com.wtmt.voicechanger.ui.theme.WtmSpacing
 import com.wtmt.voicechanger.ui.theme.WtmTextStyles
 import com.wtmt.voicechanger.ui.theme.paletteForAccent
 import com.wtmt.voicechanger.util.DiagnosticLogStats
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -171,15 +174,23 @@ fun SettingsScreen(
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
 
+    val spotlightRegistry = LocalSpotlightRegistry.current
     LaunchedEffect(spotlightTarget) {
         if (spotlightTarget == SpotlightTarget.SETTINGS_SHIZUKU_CARD) {
+            withFrameNanos {}
             val layoutInfo = listState.layoutInfo
             val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == 1 }
             val fullyInSafeViewport = visible != null &&
                 visible.offset > layoutInfo.viewportStartOffset + 24 &&
                 (visible.offset + visible.size) < layoutInfo.viewportEndOffset - 24
             if (!fullyInSafeViewport) {
-                listState.scrollToItem(0)
+                spotlightRegistry?.setPositioning(true)
+                delay(110L)
+                listState.animateScrollToItem(0)
+                withFrameNanos {}
+                spotlightRegistry?.setPositioning(false)
+            } else {
+                spotlightRegistry?.setPositioning(false)
             }
         }
     }
@@ -203,21 +214,26 @@ fun SettingsScreen(
                 trailing = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         TextButton(
                             onClick = onOpenConfigWizard,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.height(30.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp)
                         ) {
                             Text(
                                 text = "配置向导",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = WtmColors.TechYellow
+                                color = WtmColors.TechYellow,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
-                        IconButton(onClick = onRefreshAll) {
+                        IconButton(
+                            onClick = onRefreshAll,
+                            modifier = Modifier.size(36.dp)
+                        ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TextSecondary)
                         }
                     }

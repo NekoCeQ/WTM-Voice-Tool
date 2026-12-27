@@ -273,10 +273,10 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(config.disclaimerAccepted, pendingStartSpotlight) {
                     if (config.disclaimerAccepted && pendingStartSpotlight) {
-                        pendingStartSpotlight = false
                         kotlinx.coroutines.delay(280L)
                         spotlightRegistry.setOverlayActive(true)
                         spotlightStepIndex = 0
+                        pendingStartSpotlight = false
                     }
                 }
 

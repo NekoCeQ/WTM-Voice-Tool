@@ -1,6 +1,15 @@
 package com.wtmt.voicechanger.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Settings
@@ -38,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -176,7 +185,22 @@ fun QuickGuideBottomSheet(
                     .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (selectedSection == 0) {
+                AnimatedContent(
+                    targetState = selectedSection,
+                    transitionSpec = {
+                        val forward = targetState > initialState
+                        (slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { if (forward) it / 10 else -it / 10 } +
+                            fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { if (forward) -it / 10 else it / 10 } +
+                                fadeOut(tween(140)))
+                    },
+                    label = "guide_section_transition"
+                ) { section ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (section == 0) {
                     // Key Rule Callout Banner
                     Row(
                         modifier = Modifier
@@ -315,9 +339,11 @@ fun QuickGuideBottomSheet(
                             }
                         }
                     }
-                } else {
-                    faqs.forEach { faq ->
-                        FaqAccordionItem(faq = faq)
+                        } else {
+                            faqs.forEach { faq ->
+                                FaqAccordionItem(faq = faq)
+                            }
+                        }
                     }
                 }
             }
@@ -408,11 +434,18 @@ private fun FaqAccordionItem(faq: GuideFaqSpec) {
                     color = if (expanded) WtmColors.TechYellow else WtmColors.TextPrimary,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
+                val arrowRotation by animateFloatAsState(
+                    targetValue = if (expanded) 180f else 0f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    label = "faq_arrow_rot"
+                )
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector = Icons.Rounded.ExpandMore,
                     contentDescription = null,
                     tint = WtmColors.TextSecondary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = arrowRotation }
                 )
             }
             AnimatedVisibility(visible = expanded) {

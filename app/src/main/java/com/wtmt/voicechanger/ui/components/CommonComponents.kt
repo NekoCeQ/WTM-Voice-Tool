@@ -680,8 +680,13 @@ fun BusyOverlayDialog(
                     }
                 }
                 if (task.progress in 0f..1f) {
+                    val smoothProgress by animateFloatAsState(
+                        targetValue = task.progress.coerceIn(0f, 1f),
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        label = "busy_dialog_progress"
+                    )
                     LinearProgressIndicator(
-                        progress = { task.progress },
+                        progress = { smoothProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)

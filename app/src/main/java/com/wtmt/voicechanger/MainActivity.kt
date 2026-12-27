@@ -27,6 +27,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -265,13 +266,33 @@ class MainActivity : ComponentActivity() {
             }
 
             WtmTheme(accent = config.themeAccent, themeMode = config.themeMode) {
+                val integrityReport = remember { AppIntegrityVerifier.verify(this@MainActivity) }
                 var spotlightStepIndex by remember { mutableStateOf<Int?>(null) }
+                var pendingStartSpotlight by remember { mutableStateOf(false) }
                 val spotlightRegistry = remember { SpotlightRegistry() }
 
-                Crossfade(
+                LaunchedEffect(config.disclaimerAccepted, pendingStartSpotlight) {
+                    if (config.disclaimerAccepted && pendingStartSpotlight) {
+                        pendingStartSpotlight = false
+                        kotlinx.coroutines.delay(280L)
+                        spotlightRegistry.setOverlayActive(true)
+                        spotlightStepIndex = 0
+                    }
+                }
+
+                AnimatedContent(
                     targetState = config.disclaimerAccepted,
-                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                    label = "onboarding_to_main_crossfade"
+                    transitionSpec = {
+                        if (targetState) {
+                            (fadeIn(tween(360, delayMillis = 60, easing = FastOutSlowInEasing)) +
+                                scaleIn(tween(360, delayMillis = 60, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
+                                (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it / 12 } +
+                                    fadeOut(tween(240)))
+                        } else {
+                            fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+                        }
+                    },
+                    label = "onboarding_to_main_transition"
                 ) { accepted ->
                     if (!accepted) {
                         val coldStartStorageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
@@ -292,8 +313,7 @@ class MainActivity : ComponentActivity() {
                                 initialResult = initialQuiz,
                                 onApplyAndStartSpotlightGuide = { quizResult ->
                                     viewModel.selectTab(AppTab.HOME)
-                                    spotlightRegistry.setOverlayActive(true)
-                                    spotlightStepIndex = 0
+                                    pendingStartSpotlight = true
                                     viewModel.applyOnboardingQuizResult(quizResult, markDisclaimerAccepted = true)
                                 },
                                 onApplyAndEnter = { quizResult ->
@@ -332,7 +352,6 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val hazeState = remember { HazeState() }
                 val haptic = LocalHapticFeedback.current
-                val integrityReport = remember { AppIntegrityVerifier.verify(this@MainActivity) }
                 var showGuideSheet by remember { mutableStateOf(false) }
                 var showAboutScreen by remember { mutableStateOf(false) }
 

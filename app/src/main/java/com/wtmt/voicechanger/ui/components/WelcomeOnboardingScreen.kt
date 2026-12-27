@@ -3,13 +3,18 @@ package com.wtmt.voicechanger.ui.components
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +65,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -147,10 +155,14 @@ fun WelcomeOnboardingScreen(
                     .height(44.dp)
             ) {
                 val canGoBack = (step == 2 && quizPagerState.currentPage > 0) || step > startStep
-                if (canGoBack) {
+                AnimatedVisibility(
+                    visible = canGoBack,
+                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
+                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f),
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.CenterStart)
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(WtmColors.SurfaceElevated)
@@ -183,14 +195,22 @@ fun WelcomeOnboardingScreen(
                     val activeIndicator = (step - startStep).coerceIn(0, totalIndicatorSteps - 1)
                     repeat(totalIndicatorSteps) { idx ->
                         val active = idx == activeIndicator
+                        val dotWidth by animateDpAsState(
+                            targetValue = if (active) 20.dp else 6.dp,
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            label = "welcome_indicator_w_$idx"
+                        )
+                        val dotColor by animateColorAsState(
+                            targetValue = if (active) WtmColors.TechYellow else WtmColors.TextMuted.copy(alpha = 0.32f),
+                            animationSpec = tween(durationMillis = 220),
+                            label = "welcome_indicator_c_$idx"
+                        )
                         Box(
                             modifier = Modifier
                                 .height(5.dp)
-                                .width(if (active) 20.dp else 6.dp)
+                                .width(dotWidth)
                                 .clip(ObsidianShapes.Pill)
-                                .background(
-                                    if (active) WtmColors.TechYellow else WtmColors.TextMuted.copy(alpha = 0.32f)
-                                )
+                                .background(dotColor)
                         )
                     }
                 }
@@ -284,17 +304,28 @@ fun WelcomeOnboardingScreen(
 private fun WelcomeGreetingStep(
     onNext: () -> Unit
 ) {
-    val greetings = remember {
-        listOf("你好", "Hello", "こんにちは", "Hallo", "Привет", "Bonjour")
-    }
-    var greetingIndex by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val helloProgress = remember { Animatable(0f) }
+    val brandProgress = remember { Animatable(0f) }
+    val buttonProgress = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        while (true) {
-            delay(2300L)
-            greetingIndex = (greetingIndex + 1) % greetings.size
+        launch {
+            helloProgress.animateTo(1f, tween(durationMillis = 550, easing = FastOutSlowInEasing))
+        }
+        launch {
+            delay(220L)
+            brandProgress.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+        }
+        launch {
+            delay(420L)
+            buttonProgress.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
         }
     }
+
+    val helloOffsetPx = with(density) { 28.dp.toPx() }
+    val brandOffsetPx = with(density) { 20.dp.toPx() }
+    val buttonOffsetPx = with(density) { 16.dp.toPx() }
 
     Column(
         modifier = Modifier
@@ -308,29 +339,31 @@ private fun WelcomeGreetingStep(
                 .weight(1.1f),
             contentAlignment = Alignment.Center
         ) {
-            AnimatedContent(
-                targetState = greetings[greetingIndex],
-                transitionSpec = {
-                    (slideInVertically(tween(420)) { it / 3 } + fadeIn(tween(420))) togetherWith
-                        (slideOutVertically(tween(280)) { -it / 3 } + fadeOut(tween(260)))
-                },
-                label = "welcome_hello_word"
-            ) { word ->
-                Text(
-                    text = word,
-                    fontSize = 40.sp,
-                    lineHeight = 48.sp,
-                    fontWeight = FontWeight.Light,
-                    color = WtmColors.TextPrimary,
-                    textAlign = TextAlign.Center
-                )
-            }
+            val p = helloProgress.value
+            Text(
+                text = "你好",
+                fontSize = 44.sp,
+                lineHeight = 52.sp,
+                letterSpacing = (6f - 5f * p).sp,
+                fontWeight = FontWeight.Light,
+                color = WtmColors.TextPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.graphicsLayer {
+                    alpha = p
+                    translationY = helloOffsetPx * (1f - p)
+                }
+            )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .graphicsLayer {
+                    val p = brandProgress.value
+                    alpha = p
+                    translationY = brandOffsetPx * (1f - p)
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -363,7 +396,13 @@ private fun WelcomeGreetingStep(
             text = "开始使用",
             onClick = onNext,
             height = 50.dp,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val p = buttonProgress.value
+                    alpha = p
+                    translationY = buttonOffsetPx * (1f - p)
+                }
         )
     }
 }
@@ -573,7 +612,8 @@ private fun WelcomeQuizStep(
             )
         }
 
-        // 3-step slim progress bar
+        // 3-step slim progress bar synced with HorizontalPager
+        val continuousProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -581,17 +621,28 @@ private fun WelcomeQuizStep(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             repeat(3) { idx ->
-                val filled = idx <= currentSubStep
+                val segmentFill = when (idx) {
+                    0 -> 1f
+                    else -> (continuousProgress - (idx - 1)).coerceIn(0f, 1f)
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(4.dp)
                         .clip(ObsidianShapes.Pill)
-                        .background(
-                            if (filled) WtmColors.TechYellow else WtmColors.TextMuted.copy(alpha = 0.24f)
-                        )
+                        .background(WtmColors.TextMuted.copy(alpha = 0.24f))
                         .clickable { onSelectSubStep(idx) }
-                )
+                ) {
+                    if (segmentFill > 0.001f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(segmentFill)
+                                .fillMaxHeight()
+                                .clip(ObsidianShapes.Pill)
+                                .background(WtmColors.TechYellow)
+                        )
+                    }
+                }
             }
         }
 

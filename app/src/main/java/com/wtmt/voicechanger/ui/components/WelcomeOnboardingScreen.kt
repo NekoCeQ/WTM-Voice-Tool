@@ -671,7 +671,7 @@ private fun WelcomeQuizStep(
                     val items = listOf(
                         QuizOptionItem(
                             title = "悬浮窗自动防校验（推荐）",
-                            subtitle = "进大厅点悬浮按钮热替换，退游自动还原原版",
+                            subtitle = "进大厅点悬浮按钮热替换，退出游戏自动还原原版",
                             recommended = true,
                             selected = result.enableFloatingOverlay,
                             onClick = {
@@ -840,7 +840,7 @@ private fun WelcomeReadyStep(
         else -> "Shizuku" to "启动 Shizuku 服务后点授权即可使用"
     }
     val swapLabel = if (result.enableFloatingOverlay) {
-        "悬浮窗自动防校验（退游自动还原）"
+        "悬浮窗自动防校验（退出游戏自动还原）"
     } else {
         "仅手动替换与还原"
     }

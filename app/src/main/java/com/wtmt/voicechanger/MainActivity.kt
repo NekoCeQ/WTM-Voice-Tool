@@ -442,10 +442,14 @@ class MainActivity : ComponentActivity() {
                             }
                             topBarSnapJob?.cancel()
                             topBarSnapJob = null
-                            topBarOffsetPxState.floatValue = if (available.y > 0f) {
-                                0f
-                            } else {
-                                (topBarOffsetPxState.floatValue + consumed.y).coerceIn(-topBarHeightPx, 0f)
+                            val current = topBarOffsetPxState.floatValue
+                            topBarOffsetPxState.floatValue = when {
+                                // 已经滑回页面最顶部，继续下拉时顺滑展开顶栏
+                                available.y > 0f -> (current + available.y).coerceIn(-topBarHeightPx, 0f)
+                                // 手指向上浏览下方内容，顺滑收起顶栏
+                                consumed.y < 0f -> (current + consumed.y).coerceIn(-topBarHeightPx, 0f)
+                                // 在列表中间/底部向下回滑（consumed.y > 0 && available.y == 0）：保持现状绝不冒出挡卡片
+                                else -> current
                             }
                             return Offset.Zero
                         }

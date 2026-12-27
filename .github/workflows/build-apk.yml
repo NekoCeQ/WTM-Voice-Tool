@@ -46,6 +46,40 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
+      - name: Verify 16 KB ELF Alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          unzip -q -o app/build/outputs/apk/debug/app-debug.apk 'lib/arm64-v8a/*.so' -d "$TMP_DIR"
+          SO_COUNT=0
+          FAILED=0
+          for so in "$TMP_DIR"/lib/arm64-v8a/*.so; do
+            [ -f "$so" ] || continue
+            SO_COUNT=$((SO_COUNT + 1))
+            NAME=$(basename "$so")
+            BAD_ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | while read -r align; do
+              dec=$((align))
+              if [ "$dec" -lt 16384 ]; then
+                echo "$align($dec)"
+              fi
+            done)
+            if [ -n "$BAD_ALIGNS" ]; then
+              echo "FAIL  $NAME -> unaligned LOAD segments: $BAD_ALIGNS"
+              FAILED=1
+            else
+              ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | paste -sd ',' -)
+              echo "PASS  $NAME -> LOAD align: $ALIGNS"
+            fi
+          done
+          if [ "$SO_COUNT" -eq 0 ]; then
+            echo "FAIL  No arm64-v8a .so files found in app-debug.apk"
+            exit 1
+          fi
+          echo "Checked $SO_COUNT arm64-v8a native libraries."
+          exit "$FAILED"
+
   build:
     name: Test, Build & Release APK
     if: github.event_name != 'pull_request'
@@ -180,6 +214,44 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug assembleRelease --stacktrace
+
+      - name: Verify 16 KB ELF Alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          FAILED=0
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk; do
+            echo "=== Checking 16 KB ELF alignment: $apk ==="
+            TMP_DIR=$(mktemp -d)
+            unzip -q -o "$apk" 'lib/arm64-v8a/*.so' -d "$TMP_DIR"
+            SO_COUNT=0
+            for so in "$TMP_DIR"/lib/arm64-v8a/*.so; do
+              [ -f "$so" ] || continue
+              SO_COUNT=$((SO_COUNT + 1))
+              NAME=$(basename "$so")
+              BAD_ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | while read -r align; do
+                dec=$((align))
+                if [ "$dec" -lt 16384 ]; then
+                  echo "$align($dec)"
+                fi
+              done)
+              if [ -n "$BAD_ALIGNS" ]; then
+                echo "FAIL  $NAME -> unaligned LOAD segments: $BAD_ALIGNS"
+                FAILED=1
+              else
+                ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | paste -sd ',' -)
+                echo "PASS  $NAME -> LOAD align: $ALIGNS"
+              fi
+            done
+            rm -rf "$TMP_DIR"
+            if [ "$SO_COUNT" -eq 0 ]; then
+              echo "FAIL  No arm64-v8a .so files found in $apk"
+              FAILED=1
+            else
+              echo "Checked $SO_COUNT arm64-v8a native libraries in $apk."
+            fi
+          done
+          exit "$FAILED"
 
       - name: Package APKs & Generate SHA-256 Checksums
         shell: bash

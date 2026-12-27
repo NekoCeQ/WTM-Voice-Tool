@@ -75,7 +75,7 @@ fun QuickGuideBottomSheet(
             GuideStepSpec(
                 number = "1",
                 title = "配置目录读写权限（选一种即可）",
-                description = "前往「设置 → 权限引擎」，按手机情况任选一种：免 Root 优先推荐「Shizuku」，其次可选「内置无线 ADB（离线保活）」；已 Root 直接选「Root」。配置成功后右上角状态胶囊会变绿。"
+                description = "前往「设置 → 权限引擎」，按手机情况任选一种：默认推荐「Shizuku」，其次可选「内置无线 ADB（离线保活）」；已 Root 直接选「Root」。配置成功后右上角状态胶囊会变绿。"
             ),
             GuideStepSpec(
                 number = "2",

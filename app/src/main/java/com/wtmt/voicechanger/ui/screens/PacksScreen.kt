@@ -307,20 +307,25 @@ fun PacksScreen(
     }
 
     LaunchedEffect(spotlightTarget, showUnofficialBanner, showQuickStart, hotSwapStatus.isRunning) {
-        when (spotlightTarget) {
-            SpotlightTarget.HOME_HERO_CONSOLE -> {
-                onExpandTopBar()
-                listState.animateScrollToItem(0)
-            }
+        val (targetIdx, scrollOffset) = when (spotlightTarget) {
+            SpotlightTarget.HOME_HERO_CONSOLE -> 0 to 0
             SpotlightTarget.HOME_IMPORT_BUTTON -> {
-                onExpandTopBar()
                 val importHeaderIndex = (if (showUnofficialBanner) 1 else 0) +
                     1 +
                     (if (showQuickStart) 1 else 0) +
                     (if (hotSwapStatus.isRunning) 1 else 0)
-                listState.animateScrollToItem(importHeaderIndex)
+                importHeaderIndex to -24
             }
-            else -> Unit
+            else -> return@LaunchedEffect
+        }
+        onExpandTopBar()
+        val layoutInfo = listState.layoutInfo
+        val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+        val fullyInSafeViewport = visible != null &&
+            visible.offset > layoutInfo.viewportStartOffset + 24 &&
+            (visible.offset + visible.size) < layoutInfo.viewportEndOffset - 24
+        if (!fullyInSafeViewport) {
+            listState.scrollToItem(index = targetIdx, scrollOffset = scrollOffset)
         }
     }
 

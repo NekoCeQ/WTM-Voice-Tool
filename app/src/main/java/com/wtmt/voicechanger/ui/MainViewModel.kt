@@ -50,6 +50,7 @@ import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.studio.ReplacedSlotAudio
 import com.wtmt.voicechanger.studio.StudioDraftStore
 import com.wtmt.voicechanger.studio.StudioDraftSummary
+import com.wtmt.voicechanger.ui.components.OnboardingQuizResult
 import com.wtmt.voicechanger.update.AppReleaseInfo
 import com.wtmt.voicechanger.update.UpdateCheckOutcome
 import com.wtmt.voicechanger.update.UpdateChecker
@@ -673,6 +674,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun acceptDisclaimer() {
         configStore.update { it.copy(disclaimerAccepted = true) }
+    }
+
+    fun applyOnboardingQuizResult(
+        result: OnboardingQuizResult,
+        markDisclaimerAccepted: Boolean = false
+    ) {
+        val targetMode = if (result.accessMode in AccessMode.selectableModes) {
+            result.accessMode
+        } else {
+            AccessMode.SHIZUKU
+        }
+        configStore.update {
+            it.copy(
+                preferredAccessMode = targetMode,
+                enableFloatingOverlay = result.enableFloatingOverlay,
+                autoRestoreBeforeLaunch = result.autoRestoreBeforeLaunch,
+                autoRestoreOnGameExit = result.autoRestoreOnGameExit,
+                autoBackupBeforeApply = result.autoBackupBeforeApply,
+                disclaimerAccepted = if (markDisclaimerAccepted) true else it.disclaimerAccepted
+            )
+        }
+        storageManager.selectExplicitMode(targetMode)
+        refreshStorageAndGameDir()
     }
 
     fun dismissIntegrityBannerPermanently() {

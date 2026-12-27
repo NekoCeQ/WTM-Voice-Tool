@@ -157,6 +157,7 @@ fun SettingsScreen(
     onDismissLogPreview: () -> Unit,
     onExportDiagnosticLogs: () -> Unit,
     onClearDiagnosticLogs: () -> Unit,
+    onOpenConfigWizard: () -> Unit = {},
     spotlightTarget: SpotlightTarget? = null
 ) {
     var pkgText by remember(config.packageName) { mutableStateOf(config.packageName) }
@@ -172,7 +173,14 @@ fun SettingsScreen(
 
     LaunchedEffect(spotlightTarget) {
         if (spotlightTarget == SpotlightTarget.SETTINGS_SHIZUKU_CARD) {
-            listState.animateScrollToItem(0)
+            val layoutInfo = listState.layoutInfo
+            val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == 1 }
+            val fullyInSafeViewport = visible != null &&
+                visible.offset > layoutInfo.viewportStartOffset + 24 &&
+                (visible.offset + visible.size) < layoutInfo.viewportEndOffset - 24
+            if (!fullyInSafeViewport) {
+                listState.scrollToItem(0)
+            }
         }
     }
 
@@ -193,8 +201,25 @@ fun SettingsScreen(
                 title = "权限引擎",
                 subtitle = "直接在下方点选要使用的权限；若当前所选权限不可用将在框内提示原因",
                 trailing = {
-                    IconButton(onClick = onRefreshAll) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TextSecondary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        TextButton(
+                            onClick = onOpenConfigWizard,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(
+                                text = "配置向导",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = WtmColors.TechYellow
+                            )
+                        }
+                        IconButton(onClick = onRefreshAll) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "重新检测", tint = WtmColors.TextSecondary)
+                        }
                     }
                 }
             )
@@ -205,8 +230,12 @@ fun SettingsScreen(
             val shizukuStatus = storageOverview.statuses[AccessMode.SHIZUKU]
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProviderStatusCard(
-                    modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
-                    title = "Shizuku 免 Root（推荐）",
+                    modifier = if (selectedMode == AccessMode.SHIZUKU) {
+                        Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD)
+                    } else {
+                        Modifier
+                    },
+                    title = "Shizuku（推荐）",
                     status = shizukuStatus,
                     isSelected = selectedMode == AccessMode.SHIZUKU,
                     hint = if (selectedMode == AccessMode.SHIZUKU && shizukuStatus?.isReady != true) {
@@ -220,6 +249,11 @@ fun SettingsScreen(
                     onAction = onRequestShizuku
                 )
                 WirelessAdbProviderCard(
+                    modifier = if (selectedMode == AccessMode.WIRELESS_ADB) {
+                        Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD)
+                    } else {
+                        Modifier
+                    },
                     status = storageOverview.statuses[AccessMode.WIRELESS_ADB],
                     isSelected = selectedMode == AccessMode.WIRELESS_ADB,
                     isPairedOnce = config.adbPairedOnce,
@@ -236,6 +270,11 @@ fun SettingsScreen(
                     onOpenDeveloperOptions = onOpenDeveloperOptions
                 )
                 ProviderStatusCard(
+                    modifier = if (selectedMode == AccessMode.ROOT) {
+                        Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD)
+                    } else {
+                        Modifier
+                    },
                     title = "Root 权限 (libsu)",
                     status = storageOverview.statuses[AccessMode.ROOT],
                     isSelected = selectedMode == AccessMode.ROOT,
@@ -248,6 +287,11 @@ fun SettingsScreen(
                 )
                 val safLocked = remember { SafStorageProvider.isRestrictedByOs() }
                 ProviderStatusCard(
+                    modifier = if (selectedMode == AccessMode.SAF) {
+                        Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD)
+                    } else {
+                        Modifier
+                    },
                     title = "SAF 系统目录授权",
                     status = storageOverview.statuses[AccessMode.SAF],
                     isSelected = selectedMode == AccessMode.SAF,
@@ -953,7 +997,8 @@ private fun WirelessAdbProviderCard(
     onActivateAuto: () -> Unit,
     onOpenManualSheet: () -> Unit,
     onStopDaemon: () -> Unit,
-    onOpenDeveloperOptions: () -> Unit
+    onOpenDeveloperOptions: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isReady = status?.isReady == true
     val isSelectedUnavailable = isSelected && !isReady
@@ -966,7 +1011,8 @@ private fun WirelessAdbProviderCard(
             pairingState.isSearching -> WtmColors.ElectricCyan.copy(alpha = 0.6f)
             else -> WtmColors.BorderGlass
         },
-        shape = ObsidianShapes.CardMedium
+        shape = ObsidianShapes.CardMedium,
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

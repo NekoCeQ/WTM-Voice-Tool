@@ -133,6 +133,7 @@ import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.ObsidianSnackbar
+import com.wtmt.voicechanger.ui.components.OnboardingQuizResult
 import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.SpotlightGuideOverlay
@@ -140,7 +141,7 @@ import com.wtmt.voicechanger.ui.components.SpotlightRegistry
 import com.wtmt.voicechanger.ui.components.SpotlightTarget
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.WelcomeOnboardingScreen
-import com.wtmt.voicechanger.ui.components.WtmSpotlightSteps
+import com.wtmt.voicechanger.ui.components.buildSpotlightSteps
 import com.wtmt.voicechanger.ui.components.formatFileSize
 import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
 import com.wtmt.voicechanger.ui.components.spotlightTarget
@@ -272,17 +273,30 @@ class MainActivity : ComponentActivity() {
                 val spotlightRegistry = remember { SpotlightRegistry() }
 
                 if (!config.disclaimerAccepted) {
+                    val coldStartStorageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
+                    val initialQuiz = remember(config.preferredAccessMode, config.enableFloatingOverlay) {
+                        OnboardingQuizResult(
+                            accessMode = config.preferredAccessMode,
+                            enableFloatingOverlay = config.enableFloatingOverlay,
+                            autoRestoreBeforeLaunch = config.autoRestoreBeforeLaunch,
+                            autoRestoreOnGameExit = config.autoRestoreOnGameExit,
+                            autoBackupBeforeApply = config.autoBackupBeforeApply
+                        )
+                    }
                     CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
                         WelcomeOnboardingScreen(
                             isReplayMode = false,
-                            onEnterWithSpotlightGuide = {
+                            startAtQuizOnly = false,
+                            storageOverview = coldStartStorageOverview,
+                            initialResult = initialQuiz,
+                            onApplyAndStartSpotlightGuide = { quizResult ->
                                 viewModel.selectTab(AppTab.HOME)
                                 spotlightRegistry.setOverlayActive(true)
                                 spotlightStepIndex = 0
-                                viewModel.acceptDisclaimer()
+                                viewModel.applyOnboardingQuizResult(quizResult, markDisclaimerAccepted = true)
                             },
-                            onSkipGuideAndEnter = {
-                                viewModel.acceptDisclaimer()
+                            onApplyAndEnter = { quizResult ->
+                                viewModel.applyOnboardingQuizResult(quizResult, markDisclaimerAccepted = true)
                             },
                             onDeclineExit = { finish() },
                             onCloseReplay = {}
@@ -359,8 +373,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var showReplayWelcome by remember { mutableStateOf(false) }
-                val activeSpotlightStep = spotlightStepIndex?.let { WtmSpotlightSteps.getOrNull(it) }
-                val isSpotlightVisible = spotlightStepIndex != null && config.disclaimerAccepted && !showReplayWelcome && !showAboutScreen
+                var showConfigWizard by remember { mutableStateOf(false) }
+                val spotlightSteps = remember(config.preferredAccessMode) {
+                    buildSpotlightSteps(config.preferredAccessMode)
+                }
+                val activeSpotlightStep = spotlightStepIndex?.let { spotlightSteps.getOrNull(it) }
+                val isSpotlightVisible = spotlightStepIndex != null && config.disclaimerAccepted && !showReplayWelcome && !showConfigWizard && !showAboutScreen
+                val isSpotlightVisibleState = rememberUpdatedState(isSpotlightVisible)
 
                 LaunchedEffect(isSpotlightVisible) {
                     spotlightRegistry.setOverlayActive(isSpotlightVisible)
@@ -369,15 +388,16 @@ class MainActivity : ComponentActivity() {
                 val startSpotlightTour: () -> Unit = {
                     showAboutScreen = false
                     showGuideSheet = false
+                    showConfigWizard = false
                     viewModel.selectTab(AppTab.HOME)
                     expandTopBar()
                     spotlightRegistry.setOverlayActive(true)
                     spotlightStepIndex = 0
                 }
 
-                LaunchedEffect(spotlightStepIndex) {
+                LaunchedEffect(spotlightStepIndex, spotlightSteps) {
                     val idx = spotlightStepIndex ?: return@LaunchedEffect
-                    val step = WtmSpotlightSteps.getOrNull(idx) ?: return@LaunchedEffect
+                    val step = spotlightSteps.getOrNull(idx) ?: return@LaunchedEffect
                     showAboutScreen = false
                     viewModel.selectTab(step.tab)
                     expandTopBar()
@@ -401,6 +421,10 @@ class MainActivity : ComponentActivity() {
                             available: Offset,
                             source: NestedScrollSource
                         ): Offset {
+                            if (isSpotlightVisibleState.value) {
+                                topBarOffsetPxState.floatValue = 0f
+                                return Offset.Zero
+                            }
                             topBarSnapJob?.cancel()
                             topBarSnapJob = null
                             topBarOffsetPxState.floatValue = if (available.y > 0f) {
@@ -415,6 +439,10 @@ class MainActivity : ComponentActivity() {
                             consumed: Velocity,
                             available: Velocity
                         ): Velocity {
+                            if (isSpotlightVisibleState.value) {
+                                topBarOffsetPxState.floatValue = 0f
+                                return Velocity.Zero
+                            }
                             val currentOffset = topBarOffsetPxState.floatValue
                             if (currentOffset < 0f && currentOffset > -topBarHeightPx) {
                                 val target = when {
@@ -719,6 +747,7 @@ class MainActivity : ComponentActivity() {
                                         onDismissLogPreview = { viewModel.dismissLogPreview() },
                                         onExportDiagnosticLogs = { viewModel.exportDiagnosticLogs() },
                                         onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() },
+                                        onOpenConfigWizard = { showConfigWizard = true },
                                         spotlightTarget = activeSpotlightStep?.target
                                     )
                                 }
@@ -854,17 +883,18 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val activeStepIdx = spotlightStepIndex
-                if (activeStepIdx != null && config.disclaimerAccepted && !showReplayWelcome && !showAboutScreen) {
+                if (activeStepIdx != null && config.disclaimerAccepted && !showReplayWelcome && !showConfigWizard && !showAboutScreen) {
                     CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
                         SpotlightGuideOverlay(
                             stepIndex = activeStepIdx,
+                            steps = spotlightSteps,
                             registry = spotlightRegistry,
                             isStorageReady = storageOverview.isReady,
                             onPrev = {
                                 spotlightStepIndex = (activeStepIdx - 1).coerceAtLeast(0)
                             },
                             onNext = {
-                                if (activeStepIdx < WtmSpotlightSteps.lastIndex) {
+                                if (activeStepIdx < spotlightSteps.lastIndex) {
                                     spotlightStepIndex = activeStepIdx + 1
                                 } else {
                                     spotlightStepIndex = null
@@ -881,7 +911,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val availableRelease = updateState.availableRelease
-                if (config.disclaimerAccepted && !showReplayWelcome && activeStepIdx == null && updateState.showReleaseSheet && availableRelease != null) {
+                if (config.disclaimerAccepted && !showReplayWelcome && !showConfigWizard && activeStepIdx == null && updateState.showReleaseSheet && availableRelease != null) {
                     UpdateAvailableBottomSheet(
                         release = availableRelease,
                         onDismiss = { viewModel.dismissUpdateSheet() },
@@ -896,19 +926,39 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                if (showReplayWelcome) {
+                if (showReplayWelcome || showConfigWizard) {
+                    val quizOnly = showConfigWizard && !showReplayWelcome
+                    val currentQuiz = remember(config.preferredAccessMode, config.enableFloatingOverlay, config.autoRestoreBeforeLaunch, config.autoRestoreOnGameExit, config.autoBackupBeforeApply) {
+                        OnboardingQuizResult(
+                            accessMode = config.preferredAccessMode,
+                            enableFloatingOverlay = config.enableFloatingOverlay,
+                            autoRestoreBeforeLaunch = config.autoRestoreBeforeLaunch,
+                            autoRestoreOnGameExit = config.autoRestoreOnGameExit,
+                            autoBackupBeforeApply = config.autoBackupBeforeApply
+                        )
+                    }
                     CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
                         WelcomeOnboardingScreen(
-                            isReplayMode = true,
-                            onEnterWithSpotlightGuide = {
+                            isReplayMode = showReplayWelcome,
+                            startAtQuizOnly = quizOnly,
+                            storageOverview = storageOverview,
+                            initialResult = currentQuiz,
+                            onApplyAndStartSpotlightGuide = { quizResult ->
+                                viewModel.applyOnboardingQuizResult(quizResult)
                                 showReplayWelcome = false
+                                showConfigWizard = false
                                 startSpotlightTour()
                             },
-                            onSkipGuideAndEnter = {
+                            onApplyAndEnter = { quizResult ->
+                                viewModel.applyOnboardingQuizResult(quizResult)
                                 showReplayWelcome = false
+                                showConfigWizard = false
                             },
                             onDeclineExit = { finish() },
-                            onCloseReplay = { showReplayWelcome = false }
+                            onCloseReplay = {
+                                showReplayWelcome = false
+                                showConfigWizard = false
+                            }
                         )
                     }
                 }

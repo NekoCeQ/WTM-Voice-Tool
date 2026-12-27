@@ -7,7 +7,7 @@ import java.io.File
 enum class AccessMode(val displayName: String, val shortLabel: String) {
     AUTO("自动选择", "自动"), // Legacy config compatibility only; migrated to explicit mode
     ROOT("Root 权限 (libsu)", "Root"),
-    SHIZUKU("Shizuku 免 Root", "Shizuku"),
+    SHIZUKU("Shizuku", "Shizuku"),
     WIRELESS_ADB("内置无线 ADB（离线保活）", "无线 ADB"),
     SAF("SAF 目录授权", "SAF");
 

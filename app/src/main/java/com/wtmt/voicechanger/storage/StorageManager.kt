@@ -48,7 +48,7 @@ class StorageManager(
         val migrated = if (configStore.current.adbPairedOnce) {
             AccessMode.WIRELESS_ADB
         } else {
-            AccessMode.WIRELESS_ADB
+            AccessMode.SHIZUKU
         }
         configStore.update { it.copy(preferredAccessMode = migrated) }
         return migrated

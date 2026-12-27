@@ -15,8 +15,8 @@ android {
         applicationId = "com.wtmt.voicechanger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 79
-        versionName = "2.12.4.12"
+        versionCode = 80
+        versionName = "2.12.4.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -92,6 +92,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
@@ -116,6 +119,7 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.documentfile)
+    implementation(libs.androidx.graphics.path)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
@@ -124,7 +128,10 @@ dependencies {
     implementation(libs.shizuku.provider)
     implementation(libs.libsu.core)
     implementation(libs.haze)
-    implementation(libs.libadb.android)
+    implementation(libs.libadb.android) {
+        exclude(group = "com.github.MuntashirAkon.spake2-java", module = "spake2-android")
+    }
+    implementation(libs.spake2.java)
     implementation(libs.conscrypt.android)
     implementation(libs.bcpkix)
 

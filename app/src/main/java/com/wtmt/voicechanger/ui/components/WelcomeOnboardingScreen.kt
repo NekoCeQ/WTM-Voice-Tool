@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.components
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -16,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +34,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -53,25 +57,59 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wtmt.voicechanger.storage.AccessMode
+import com.wtmt.voicechanger.storage.ProviderState
+import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import kotlinx.coroutines.delay
 
+enum class OnboardingPackIntent(val label: String, val tip: String) {
+    MOBILE_PACK("已有手游语音包 / 音效包", "进入后在首页点「+ 导入」即可直接选中启动"),
+    PC_PACK("只有 PC 端游语音包 / 音效包", "进入后去「工坊 → PC 适配」一键转为手游包"),
+    STUDIO_OR_EXPLORE("想自制语音包或先看看", "可先熟悉首页与工坊，随时在设置中调整")
+}
+
+data class OnboardingQuizResult(
+    val accessMode: AccessMode = AccessMode.SHIZUKU,
+    val enableFloatingOverlay: Boolean = true,
+    val autoRestoreBeforeLaunch: Boolean = true,
+    val autoRestoreOnGameExit: Boolean = true,
+    val autoBackupBeforeApply: Boolean = true,
+    val packIntent: OnboardingPackIntent = OnboardingPackIntent.MOBILE_PACK
+)
+
+private data class QuizOptionItem(
+    val title: String,
+    val subtitle: String,
+    val recommended: Boolean = false,
+    val selected: Boolean = false,
+    val onClick: () -> Unit
+)
+
 @Composable
 fun WelcomeOnboardingScreen(
     isReplayMode: Boolean = false,
-    onEnterWithSpotlightGuide: () -> Unit,
-    onSkipGuideAndEnter: () -> Unit,
+    startAtQuizOnly: Boolean = false,
+    storageOverview: StorageOverview? = null,
+    initialResult: OnboardingQuizResult = OnboardingQuizResult(),
+    onApplyAndStartSpotlightGuide: (OnboardingQuizResult) -> Unit,
+    onApplyAndEnter: (OnboardingQuizResult) -> Unit,
     onDeclineExit: () -> Unit,
-    onCloseReplay: () -> Unit = onSkipGuideAndEnter
+    onCloseReplay: () -> Unit = { onApplyAndEnter(initialResult) }
 ) {
-    var step by remember { mutableIntStateOf(0) }
+    val startStep = if (startAtQuizOnly) 2 else 0
+    val totalIndicatorSteps = if (startAtQuizOnly) 2 else 4
+    var step by remember(startAtQuizOnly) { mutableIntStateOf(startStep) }
     var agreed by remember(isReplayMode) { mutableStateOf(isReplayMode) }
+    var quizResult by remember(initialResult) { mutableStateOf(initialResult) }
+    var quizSubStep by remember(startAtQuizOnly) { mutableIntStateOf(0) }
 
     BackHandler {
         when {
-            step > 0 -> step -= 1
-            isReplayMode -> onCloseReplay()
+            step == 2 && quizSubStep > 0 -> quizSubStep -= 1
+            step > startStep -> step -= 1
+            isReplayMode || startAtQuizOnly -> onCloseReplay()
             else -> Unit
         }
     }
@@ -90,13 +128,14 @@ fun WelcomeOnboardingScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp, vertical = 12.dp)
         ) {
-            // Minimal top navigation bar: Back button / 3-step indicator / Replay close button
+            // Minimal top navigation bar: Back button / step indicator / Skip or Close button
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(44.dp)
             ) {
-                if (step > 0) {
+                val canGoBack = (step == 2 && quizSubStep > 0) || step > startStep
+                if (canGoBack) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
@@ -104,7 +143,13 @@ fun WelcomeOnboardingScreen(
                             .clip(CircleShape)
                             .background(WtmColors.SurfaceElevated)
                             .border(0.75.dp, WtmColors.BorderSubtle, CircleShape)
-                            .clickable { step -= 1 },
+                            .clickable {
+                                if (step == 2 && quizSubStep > 0) {
+                                    quizSubStep -= 1
+                                } else {
+                                    step -= 1
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -121,8 +166,9 @@ fun WelcomeOnboardingScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    repeat(3) { idx ->
-                        val active = idx == step
+                    val activeIndicator = (step - startStep).coerceIn(0, totalIndicatorSteps - 1)
+                    repeat(totalIndicatorSteps) { idx ->
+                        val active = idx == activeIndicator
                         Box(
                             modifier = Modifier
                                 .height(5.dp)
@@ -135,12 +181,35 @@ fun WelcomeOnboardingScreen(
                     }
                 }
 
-                if (isReplayMode) {
-                    CircularCloseButton(
-                        onClick = onCloseReplay,
-                        contentDescription = "关闭预览",
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
+                when {
+                    step == 2 -> {
+                        TextButton(
+                            onClick = {
+                                quizResult = OnboardingQuizResult()
+                                step = 3
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .height(32.dp)
+                        ) {
+                            Text(
+                                text = "跳过，用默认（Shizuku）",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = WtmColors.TextSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    isReplayMode || startAtQuizOnly -> {
+                        CircularCloseButton(
+                            onClick = onCloseReplay,
+                            contentDescription = if (startAtQuizOnly) "关闭向导" else "关闭预览",
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
                 }
             }
 
@@ -165,14 +234,29 @@ fun WelcomeOnboardingScreen(
                         agreed = agreed,
                         isReplayMode = isReplayMode,
                         onToggleAgreed = { agreed = it },
-                        onContinue = { step = 2 },
+                        onContinue = {
+                            quizSubStep = 0
+                            step = 2
+                        },
                         onDeclineExit = onDeclineExit,
                         onCloseReplay = onCloseReplay
                     )
 
+                    2 -> WelcomeQuizStep(
+                        subStep = quizSubStep,
+                        result = quizResult,
+                        storageOverview = storageOverview,
+                        onSelectSubStep = { quizSubStep = it },
+                        onUpdateResult = { quizResult = it },
+                        onFinishQuiz = { step = 3 }
+                    )
+
                     else -> WelcomeReadyStep(
-                        onStartSpotlightGuide = onEnterWithSpotlightGuide,
-                        onSkipGuide = onSkipGuideAndEnter
+                        result = quizResult,
+                        startAtQuizOnly = startAtQuizOnly,
+                        onStartSpotlightGuide = { onApplyAndStartSpotlightGuide(quizResult) },
+                        onSkipGuide = { onApplyAndEnter(quizResult) },
+                        onCancelQuizOnly = onCloseReplay
                     )
                 }
             }
@@ -421,17 +505,333 @@ private fun WelcomeTermsStep(
 }
 
 @Composable
-private fun WelcomeReadyStep(
-    onStartSpotlightGuide: () -> Unit,
-    onSkipGuide: () -> Unit
+private fun WelcomeQuizStep(
+    subStep: Int,
+    result: OnboardingQuizResult,
+    storageOverview: StorageOverview?,
+    onSelectSubStep: (Int) -> Unit,
+    onUpdateResult: (OnboardingQuizResult) -> Unit,
+    onFinishQuiz: () -> Unit
 ) {
-    val overviewItems = remember {
-        listOf(
-            "1. 权限配置入口（优先推荐 Shizuku）",
-            "2. 主控台安全启动与大厅防校验热替换",
-            "3. 导入语音包与双槽叠加玩法",
-            "4. 工坊 PC 端游适配与自制工坊"
-        )
+    val isAndroid13Plus = remember { Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU }
+    val rootReady = storageOverview?.statuses?.get(AccessMode.ROOT)?.isReady == true
+    val shizukuStatus = storageOverview?.statuses?.get(AccessMode.SHIZUKU)
+    val shizukuDetected = shizukuStatus != null &&
+        shizukuStatus.state != ProviderState.NOT_INSTALLED &&
+        shizukuStatus.state != ProviderState.UNAVAILABLE
+    val recommendedMode = when {
+        rootReady -> AccessMode.ROOT
+        shizukuDetected -> AccessMode.SHIZUKU
+        else -> AccessMode.SHIZUKU
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            StatusPill(
+                text = "快速配置 ${subStep + 1} / 3",
+                color = WtmColors.TechYellow
+            )
+            Text(
+                text = "3 步完成自动配置",
+                fontSize = 21.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = WtmColors.TextPrimary,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "点选后自动进入下一题，随时可返回修改",
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = WtmColors.TextSecondary,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        // 3-step slim progress bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            repeat(3) { idx ->
+                val filled = idx <= subStep
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(ObsidianShapes.Pill)
+                        .background(
+                            if (filled) WtmColors.TechYellow else WtmColors.TextMuted.copy(alpha = 0.24f)
+                        )
+                        .clickable(enabled = idx < subStep) { onSelectSubStep(idx) }
+                )
+            }
+        }
+
+        AnimatedContent(
+            targetState = subStep,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            transitionSpec = {
+                val forward = targetState > initialState
+                (slideInHorizontally(tween(220)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(200)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(150)))
+            },
+            label = "welcome_quiz_substep"
+        ) { q ->
+            val (questionTitle, options) = when (q) {
+                0 -> {
+                    val items = buildList {
+                        add(
+                            QuizOptionItem(
+                                title = "Shizuku",
+                                subtitle = "稳定省心，适合大多数设备",
+                                recommended = recommendedMode == AccessMode.SHIZUKU,
+                                selected = result.accessMode == AccessMode.SHIZUKU,
+                                onClick = {
+                                    onUpdateResult(result.copy(accessMode = AccessMode.SHIZUKU))
+                                    onSelectSubStep(1)
+                                }
+                            )
+                        )
+                        add(
+                            QuizOptionItem(
+                                title = "已 Root（Magisk / KernelSU / APatch）",
+                                subtitle = "直接底层读写，免配调试",
+                                recommended = recommendedMode == AccessMode.ROOT,
+                                selected = result.accessMode == AccessMode.ROOT,
+                                onClick = {
+                                    onUpdateResult(result.copy(accessMode = AccessMode.ROOT))
+                                    onSelectSubStep(1)
+                                }
+                            )
+                        )
+                        add(
+                            QuizOptionItem(
+                                title = "内置无线 ADB",
+                                subtitle = "不装第三方工具，配对无线调试即可",
+                                selected = result.accessMode == AccessMode.WIRELESS_ADB,
+                                onClick = {
+                                    onUpdateResult(result.copy(accessMode = AccessMode.WIRELESS_ADB))
+                                    onSelectSubStep(1)
+                                }
+                            )
+                        )
+                        if (!isAndroid13Plus) {
+                            add(
+                                QuizOptionItem(
+                                    title = "SAF 系统目录授权",
+                                    subtitle = "仅限 Android 12 及以下系统使用",
+                                    selected = result.accessMode == AccessMode.SAF,
+                                    onClick = {
+                                        onUpdateResult(result.copy(accessMode = AccessMode.SAF))
+                                        onSelectSubStep(1)
+                                    }
+                                )
+                            )
+                        }
+                        add(
+                            QuizOptionItem(
+                                title = "不太懂这些，帮我选最稳的",
+                                subtitle = "自动选用 Shizuku，后续按引导两步完成",
+                                onClick = {
+                                    onUpdateResult(result.copy(accessMode = AccessMode.SHIZUKU))
+                                    onSelectSubStep(1)
+                                }
+                            )
+                        )
+                    }
+                    "1. 你的手机当前是什么权限环境？" to items
+                }
+
+                1 -> {
+                    val items = listOf(
+                        QuizOptionItem(
+                            title = "悬浮窗自动防校验（推荐）",
+                            subtitle = "进大厅点悬浮按钮热替换，退游自动还原原版",
+                            recommended = true,
+                            selected = result.enableFloatingOverlay,
+                            onClick = {
+                                onUpdateResult(
+                                    result.copy(
+                                        enableFloatingOverlay = true,
+                                        autoRestoreBeforeLaunch = true,
+                                        autoRestoreOnGameExit = true,
+                                        autoBackupBeforeApply = true
+                                    )
+                                )
+                                onSelectSubStep(2)
+                            }
+                        ),
+                        QuizOptionItem(
+                            title = "仅手动替换与还原",
+                            subtitle = "不开启悬浮窗，自行切回应用操作",
+                            selected = !result.enableFloatingOverlay,
+                            onClick = {
+                                onUpdateResult(
+                                    result.copy(
+                                        enableFloatingOverlay = false,
+                                        autoRestoreBeforeLaunch = true,
+                                        autoRestoreOnGameExit = false,
+                                        autoBackupBeforeApply = true
+                                    )
+                                )
+                                onSelectSubStep(2)
+                            }
+                        )
+                    )
+                    "2. 希望采用哪种热替换方式？" to items
+                }
+
+                else -> {
+                    val items = listOf(
+                        QuizOptionItem(
+                            title = "已有手游专用包（ZIP / .bank）",
+                            subtitle = "直接从首页导入即可选中启动",
+                            recommended = true,
+                            selected = result.packIntent == OnboardingPackIntent.MOBILE_PACK,
+                            onClick = {
+                                onUpdateResult(result.copy(packIntent = OnboardingPackIntent.MOBILE_PACK))
+                                onFinishQuiz()
+                            }
+                        ),
+                        QuizOptionItem(
+                            title = "只有 PC 端游包",
+                            subtitle = "通过「工坊 → PC 适配」一键转为手游包",
+                            selected = result.packIntent == OnboardingPackIntent.PC_PACK,
+                            onClick = {
+                                onUpdateResult(result.copy(packIntent = OnboardingPackIntent.PC_PACK))
+                                onFinishQuiz()
+                            }
+                        ),
+                        QuizOptionItem(
+                            title = "想自制语音包 / 先随便逛逛",
+                            subtitle = "先熟悉界面与工坊功能，随时在设置调整",
+                            selected = result.packIntent == OnboardingPackIntent.STUDIO_OR_EXPLORE,
+                            onClick = {
+                                onUpdateResult(result.copy(packIntent = OnboardingPackIntent.STUDIO_OR_EXPLORE))
+                                onFinishQuiz()
+                            }
+                        )
+                    )
+                    "3. 你现在主要想装哪类语音 / 音效包？" to items
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = questionTitle,
+                    fontSize = 15.5.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WtmColors.TextPrimary,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                )
+
+                options.forEach { option ->
+                    QuizOptionCard(option = option)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuizOptionCard(option: QuizOptionItem) {
+    val borderColor = when {
+        option.selected -> WtmColors.TechYellow.copy(alpha = 0.65f)
+        else -> WtmColors.BorderGlass
+    }
+    GlassCard(
+        containerColor = WtmColors.SurfaceElevated,
+        borderColor = borderColor,
+        shape = ObsidianShapes.CardMedium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = option.onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = if (option.selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (option.selected) WtmColors.TechYellow else WtmColors.TextMuted,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = option.title,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WtmColors.TextPrimary,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (option.recommended) {
+                        StatusPill(
+                            text = "本机推荐",
+                            color = WtmColors.SignalGreen
+                        )
+                    }
+                }
+                Text(
+                    text = option.subtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = WtmColors.TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeReadyStep(
+    result: OnboardingQuizResult,
+    startAtQuizOnly: Boolean,
+    onStartSpotlightGuide: () -> Unit,
+    onSkipGuide: () -> Unit,
+    onCancelQuizOnly: () -> Unit
+) {
+    val (modeLabel, modeHint) = when (result.accessMode) {
+        AccessMode.ROOT -> "Root" to "进入设置页授予 Root 权限即可使用"
+        AccessMode.WIRELESS_ADB -> "内置无线 ADB" to "按卡片步骤开启无线调试配对并启动守护服务"
+        AccessMode.SAF -> "SAF 目录授权" to "授权游戏 sound 目录即可读写"
+        else -> "Shizuku" to "启动 Shizuku 服务后点授权即可使用"
+    }
+    val swapLabel = if (result.enableFloatingOverlay) {
+        "悬浮窗自动防校验（退游自动还原）"
+    } else {
+        "仅手动替换与还原"
     }
 
     Column(
@@ -470,7 +870,11 @@ private fun WelcomeReadyStep(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "是否立即进入首次使用引导？我们将用页面高亮框带你 1 分钟熟悉核心流程",
+                text = if (startAtQuizOnly) {
+                    "以下配置将在点击「应用配置」后立即生效"
+                } else {
+                    "以下配置将自动生效，也可以立即开始 1 分钟聚焦引导熟悉界面"
+                },
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp,
                 color = WtmColors.TextSecondary,
@@ -479,7 +883,7 @@ private fun WelcomeReadyStep(
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         GlassCard(
             containerColor = WtmColors.SurfaceElevated,
@@ -493,18 +897,27 @@ private fun WelcomeReadyStep(
                     .padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                overviewItems.forEachIndexed { idx, line ->
-                    Text(
-                        text = line,
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = WtmColors.TextPrimary
-                    )
-                    if (idx < overviewItems.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
+                SummaryRow(
+                    label = "权限引擎",
+                    value = modeLabel,
+                    detail = modeHint
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
+                SummaryRow(
+                    label = "热替换方式",
+                    value = swapLabel,
+                    detail = if (result.enableFloatingOverlay) {
+                        "启动前自动还原原版过校验，进大厅点悬浮按钮热替换"
+                    } else {
+                        "不启用悬浮窗，切回工具手动执行替换与还原"
                     }
-                }
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
+                SummaryRow(
+                    label = "下一步建议",
+                    value = result.packIntent.label,
+                    detail = result.packIntent.tip
+                )
             }
         }
 
@@ -515,23 +928,71 @@ private fun WelcomeReadyStep(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            ObsidianGradientButton(
-                text = "开始首次使用引导",
-                onClick = onStartSpotlightGuide,
-                height = 50.dp,
-                modifier = Modifier.fillMaxWidth()
-            )
-            TextButton(
-                onClick = onSkipGuide,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "暂不需要，直接进入应用",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = WtmColors.TextSecondary
+            if (startAtQuizOnly) {
+                ObsidianGradientButton(
+                    text = "应用配置",
+                    onClick = onSkipGuide,
+                    height = 50.dp,
+                    modifier = Modifier.fillMaxWidth()
                 )
+                TextButton(
+                    onClick = onCancelQuizOnly,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "取消",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = WtmColors.TextSecondary
+                    )
+                }
+            } else {
+                ObsidianGradientButton(
+                    text = "应用配置并开始引导",
+                    onClick = onStartSpotlightGuide,
+                    height = 50.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(
+                    onClick = onSkipGuide,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "直接进入主界面",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = WtmColors.TextSecondary
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SummaryRow(
+    label: String,
+    value: String,
+    detail: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            color = WtmColors.TextMuted
+        )
+        Text(
+            text = value,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = WtmColors.TextPrimary
+        )
+        Text(
+            text = detail,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = WtmColors.TextSecondary
+        )
     }
 }

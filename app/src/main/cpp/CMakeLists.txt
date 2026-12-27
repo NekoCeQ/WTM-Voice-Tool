@@ -25,3 +25,8 @@ target_link_libraries(wtm_audio
     m
     ${log-lib}
 )
+
+target_link_options(wtm_audio PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
+)

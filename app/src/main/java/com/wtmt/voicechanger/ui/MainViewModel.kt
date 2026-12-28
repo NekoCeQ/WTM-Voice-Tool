@@ -38,6 +38,10 @@ import com.wtmt.voicechanger.fmod.FsbAudioCodec
 import com.wtmt.voicechanger.fmod.FsbVorbisBatchDecoder
 import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
 import com.wtmt.voicechanger.fmod.NativeAudioBridge
+import com.wtmt.voicechanger.network.WtLiveCategory
+import com.wtmt.voicechanger.network.WtLiveClient
+import com.wtmt.voicechanger.network.WtLiveSoundItem
+import com.wtmt.voicechanger.network.WtLiveSort
 import com.wtmt.voicechanger.fmod.SampleDecoderSession
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import com.wtmt.voicechanger.service.HotSwapService
@@ -93,8 +97,25 @@ enum class AppTab(val label: String) {
 
 enum class WorkshopSubTab(val label: String) {
     PC_ADAPTER("PC 适配"),
-    STUDIO("自制工坊")
+    STUDIO("自制工坊"),
+    WT_LIVE("资源浏览")
 }
+
+data class WtLiveUiState(
+    val items: List<WtLiveSoundItem> = emptyList(),
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val error: String? = null,
+    val page: Int = 0,
+    val hasMore: Boolean = false,
+    val sort: WtLiveSort = WtLiveSort.DOWNLOADS,
+    val query: String = "",
+    val selectedCategory: WtLiveCategory? = null,
+    val hasLoadedOnce: Boolean = false,
+    val downloadingItemId: Long? = null,
+    val downloadProgress: Float = -1f,
+    val downloadStatusText: String = ""
+)
 
 data class SmartZipPrompt(
     val uri: Uri? = null,
@@ -188,6 +209,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pcSession = MutableStateFlow<PcAdaptSession?>(null)
     val pcSession: StateFlow<PcAdaptSession?> = _pcSession.asStateFlow()
+
+    private val _pcSuggestedAuthor = MutableStateFlow<String?>(null)
+    val pcSuggestedAuthor: StateFlow<String?> = _pcSuggestedAuthor.asStateFlow()
+
+    private val _wtLiveState = MutableStateFlow(WtLiveUiState())
+    val wtLiveState: StateFlow<WtLiveUiState> = _wtLiveState.asStateFlow()
+
+    private var wtLiveFetchJob: Job? = null
+    private var wtLiveDownloadJob: Job? = null
 
     private val _studioState = MutableStateFlow(StudioState())
     val studioState: StateFlow<StudioState> = _studioState.asStateFlow()
@@ -1194,6 +1224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 _busyTask.value = BusyTask("分析 PC 语音包", "正在解压并解析 FMOD Bank 结构...")
                 pcAdapter.disposeSession(_pcSession.value)
+                _pcSuggestedAuthor.value = null
                 val res = pcAdapter.inspectZip(uri, LanguageTarget.AUTO_MATCH)
                 res.onSuccess { session ->
                     _pcSession.value = session
@@ -1218,6 +1249,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _busyTask.value = BusyTask("分析 PC 语音包", "正在扫描目录与解析 FMOD Bank...")
             pcAdapter.disposeSession(_pcSession.value)
+            _pcSuggestedAuthor.value = null
             val res = pcAdapter.inspectFolder(treeUri, LanguageTarget.AUTO_MATCH)
             _busyTask.value = null
             res.onSuccess { session ->
@@ -1233,6 +1265,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _busyTask.value = BusyTask("分析 PC 语音包", "正在读取音频文件并解析 FMOD Bank...")
             pcAdapter.disposeSession(_pcSession.value)
+            _pcSuggestedAuthor.value = null
             val res = pcAdapter.inspectBankUris(uris, packName, LanguageTarget.AUTO_MATCH)
             _busyTask.value = null
             res.onSuccess { session ->
@@ -1299,6 +1332,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearPcSession() {
         pcAdapter.disposeSession(_pcSession.value)
         _pcSession.value = null
+        _pcSuggestedAuthor.value = null
     }
 
     fun buildAdaptedMobilePack(packName: String, author: String) {
@@ -1324,6 +1358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     AppLogger.i("PcAdapter", "buildMobilePack ok: name=${pack.name}, files=${pack.files.size}, desc=${pack.description}")
                     pcAdapter.disposeSession(session)
                     _pcSession.value = null
+                    _pcSuggestedAuthor.value = null
                     selectPackAutoSlot(pack)
                     _selectedTab.value = AppTab.HOME
                     val summary = pack.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
@@ -1359,6 +1394,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AppLogger.i("PcAdapter", "directImport ok: name=${pack.name}, files=${pack.files.size}")
                 pcAdapter.disposeSession(session)
                 _pcSession.value = null
+                _pcSuggestedAuthor.value = null
                 selectPackAutoSlot(pack)
                 _selectedTab.value = AppTab.HOME
                 val catHint = PackContentDetector.formatSummary(
@@ -1369,6 +1405,192 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { e ->
                 AppLogger.e("PcAdapter", "directImport failed", e)
                 toast("直接导入失败: ${e.message}")
+            }
+        }
+    }
+
+    // ==================== WT Live Sound Browser ====================
+
+    fun acceptWtLiveDisclaimer() {
+        configStore.update { it.copy(wtLiveDisclaimerAccepted = true) }
+        if (!_wtLiveState.value.hasLoadedOnce && !_wtLiveState.value.isLoading) {
+            refreshWtLiveFeed()
+        }
+    }
+
+    fun setWtLiveSort(sort: WtLiveSort) {
+        if (_wtLiveState.value.sort == sort && _wtLiveState.value.hasLoadedOnce) return
+        _wtLiveState.value = _wtLiveState.value.copy(sort = sort)
+        if (configStore.current.wtLiveDisclaimerAccepted) {
+            refreshWtLiveFeed()
+        }
+    }
+
+    fun setWtLiveQuery(query: String) {
+        _wtLiveState.value = _wtLiveState.value.copy(query = query)
+        if (configStore.current.wtLiveDisclaimerAccepted) {
+            refreshWtLiveFeed()
+        }
+    }
+
+    fun setWtLiveCategory(category: WtLiveCategory?) {
+        _wtLiveState.value = _wtLiveState.value.copy(selectedCategory = category)
+    }
+
+    fun refreshWtLiveFeed() {
+        wtLiveFetchJob?.cancel()
+        val sort = _wtLiveState.value.sort
+        val query = _wtLiveState.value.query
+        _wtLiveState.value = _wtLiveState.value.copy(
+            isLoading = true,
+            isLoadingMore = false,
+            error = null
+        )
+        wtLiveFetchJob = viewModelScope.launch {
+            val res = WtLiveClient.fetchSoundFeed(page = 0, sort = sort, rawQuery = query)
+            res.onSuccess { feedPage ->
+                _wtLiveState.value = _wtLiveState.value.copy(
+                    items = feedPage.items,
+                    page = feedPage.page,
+                    hasMore = feedPage.hasMore,
+                    isLoading = false,
+                    isLoadingMore = false,
+                    error = null,
+                    hasLoadedOnce = true
+                )
+            }.onFailure { e ->
+                if (e is CancellationException) return@onFailure
+                AppLogger.e("WtLive", "refresh failed", e)
+                _wtLiveState.value = _wtLiveState.value.copy(
+                    isLoading = false,
+                    isLoadingMore = false,
+                    error = e.message ?: "网络请求失败，请检查网络连接",
+                    hasLoadedOnce = true
+                )
+            }
+        }
+    }
+
+    fun loadMoreWtLiveFeed() {
+        val cur = _wtLiveState.value
+        if (cur.isLoading || cur.isLoadingMore || !cur.hasMore) return
+        val nextPage = cur.page + 1
+        _wtLiveState.value = cur.copy(isLoadingMore = true, error = null)
+        wtLiveFetchJob = viewModelScope.launch {
+            val res = WtLiveClient.fetchSoundFeed(page = nextPage, sort = cur.sort, rawQuery = cur.query)
+            res.onSuccess { feedPage ->
+                val existingIds = _wtLiveState.value.items.mapTo(HashSet()) { it.id }
+                val merged = _wtLiveState.value.items + feedPage.items.filter { it.id !in existingIds }
+                _wtLiveState.value = _wtLiveState.value.copy(
+                    items = merged,
+                    page = feedPage.page,
+                    hasMore = feedPage.hasMore,
+                    isLoadingMore = false,
+                    error = null
+                )
+            }.onFailure { e ->
+                if (e is CancellationException) return@onFailure
+                AppLogger.e("WtLive", "loadMore failed: page=$nextPage", e)
+                _wtLiveState.value = _wtLiveState.value.copy(isLoadingMore = false)
+                toast("加载更多失败: ${e.message}")
+            }
+        }
+    }
+
+    fun cancelWtLiveDownload() {
+        wtLiveDownloadJob?.cancel()
+        wtLiveDownloadJob = null
+        _wtLiveState.value = _wtLiveState.value.copy(
+            downloadingItemId = null,
+            downloadProgress = -1f,
+            downloadStatusText = ""
+        )
+    }
+
+    fun downloadAndAdaptWtLiveItem(item: WtLiveSoundItem) {
+        if (_wtLiveState.value.downloadingItemId != null) {
+            toast("已有下载任务正在进行，请等待完成或先取消")
+            return
+        }
+        val lowerName = item.fileName.lowercase()
+        if (isUnsupportedArchiveName(lowerName)) {
+            toast("该资源为 RAR/7z 格式，请点「查看原帖」用浏览器下载后解压，再使用文件夹导入")
+            return
+        }
+        val dlDir = File(app.cacheDir, "wtlive_downloads").apply { mkdirs() }
+        val safeName = WtLiveClient.sanitizeFileName(item.fileName, item.id)
+        val destFile = File(dlDir, "${item.id}_$safeName")
+
+        _wtLiveState.value = _wtLiveState.value.copy(
+            downloadingItemId = item.id,
+            downloadProgress = if (item.fileSizeBytes > 0L) 0f else -1f,
+            downloadStatusText = "正在连接 WT Live..."
+        )
+
+        wtLiveDownloadJob = viewModelScope.launch {
+            try {
+                val dlRes = WtLiveClient.downloadArchive(
+                    url = item.downloadUrl,
+                    destFile = destFile,
+                    expectedSize = item.fileSizeBytes
+                ) { downloaded, total ->
+                    val progress = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
+                    val dlMb = String.format(java.util.Locale.US, "%.1f", downloaded / (1024f * 1024f))
+                    val text = if (total > 0L) {
+                        val totalMb = String.format(java.util.Locale.US, "%.1f", total / (1024f * 1024f))
+                        "下载中 $dlMb / $totalMb MB"
+                    } else {
+                        "下载中 $dlMb MB"
+                    }
+                    _wtLiveState.value = _wtLiveState.value.copy(
+                        downloadProgress = progress,
+                        downloadStatusText = text
+                    )
+                }
+
+                val downloadedFile = dlRes.getOrElse { e ->
+                    if (e is CancellationException) return@launch
+                    AppLogger.e("WtLive", "download failed: id=${item.id}", e)
+                    toast("下载失败: ${e.message}")
+                    return@launch
+                }
+
+                if (!tryAcquireExclusiveTask()) {
+                    toast("已下载完成，但当前有其他任务进行中，请稍后再试")
+                    return@launch
+                }
+                try {
+                    _busyTask.value = BusyTask("分析 WT Live 语音包", "正在解压并解析 FMOD Bank 结构...")
+                    pcAdapter.disposeSession(_pcSession.value)
+                    val adaptRes = pcAdapter.inspectLocalZipFile(
+                        zipFile = downloadedFile,
+                        displayName = item.fileName.substringBeforeLast('.').ifBlank { item.fileName },
+                        target = LanguageTarget.AUTO_MATCH
+                    )
+                    adaptRes.onSuccess { session ->
+                        _pcSession.value = session
+                        _pcSuggestedAuthor.value = "${item.authorName} · WT Live"
+                        _workshopSubTab.value = WorkshopSubTab.PC_ADAPTER
+                        AppLogger.i(
+                            "WtLive",
+                            "download+adapt ok: id=${item.id}, banks=${session.items.size}, author=${item.authorName}"
+                        )
+                        toast("已导入 PC 适配：识别到 ${session.items.size} 个 .bank 文件")
+                    }.onFailure { e ->
+                        AppLogger.e("WtLive", "adapt failed: id=${item.id}", e)
+                        toast("解析失败: ${e.message}")
+                    }
+                } finally {
+                    releaseExclusiveTask()
+                    runCatching { downloadedFile.delete() }
+                }
+            } finally {
+                _wtLiveState.value = _wtLiveState.value.copy(
+                    downloadingItemId = null,
+                    downloadProgress = -1f,
+                    downloadStatusText = ""
+                )
+                wtLiveDownloadJob = null
             }
         }
     }

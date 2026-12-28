@@ -149,6 +149,7 @@ import com.wtmt.voicechanger.ui.screens.PacksScreen
 import com.wtmt.voicechanger.ui.screens.PcAdapterScreen
 import com.wtmt.voicechanger.ui.screens.SettingsScreen
 import com.wtmt.voicechanger.ui.screens.VoiceStudioScreen
+import com.wtmt.voicechanger.ui.screens.WtLiveScreen
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import com.wtmt.voicechanger.ui.theme.WtmTheme
@@ -337,6 +338,8 @@ class MainActivity : ComponentActivity() {
                 val gameFiles by viewModel.gameFiles.collectAsStateWithLifecycle()
                 val isScanning by viewModel.isScanningGameDir.collectAsStateWithLifecycle()
                 val pcSession by viewModel.pcSession.collectAsStateWithLifecycle()
+                val pcSuggestedAuthor by viewModel.pcSuggestedAuthor.collectAsStateWithLifecycle()
+                val wtLiveState by viewModel.wtLiveState.collectAsStateWithLifecycle()
                 val studioState by viewModel.studioState.collectAsStateWithLifecycle()
                 val busyTask by viewModel.busyTask.collectAsStateWithLifecycle()
                 val updateState by viewModel.updateState.collectAsStateWithLifecycle()
@@ -611,6 +614,7 @@ class MainActivity : ComponentActivity() {
                                                         onClearSession = { viewModel.clearPcSession() },
                                                         onDirectImportAsMobile = { viewModel.importPcSessionDirectlyAsMobilePack() },
                                                         onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) },
+                                                        suggestedAuthor = pcSuggestedAuthor,
                                                         topContentPadding = workshopInnerTopPadding,
                                                         isPageActive = pagerState.currentPage == 0,
                                                         topBarCollapsePx = topBarHeightPx,
@@ -642,6 +646,24 @@ class MainActivity : ComponentActivity() {
                                                         onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) },
                                                         topContentPadding = workshopInnerTopPadding,
                                                         isPageActive = pagerState.currentPage == 1,
+                                                        topBarCollapsePx = topBarHeightPx,
+                                                        onTopScrollOffsetChanged = reportTopScrollOffset
+                                                    )
+
+                                                    WorkshopSubTab.WT_LIVE -> WtLiveScreen(
+                                                        state = wtLiveState,
+                                                        disclaimerAccepted = config.wtLiveDisclaimerAccepted,
+                                                        onAcceptDisclaimer = { viewModel.acceptWtLiveDisclaimer() },
+                                                        onRefresh = { viewModel.refreshWtLiveFeed() },
+                                                        onLoadMore = { viewModel.loadMoreWtLiveFeed() },
+                                                        onSelectSort = { viewModel.setWtLiveSort(it) },
+                                                        onSubmitQuery = { viewModel.setWtLiveQuery(it) },
+                                                        onSelectCategory = { viewModel.setWtLiveCategory(it) },
+                                                        onDownloadAndAdapt = { viewModel.downloadAndAdaptWtLiveItem(it) },
+                                                        onCancelDownload = { viewModel.cancelWtLiveDownload() },
+                                                        onOpenPost = { openExternalUrl(it) },
+                                                        topContentPadding = workshopInnerTopPadding,
+                                                        isPageActive = pagerState.currentPage == 2,
                                                         topBarCollapsePx = topBarHeightPx,
                                                         onTopScrollOffsetChanged = reportTopScrollOffset
                                                     )

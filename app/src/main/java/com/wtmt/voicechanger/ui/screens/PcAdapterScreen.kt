@@ -106,6 +106,7 @@ fun PcAdapterScreen(
     onClearSession: () -> Unit,
     onDirectImportAsMobile: () -> Unit,
     onBuildPack: (String, String) -> Unit,
+    suggestedAuthor: String? = null,
     topContentPadding: Dp = 0.dp,
     isPageActive: Boolean = true,
     topBarCollapsePx: Float = 0f,
@@ -893,7 +894,9 @@ fun PcAdapterScreen(
 
     if (showBuildSheet) {
         var packName by remember(session.sourceName) { mutableStateOf("${session.sourceName} (手游适配)") }
-        var author by remember { mutableStateOf("PC 端游转换") }
+        var author by remember(session.sourceName, suggestedAuthor) {
+            mutableStateOf(suggestedAuthor?.takeIf { it.isNotBlank() } ?: "PC 端游转换")
+        }
         NonDraggableBottomSheetDialog(
             onDismissRequest = { showBuildSheet = false },
             heightFraction = 0.78f

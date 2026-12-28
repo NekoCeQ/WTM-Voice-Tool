@@ -79,6 +79,15 @@ class VoicePackRepository(
                     if (f.isDirectory) f.deleteRecursively() else f.delete()
                 }
             }
+            val wtLiveCutoffMs = System.currentTimeMillis() - 24L * 60L * 60L * 1000L // 24 hours
+            val wtLiveDir = File(context.cacheDir, "wtlive_downloads")
+            if (wtLiveDir.exists() && wtLiveDir.isDirectory) {
+                wtLiveDir.listFiles()?.forEach { f ->
+                    if (f.isFile && (f.name.endsWith(".part") || f.lastModified() < wtLiveCutoffMs)) {
+                        f.delete()
+                    }
+                }
+            }
         }
     }
 

@@ -118,6 +118,34 @@ class PcVoicePackAdapter(
         }
     }
 
+    suspend fun inspectLocalZipFile(
+        zipFile: File,
+        displayName: String,
+        target: LanguageTarget = LanguageTarget.AUTO_MATCH
+    ): Result<PcAdaptSession> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!zipFile.exists() || zipFile.length() <= 0L) {
+                error("本地压缩包不存在或为空")
+            }
+            val sourceName = displayName.trim().ifEmpty { zipFile.name.ifEmpty { "WT_Live.zip" } }
+            val stagingDir = File(context.cacheDir, "pc_adapt_${System.nanoTime()}").apply { mkdirs() }
+            val extractRes = SafeZipExtractor.extractFromFile(
+                zipFile = zipFile,
+                stagingDir = stagingDir,
+                entryFilter = { norm -> norm.lowercase().endsWith(".bank") }
+            )
+            val extracted = extractRes.extracted
+            val skipped = extractRes.skippedCount
+
+            if (extracted.isEmpty()) {
+                stagingDir.deleteRecursively()
+                error("未在压缩包中找到任何 .bank 音频文件")
+            }
+
+            buildSession(sourceName, stagingDir, extracted, skipped, target)
+        }
+    }
+
     suspend fun inspectFolder(
         treeUri: Uri,
         languageTarget: LanguageTarget = LanguageTarget.AUTO_MATCH

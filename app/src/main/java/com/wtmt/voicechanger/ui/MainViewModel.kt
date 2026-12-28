@@ -1510,13 +1510,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadAndAdaptWtLiveItem(item: WtLiveSoundItem) {
+        downloadWtLiveItemInternal(item, saveOnly = false)
+    }
+
+    fun downloadWtLiveItemToDownloads(item: WtLiveSoundItem) {
+        downloadWtLiveItemInternal(item, saveOnly = true)
+    }
+
+    private fun downloadWtLiveItemInternal(item: WtLiveSoundItem, saveOnly: Boolean) {
         if (_wtLiveState.value.downloadingItemId != null) {
             toast("已有下载任务正在进行，请等待完成或先取消")
             return
         }
         val lowerName = item.fileName.lowercase()
-        if (isUnsupportedArchiveName(lowerName)) {
-            toast("该资源为 RAR/7z 格式，请点「查看原帖」用浏览器下载后解压，再使用文件夹导入")
+        if (!saveOnly && isUnsupportedArchiveName(lowerName)) {
+            toast("该资源为 RAR/7z 格式，请点「保存到下载目录」高速下载后解压，再使用文件夹导入")
             return
         }
         val dlDir = File(app.cacheDir, "wtlive_downloads").apply { mkdirs() }
@@ -1581,7 +1589,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                if (saveOnly) {
+                    try {
+                        _wtLiveState.value = _wtLiveState.value.copy(
+                            downloadStatusText = "正在写入系统下载目录..."
+                        )
+                        val exportRes = com.wtmt.voicechanger.util.DownloadExportHelper.saveFileToPublicDownloads(
+                            context = app,
+                            sourceFile = downloadedFile,
+                            displayName = safeName
+                        )
+                        exportRes.onSuccess { savedPath ->
+                            AppLogger.i("WtLive", "save to downloads ok: id=${item.id}, path=$savedPath")
+                            toast("已保存到 $savedPath")
+                        }.onFailure { e ->
+                            AppLogger.e("WtLive", "save to downloads failed: id=${item.id}", e)
+                            toast("保存失败: ${e.message}")
+                        }
+                    } finally {
+                        runCatching { downloadedFile.delete() }
+                    }
+                    return@launch
+                }
+
                 if (!tryAcquireExclusiveTask()) {
+                    runCatching { downloadedFile.delete() }
                     toast("已下载完成，但当前有其他任务进行中，请稍后再试")
                     return@launch
                 }

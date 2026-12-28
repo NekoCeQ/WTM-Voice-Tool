@@ -57,6 +57,15 @@ object SafeZipExtractor {
         if (isCancelled()) throw CancellationException("已取消解压")
         validateArchiveHeader(zipFile)
 
+        val reserveBytes = 64L * 1024L * 1024L
+        val requiredBytes = zipFile.length() + reserveBytes
+        val usableBytes = stagingDir.usableSpace
+        if (usableBytes > 0L && usableBytes < requiredBytes) {
+            val availMb = usableBytes / (1024L * 1024L)
+            val needMb = (requiredBytes + 1024L * 1024L - 1L) / (1024L * 1024L)
+            error("手机剩余存储空间不足（当前可用约 $availMb MB，建议至少预留 $needMb MB），请清理空间后重试")
+        }
+
         // Detect encrypted entries once (including ZIP64 EOCD) and only block entries actually selected by entryFilter
         val encryptedEntryNames = findEncryptedEntryNames(zipFile)
         if (encryptedEntryNames.isNotEmpty()) {
@@ -114,10 +123,10 @@ object SafeZipExtractor {
                                     if (r <= 0) break
                                     writtenForFile += r
                                     if (writtenForFile > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
-                                        error("安全熔断：压缩包内文件「$normName」解压体积超过 512 MB 上限")
+                                        error("安全熔断：压缩包内文件「$normName」解压体积超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_SINGLE_FILE_BYTES)} 上限")
                                     }
                                     if (totalBytes + writtenForFile > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
-                                        error("安全熔断：压缩包解压总大小超过 1.5 GB 上限")
+                                        error("安全熔断：压缩包解压总大小超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)} 上限")
                                     }
                                     fos.write(buf, 0, r)
                                 }
@@ -158,7 +167,7 @@ object SafeZipExtractor {
                 if (r <= 0) break
                 written += r
                 if (written > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
-                    error("安全熔断：压缩包体积超过 1.5 GB 上限")
+                    error("安全熔断：压缩包体积超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)} 上限")
                 }
                 fos.write(buf, 0, r)
             }
@@ -429,10 +438,10 @@ object SafeZipExtractor {
                 if (r <= 0) break
                 writtenForFile += r
                 if (writtenForFile > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
-                    error("安全熔断：压缩包内文件「$normName」解压体积超过 512 MB 上限")
+                    error("安全熔断：压缩包内文件「$normName」解压体积超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_SINGLE_FILE_BYTES)} 上限")
                 }
                 if (totalBytesSoFar + writtenForFile > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
-                    error("安全熔断：压缩包解压总大小超过 1.5 GB 上限")
+                    error("安全熔断：压缩包解压总大小超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)} 上限")
                 }
                 crc.update(buf, 0, r)
                 fos.write(buf, 0, r)

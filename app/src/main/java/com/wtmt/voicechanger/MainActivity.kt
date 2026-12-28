@@ -660,6 +660,7 @@ class MainActivity : ComponentActivity() {
                                                         onSubmitQuery = { viewModel.setWtLiveQuery(it) },
                                                         onSelectCategory = { viewModel.setWtLiveCategory(it) },
                                                         onDownloadAndAdapt = { viewModel.downloadAndAdaptWtLiveItem(it) },
+                                                        onSaveToDownloads = { viewModel.downloadWtLiveItemToDownloads(it) },
                                                         onCancelDownload = { viewModel.cancelWtLiveDownload() },
                                                         onOpenPost = { openExternalUrl(it) },
                                                         topContentPadding = workshopInnerTopPadding,

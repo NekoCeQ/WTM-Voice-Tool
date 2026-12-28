@@ -333,7 +333,7 @@ class VoicePackRepository(
                             if (outFile.exists()) {
                                 totalBytes += outFile.length()
                                 if (totalBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
-                                    error("安全熔断：导入总大小超过 1.5 GB 上限，已终止操作")
+                                    error("安全熔断：导入总大小超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)} 上限，已终止操作")
                                 }
                                 collected.add(safeRel to outFile)
                             }
@@ -938,7 +938,7 @@ class VoicePackRepository(
                                 try {
                                     provider.copyFromGame(gamePath, backupTmp).getOrThrow()
                                     if (backupTmp.length() > PathSafetyGuard.MAX_BACKUP_SINGLE_FILE_BYTES) {
-                                        error("安全熔断：待备份文件「$safeRel」体积异常超过 512 MB，已中止替换")
+                                        error("安全熔断：待备份文件「$safeRel」体积异常超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_BACKUP_SINGLE_FILE_BYTES)}，已中止替换")
                                     }
                                     val origHash = computeFileSha256(backupTmp)
                                     // Double-check downloaded hash against known mod hashes before committing to original vault

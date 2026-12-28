@@ -950,4 +950,30 @@ class PcAdapterAndPathTest {
         )
         assertTrue(errMsg.contains("音效池聚合移植失败") && errMsg.contains("模板 FSB5 解码异常"))
     }
+
+    @Test
+    fun `formatByteLimit and import quota support large packs up to 4GB and block over quota`() {
+        assertEquals("4 GB", PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES))
+        assertEquals("1 GB", PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_SINGLE_FILE_BYTES))
+        assertEquals("512 MB", PathSafetyGuard.formatByteLimit(512L * 1024L * 1024L))
+        assertEquals("1.5 GB", PathSafetyGuard.formatByteLimit(1536L * 1024L * 1024L))
+
+        val mb = 1024L * 1024L
+        assertTrue(PathSafetyGuard.checkImportFileQuota(0, 0L, 1740L * mb, "big_1_7g.bank").isFailure)
+        assertTrue(PathSafetyGuard.checkImportFileQuota(0, 900L * mb, 850L * mb, "part2.bank").isSuccess)
+        assertTrue(PathSafetyGuard.checkImportFileQuota(0, 3000L * mb, 890L * mb, "part3.bank").isSuccess)
+        assertTrue(PathSafetyGuard.checkImportFileQuota(399, 100L * mb, 10L * mb, "f400.bank").isSuccess)
+
+        val overTotal = PathSafetyGuard.checkImportFileQuota(10, 3500L * mb, 700L * mb, "overflow.bank")
+        assertTrue(overTotal.isFailure)
+        assertTrue(overTotal.exceptionOrNull()?.message.orEmpty().contains("4 GB"))
+
+        val overSingle = PathSafetyGuard.checkImportFileQuota(0, 0L, 1100L * mb, "huge.bank")
+        assertTrue(overSingle.isFailure)
+        assertTrue(overSingle.exceptionOrNull()?.message.orEmpty().contains("1 GB"))
+
+        val overCount = PathSafetyGuard.checkImportFileQuota(500, 10L * mb, 1L * mb, "f501.bank")
+        assertTrue(overCount.isFailure)
+        assertTrue(overCount.exceptionOrNull()?.message.orEmpty().contains("500"))
+    }
 }

@@ -12,10 +12,22 @@ object PathSafetyGuard {
 
     const val MAX_SCAN_DEPTH = 6
     const val MAX_VISITED_ENTRIES = 1500
-    const val MAX_IMPORT_FILES = 300
-    const val MAX_SINGLE_FILE_BYTES = 512L * 1024L * 1024L       // 512 MB
-    const val MAX_IMPORT_TOTAL_BYTES = 1536L * 1024L * 1024L     // 1.5 GB
-    const val MAX_BACKUP_SINGLE_FILE_BYTES = 512L * 1024L * 1024L // 512 MB
+    const val MAX_IMPORT_FILES = 500
+    const val MAX_SINGLE_FILE_BYTES = 1024L * 1024L * 1024L       // 1 GB
+    const val MAX_IMPORT_TOTAL_BYTES = 4096L * 1024L * 1024L      // 4 GB
+    const val MAX_BACKUP_SINGLE_FILE_BYTES = 1024L * 1024L * 1024L // 1 GB
+
+    fun formatByteLimit(bytes: Long): String {
+        val oneGb = 1024L * 1024L * 1024L
+        val oneMb = 1024L * 1024L
+        return when {
+            bytes >= oneGb && bytes % oneGb == 0L -> "${bytes / oneGb} GB"
+            bytes >= oneGb -> String.format(java.util.Locale.US, "%.1f GB", bytes.toDouble() / oneGb.toDouble())
+            bytes >= oneMb && bytes % oneMb == 0L -> "${bytes / oneMb} MB"
+            bytes >= oneMb -> String.format(java.util.Locale.US, "%.1f MB", bytes.toDouble() / oneMb.toDouble())
+            else -> "$bytes B"
+        }
+    }
 
     private val VOICE_PACK_EXTENSIONS = setOf("bank", "fsb")
     private val STUDIO_AUDIO_EXTENSIONS = setOf("wav", "mp3", "ogg", "m4a", "flac", "aac", "opus")
@@ -340,10 +352,10 @@ object PathSafetyGuard {
         }
         if (nextFileBytes > 0L) {
             require(nextFileBytes <= MAX_SINGLE_FILE_BYTES) {
-                "安全熔断：文件「$fileName」体积超过单文件上限（512 MB），已停止导入"
+                "安全熔断：文件「$fileName」体积超过单文件上限（${formatByteLimit(MAX_SINGLE_FILE_BYTES)}），已停止导入"
             }
             require(currentTotalBytes + nextFileBytes <= MAX_IMPORT_TOTAL_BYTES) {
-                "安全熔断：单次导入总大小超过上限（1.5 GB），请确认没有误选大目录"
+                "安全熔断：单次导入总大小超过上限（${formatByteLimit(MAX_IMPORT_TOTAL_BYTES)}），请确认没有误选大目录"
             }
         }
     }

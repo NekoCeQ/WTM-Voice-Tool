@@ -357,6 +357,18 @@ object WtLiveClient {
             val resolvedUrl = probe.resolvedUrl
             val totalBytes = probe.totalBytes
 
+            if (totalBytes > 0L) {
+                val reserveBytes = 64L * 1024L * 1024L
+                val requiredBytes = totalBytes + reserveBytes
+                val checkDir = destFile.parentFile ?: destFile
+                val usableBytes = checkDir.usableSpace
+                if (usableBytes > 0L && usableBytes < requiredBytes) {
+                    val availMb = usableBytes / (1024L * 1024L)
+                    val needMb = (requiredBytes + 1024L * 1024L - 1L) / (1024L * 1024L)
+                    error("手机剩余存储空间不足（当前可用约 $availMb MB，建议至少预留 $needMb MB），请清理空间后重试")
+                }
+            }
+
             var completedMultiThread = false
             if (probe.supportsRange && totalBytes >= MULTI_THREAD_THRESHOLD_BYTES) {
                 try {

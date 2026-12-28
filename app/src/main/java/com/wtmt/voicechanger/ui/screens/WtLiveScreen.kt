@@ -36,10 +36,12 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -108,6 +110,7 @@ fun WtLiveScreen(
     onSubmitQuery: (String) -> Unit,
     onSelectCategory: (WtLiveCategory?) -> Unit,
     onDownloadAndAdapt: (WtLiveSoundItem) -> Unit,
+    onSaveToDownloads: (WtLiveSoundItem) -> Unit,
     onCancelDownload: () -> Unit,
     onOpenPost: (String) -> Unit,
     topContentPadding: Dp = 0.dp,
@@ -196,7 +199,7 @@ fun WtLiveScreen(
                             color = WtmColors.TextPrimary
                         )
                         Text(
-                            text = "1. 部分网络环境访问 WT Live 可能较慢或需要代理。\n2. 仅支持直接解压适配 ZIP 包；如遇 RAR/7z 请点「查看原帖」用浏览器下载后解压再导入。\n3. 适配生成的语音包仅供个人本地学习与测试。",
+                            text = "1. 部分网络环境访问 WT Live 可能较慢或需要代理。\n2. 仅支持直接解压适配 ZIP 包；如遇 RAR/7z 可在帖子详情页点「保存到下载目录」下载至 Download/WTMVoiceTool/ 后解压再导入。\n3. 适配生成的语音包仅供个人本地学习与测试。",
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary
                         )
@@ -501,6 +504,7 @@ fun WtLiveScreen(
             downloadStatusText = state.downloadStatusText,
             onDismiss = { detailItem = null },
             onDownloadAndAdapt = { onDownloadAndAdapt(activeDetail) },
+            onSaveToDownloads = { onSaveToDownloads(activeDetail) },
             onCancelDownload = onCancelDownload,
             onCopyLink = {
                 clipboardManager.setText(AnnotatedString(activeDetail.downloadUrl))
@@ -526,6 +530,7 @@ private fun WtLiveSoundCard(
     downloadStatusText: String,
     onOpenDetail: () -> Unit,
     onDownloadAndAdapt: () -> Unit,
+    onSaveToDownloads: () -> Unit,
     onCancelDownload: () -> Unit,
     onCopyLink: () -> Unit,
     onOpenPost: () -> Unit
@@ -704,6 +709,7 @@ private fun WtLivePostDetailSheet(
     downloadStatusText: String,
     onDismiss: () -> Unit,
     onDownloadAndAdapt: () -> Unit,
+    onSaveToDownloads: () -> Unit,
     onCancelDownload: () -> Unit,
     onCopyLink: () -> Unit,
     onOpenPost: () -> Unit,
@@ -931,6 +937,20 @@ private fun WtLivePostDetailSheet(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text("下载并导入", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = onSaveToDownloads,
+                        enabled = !anyDownloading,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = ObsidianShapes.ButtonPrimary
+                    ) {
+                        Icon(
+                            Icons.Rounded.SaveAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("保存到下载目录", maxLines = 1)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),

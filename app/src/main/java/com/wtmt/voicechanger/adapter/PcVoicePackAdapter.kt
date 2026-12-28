@@ -202,7 +202,7 @@ class PcVoicePackAdapter(
                             totalBytes += outFile.length()
                             if (totalBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
                                 stagingDir.deleteRecursively()
-                                error("安全熔断：端游语音包总大小超过 1.5 GB 上限")
+                                error("安全熔断：端游语音包总大小超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)} 上限")
                             }
                             extracted.add(rel to outFile)
                         }
@@ -261,7 +261,7 @@ class PcVoicePackAdapter(
                     totalBytes += outFile.length()
                     if (totalBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
                         stagingDir.deleteRecursively()
-                        error("安全熔断：端游语音包总大小超过 1.5 GB 上限")
+                        error("安全熔断：端游语音包总大小超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)} 上限")
                     }
                     extracted.add(safeName to outFile)
                 }

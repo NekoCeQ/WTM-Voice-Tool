@@ -85,6 +85,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -192,7 +194,7 @@ fun PacksScreen(
     onDismissPackReAdapt: (String) -> Unit,
     onDeletePack: (String) -> Unit,
     onExportPack: (String) -> Unit,
-    onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?, Set<String>?) -> Unit,
+    onBoostPackVolume: (String, VolumeBoostPreset, Boolean, String?, Set<String>?, Boolean) -> Unit,
     onOpenPackFileInStudio: (String, String) -> Unit,
     onOpenPcAdapter: () -> Unit,
     onExpandTopBar: () -> Unit = {},
@@ -1291,9 +1293,9 @@ fun PacksScreen(
             pack = pack,
             installedSoundPaths = installedSoundPaths,
             onDismiss = { boostingPack = null },
-            onConfirm = { preset, overwrite, newName, selectedFiles ->
+            onConfirm = { preset, overwrite, newName, selectedFiles, suppressNoise ->
                 boostingPack = null
-                onBoostPackVolume(pack.id, preset, overwrite, newName, selectedFiles)
+                onBoostPackVolume(pack.id, preset, overwrite, newName, selectedFiles, suppressNoise)
             }
         )
     }
@@ -2029,7 +2031,7 @@ private fun VolumeBoostBottomSheet(
     pack: VoicePack,
     installedSoundPaths: Set<String>,
     onDismiss: () -> Unit,
-    onConfirm: (preset: VolumeBoostPreset, overwriteExisting: Boolean, newPackName: String?, selectedFiles: Set<String>) -> Unit
+    onConfirm: (preset: VolumeBoostPreset, overwriteExisting: Boolean, newPackName: String?, selectedFiles: Set<String>, suppressNoise: Boolean) -> Unit
 ) {
     val presets = remember {
         listOf(
@@ -2068,6 +2070,7 @@ private fun VolumeBoostBottomSheet(
     }
 
     var selectedPreset by remember { mutableStateOf(VolumeBoostPreset.AUTO_BALANCE) }
+    var suppressNoise by remember { mutableStateOf(true) }
     var overwriteExisting by remember { mutableStateOf(false) }
     var selectedRelPaths by remember(pack.id, installedSoundPaths) {
         mutableStateOf(
@@ -2172,6 +2175,46 @@ private fun VolumeBoostBottomSheet(
                                 color = WtmColors.TextSecondary
                             )
                         }
+                    }
+                }
+
+                item(key = "suppress_noise_toggle") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .background(sheetInnerCardColor())
+                            .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.ButtonCompact)
+                            .clickable { suppressNoise = !suppressNoise }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "抑制底噪（推荐）",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WtmColors.TextPrimary
+                            )
+                            Text(
+                                text = "增强音量时自动压低说话间隙的电流声与白噪，不影响正常人声",
+                                fontSize = 11.sp,
+                                lineHeight = 15.5.sp,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = suppressNoise,
+                            onCheckedChange = { suppressNoise = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = WtmColors.BgDark,
+                                checkedTrackColor = WtmColors.TechYellow
+                            )
+                        )
                     }
                 }
 
@@ -2406,7 +2449,8 @@ private fun VolumeBoostBottomSheet(
                         selectedPreset,
                         overwriteExisting,
                         if (overwriteExisting) null else customNewName.trim(),
-                        selectedRelPaths
+                        selectedRelPaths,
+                        suppressNoise
                     )
                 },
                 modifier = Modifier.fillMaxWidth()

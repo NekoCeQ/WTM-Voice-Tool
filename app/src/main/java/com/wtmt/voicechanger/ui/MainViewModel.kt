@@ -1128,7 +1128,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preset: VolumeBoostPreset,
         overwriteExisting: Boolean,
         newPackName: String? = null,
-        selectedRelativePaths: Set<String>? = null
+        selectedRelativePaths: Set<String>? = null,
+        suppressNoise: Boolean = true
     ) {
         if (!preset.isActive) {
             toast("请选择需要增强的音量档位")
@@ -1143,7 +1144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AppLogger.i(
                     "Boost",
                     "start: packId=$packId, preset=${preset.name}, overwrite=$overwriteExisting, " +
-                        "selected=${selectedRelativePaths?.size ?: -1}, native=${NativeAudioBridge.isAvailable}"
+                        "suppressNoise=$suppressNoise, selected=${selectedRelativePaths?.size ?: -1}, native=${NativeAudioBridge.isAvailable}"
                 )
                 _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f, cancellable = true)
                 val res = withContext(Dispatchers.IO) {
@@ -1154,6 +1155,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         overwriteExisting = overwriteExisting,
                         newPackName = newPackName,
                         selectedRelativePaths = selectedRelativePaths,
+                        suppressNoise = suppressNoise,
                         externalSampleDecoderFactory = { FsbVorbisBatchDecoder() },
                         isCancelled = { cancelFlag.get() },
                         onProgress = { p, msg ->

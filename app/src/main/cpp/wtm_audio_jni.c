@@ -19,9 +19,9 @@ static const int32_t FADPCM_COEF2[8] = { 0,  0,  60,  52, 55, 0, 0, 0 };
 
 static const float TARGET_ACTIVE_RMS      = 0.211f;  // ~ -13.5 dBFS
 static const float SILENCE_GATE_AMPLITUDE = 0.0056f; // ~ -45 dBFS
-static const float MIN_MEANINGFUL_RMS     = 0.002f;  // ~ -54 dBFS
+static const float MIN_MEANINGFUL_RMS     = 0.004f;  // ~ -48 dBFS
 static const float AUTO_MIN_GAIN_DB       = -3.0f;
-static const float AUTO_MAX_GAIN_DB       = 18.0f;
+static const float AUTO_MAX_GAIN_DB       = 12.0f;
 
 static const float LIMITER_THRESHOLD      = 0.78f;
 static const float LIMITER_CEILING        = 0.90f;  // ~ -0.92 dBFS headroom to prevent post-FADPCM clipping
@@ -67,9 +67,28 @@ static float compute_auto_gain(const int16_t *pcm, int total_samples) {
     return powf(10.0f, raw_db / 20.0f);
 }
 
-static void apply_loudness_inplace(int16_t *pcm, int total_samples, float gain_db, int auto_normalize) {
+static int compare_floats(const void *a, const void *b) {
+    float fa = *(const float *)a;
+    float fb = *(const float *)b;
+    return (fa > fb) - (fa < fb);
+}
+
+static void apply_loudness_inplace(
+    int16_t *pcm,
+    int total_samples,
+    int channels,
+    int sample_rate,
+    float gain_db,
+    int auto_normalize,
+    int suppress_noise
+) {
     if (total_samples <= 0) return;
     if (!auto_normalize && fabsf(gain_db) < 0.01f) return;
+
+    int ch = (channels > 0) ? channels : 1;
+    int sr = (sample_rate > 0) ? sample_rate : 44100;
+    int total_frames = total_samples / ch;
+    if (total_frames <= 0) return;
 
     float linear_gain = auto_normalize
         ? compute_auto_gain(pcm, total_samples)
@@ -79,6 +98,150 @@ static void apply_loudness_inplace(int16_t *pcm, int total_samples, float gain_d
 
     const float inv_32768 = 1.0f / 32768.0f;
     const float inv_headroom = 1.0f / LIMITER_HEADROOM;
+    int use_denoise = (suppress_noise && linear_gain > 1.25f) ? 1 : 0;
+
+    float *hp_buf = NULL;
+    float *frame_target_gain = NULL;
+    int frame_len = sr / 100;
+    if (frame_len < 64) frame_len = 64;
+    if (frame_len > 512) frame_len = 512;
+    int num_frames_rms = (total_frames + frame_len - 1) / frame_len;
+
+    if (use_denoise) {
+        hp_buf = (float *)malloc((size_t)total_samples * sizeof(float));
+        float *frame_rms = (float *)malloc((size_t)num_frames_rms * sizeof(float));
+        float *nz_rms = (float *)malloc((size_t)num_frames_rms * sizeof(float));
+        frame_target_gain = (float *)malloc((size_t)num_frames_rms * sizeof(float));
+
+        if (!hp_buf || !frame_rms || !nz_rms || !frame_target_gain) {
+            free(hp_buf);
+            free(frame_rms);
+            free(nz_rms);
+            free(frame_target_gain);
+            hp_buf = NULL;
+            frame_target_gain = NULL;
+            use_denoise = 0;
+        } else {
+            // 1. First-order 75 Hz high-pass filter per channel (removes DC offset & low-freq hum)
+            const float pi = 3.14159265358979323846f;
+            float hp_alpha = 1.0f / (1.0f + (2.0f * pi * 75.0f) / (float)sr);
+            float prev_x_stack[8] = {0};
+            float prev_y_stack[8] = {0};
+            float *prev_x = (ch <= 8) ? prev_x_stack : (float *)calloc((size_t)ch, sizeof(float));
+            float *prev_y = (ch <= 8) ? prev_y_stack : (float *)calloc((size_t)ch, sizeof(float));
+
+            if (prev_x && prev_y) {
+                for (int f = 0; f < total_frames; f++) {
+                    int base = f * ch;
+                    for (int c = 0; c < ch; c++) {
+                        float x = (float)pcm[base + c] * inv_32768;
+                        float y = hp_alpha * (prev_y[c] + x - prev_x[c]);
+                        prev_x[c] = x;
+                        prev_y[c] = y;
+                        hp_buf[base + c] = y;
+                    }
+                }
+            } else {
+                for (int i = 0; i < total_samples; i++) {
+                    hp_buf[i] = (float)pcm[i] * inv_32768;
+                }
+            }
+            if (ch > 8) {
+                free(prev_x);
+                free(prev_y);
+            }
+
+            // 2. Adaptive noise floor estimation (~10 ms frames, 15th percentile of non-zero RMS)
+            int nz_count = 0;
+            for (int blk = 0; blk < num_frames_rms; blk++) {
+                int f_start = blk * frame_len;
+                int f_end = f_start + frame_len;
+                if (f_end > total_frames) f_end = total_frames;
+                double sum_sq = 0.0;
+                int64_t cnt = 0;
+                for (int f = f_start; f < f_end; f++) {
+                    int base = f * ch;
+                    for (int c = 0; c < ch; c++) {
+                        double s = (double)hp_buf[base + c];
+                        sum_sq += s * s;
+                        cnt++;
+                    }
+                }
+                float rms = (cnt > 0) ? (float)sqrt(sum_sq / (double)cnt) : 0.0f;
+                frame_rms[blk] = rms;
+                if (rms > 0.0f) {
+                    nz_rms[nz_count++] = rms;
+                }
+            }
+
+            float noise_floor = 0.0005f;
+            if (nz_count > 0) {
+                qsort(nz_rms, (size_t)nz_count, sizeof(float), compare_floats);
+                int pct_idx = (int)((double)(nz_count - 1) * 0.15);
+                if (pct_idx < 0) pct_idx = 0;
+                if (pct_idx >= nz_count) pct_idx = nz_count - 1;
+                noise_floor = nz_rms[pct_idx];
+            }
+            if (noise_floor < 0.0005f) noise_floor = 0.0005f;
+            if (noise_floor > 0.0125f) noise_floor = 0.0125f;
+
+            // 3. Soft downward expander target gain per frame
+            float gate_thresh = noise_floor * 2.0f;
+            for (int blk = 0; blk < num_frames_rms; blk++) {
+                float r = frame_rms[blk];
+                float g;
+                if (r >= gate_thresh) {
+                    g = 1.0f;
+                } else {
+                    float ratio = (gate_thresh > 1e-9f) ? (r / gate_thresh) : 0.0f;
+                    g = powf(ratio, 1.5f);
+                    if (g < 0.22f) g = 0.22f;
+                }
+                frame_target_gain[blk] = g;
+            }
+
+            free(frame_rms);
+            free(nz_rms);
+        }
+    }
+
+    if (use_denoise && hp_buf && frame_target_gain) {
+        // 4. Per-sample envelope smoothing (attack ~5 ms, release ~60 ms) + soft limiter
+        float atk_coeff = expf(-1.0f / ((float)sr * 0.005f));
+        float rel_coeff = expf(-1.0f / ((float)sr * 0.060f));
+        float env_gain = frame_target_gain[0];
+
+        for (int f = 0; f < total_frames; f++) {
+            int blk = f / frame_len;
+            if (blk >= num_frames_rms) blk = num_frames_rms - 1;
+            float target_g = frame_target_gain[blk];
+            float coeff = (target_g > env_gain) ? atk_coeff : rel_coeff;
+            env_gain = coeff * env_gain + (1.0f - coeff) * target_g;
+
+            float eff_gain = linear_gain * env_gain;
+            int base = f * ch;
+            for (int c = 0; c < ch; c++) {
+                float boosted = hp_buf[base + c] * eff_gain;
+                float ax = fabsf(boosted);
+                float limited;
+                if (ax <= LIMITER_THRESHOLD) {
+                    limited = boosted;
+                } else {
+                    float excess = (ax - LIMITER_THRESHOLD) * inv_headroom;
+                    float comp = LIMITER_THRESHOLD + LIMITER_HEADROOM * tanhf(excess);
+                    if (comp > LIMITER_CEILING) comp = LIMITER_CEILING;
+                    limited = (boosted >= 0.0f) ? comp : -comp;
+                }
+                int32_t out_i = (int32_t)lrintf(limited * 32767.0f);
+                if (out_i < -32768) out_i = -32768;
+                else if (out_i > 32767) out_i = 32767;
+                pcm[base + c] = (int16_t)out_i;
+            }
+        }
+        free(hp_buf);
+        free(frame_target_gain);
+        return;
+    }
 
     for (int i = 0; i < total_samples; i++) {
         float boosted = (float)pcm[i] * inv_32768 * linear_gain;
@@ -245,76 +408,120 @@ static void encode_fadpcm_single_frame(
     for (int group = 0; group < 8; group++) {
         int group_start = group * 32;
 
-        // Stage 1: Fast open-loop predictor selection (5 coefs, pure 32-bit integer math)
-        int best_coef = 0;
-        int32_t best_sum_abs = INT32_MAX;
-        int32_t best_max_abs = 0;
-
-        for (int coef_idx = 0; coef_idx <= 4; coef_idx++) {
-            int32_t c1 = FADPCM_COEF1[coef_idx];
-            int32_t c2 = FADPCM_COEF2[coef_idx];
-            int32_t ph1 = hist1;
-            int32_t ph2 = hist2;
-            int32_t sum_abs = 0;
-            int32_t max_abs = 0;
-            for (int i = 0; i < 32; i++) {
-                int32_t target = (int32_t)samples[group_start + i];
-                int32_t pred = (ph1 * c1 - ph2 * c2 + 32) >> 6;
-                int32_t diff = target - pred;
-                if (diff < 0) diff = -diff;
-                sum_abs += diff;
-                if (diff > max_abs) max_abs = diff;
-                if (sum_abs >= best_sum_abs) break;
-                ph2 = ph1;
-                ph1 = target;
-            }
-            if (sum_abs < best_sum_abs) {
-                best_sum_abs = sum_abs;
-                best_coef = coef_idx;
-                best_max_abs = max_abs;
-            }
+        // Short-circuit near-silent groups to avoid second-order predictor self-oscillation hiss
+        int32_t group_peak = 0;
+        for (int i = 0; i < 32; i++) {
+            int32_t a = (int32_t)samples[group_start + i];
+            if (a < 0) a = -a;
+            if (a > group_peak) group_peak = a;
         }
 
+        int best_coef = 0;
         int best_raw_shift = 0;
-        while (best_raw_shift < 12 && (7 << best_raw_shift) < best_max_abs) {
-            best_raw_shift++;
+        int32_t best_hist1 = hist1;
+        int32_t best_hist2 = hist2;
+        uint32_t best_words[4] = {0, 0, 0, 0};
+
+        if (group_peak <= 2) {
+            int32_t ph1 = hist1;
+            int32_t ph2 = hist2;
+            for (int w = 0; w < 4; w++) {
+                uint32_t packed = 0;
+                for (int n = 0; n < 8; n++) {
+                    int32_t target = (int32_t)samples[group_start + w * 8 + n];
+                    int32_t q = target;
+                    if (q < -8) q = -8;
+                    else if (q > 7) q = 7;
+                    packed |= ((uint32_t)(q & 0x0F)) << (n * 4);
+                    ph2 = ph1;
+                    ph1 = q;
+                }
+                best_words[w] = packed;
+            }
+            best_hist1 = ph1;
+            best_hist2 = ph2;
+        } else {
+            // Closed-loop MSE search over predictor coefs (0..4) and candidate shifts (baseShift..min(12, baseShift+1))
+            int64_t best_mse = INT64_MAX;
+            for (int coef_idx = 0; coef_idx <= 4; coef_idx++) {
+                int32_t c1 = FADPCM_COEF1[coef_idx];
+                int32_t c2 = FADPCM_COEF2[coef_idx];
+                int32_t oh1 = hist1;
+                int32_t oh2 = hist2;
+                int32_t max_abs = 0;
+                for (int i = 0; i < 32; i++) {
+                    int32_t target = (int32_t)samples[group_start + i];
+                    int32_t pred = (oh1 * c1 - oh2 * c2 + 32) >> 6;
+                    int32_t diff = target - pred;
+                    if (diff < 0) diff = -diff;
+                    if (diff > max_abs) max_abs = diff;
+                    oh2 = oh1;
+                    oh1 = target;
+                }
+
+                int base_shift = 0;
+                while (base_shift < 12 && (7 << base_shift) < max_abs) {
+                    base_shift++;
+                }
+                int max_cand_shift = (base_shift < 12) ? (base_shift + 1) : 12;
+
+                for (int cand_shift = base_shift; cand_shift <= max_cand_shift; cand_shift++) {
+                    int32_t ph1 = hist1;
+                    int32_t ph2 = hist2;
+                    int32_t half_step = (cand_shift > 0) ? (1 << (cand_shift - 1)) : 0;
+                    int32_t recon_mul = 1 << (6 + cand_shift);
+                    int64_t mse = 0;
+                    uint32_t words[4];
+
+                    int sample_idx = group_start;
+                    for (int w = 0; w < 4; w++) {
+                        uint32_t packed = 0;
+                        for (int n = 0; n < 8; n++) {
+                            int32_t target = (int32_t)samples[sample_idx++];
+                            int32_t pred_base = ph1 * c1 - ph2 * c2 + 32;
+                            int32_t res = target - (pred_base >> 6);
+                            int32_t q = (res >= 0)
+                                ? ((res + half_step) >> cand_shift)
+                                : -(((-res) + half_step) >> cand_shift);
+                            if (q < -8) q = -8;
+                            else if (q > 7) q = 7;
+
+                            uint32_t nibble4 = (uint32_t)(q & 0x0F);
+                            packed |= (nibble4 << (n * 4));
+
+                            int32_t recon_step = q * recon_mul;
+                            int32_t recon = (recon_step + pred_base) >> 6;
+                            if (recon < -32768) recon = -32768;
+                            else if (recon > 32767) recon = 32767;
+                            int64_t err = (int64_t)target - (int64_t)recon;
+                            mse += err * err;
+                            ph2 = ph1;
+                            ph1 = recon;
+                        }
+                        words[w] = packed;
+                        if (mse >= best_mse) break;
+                    }
+
+                    if (mse < best_mse) {
+                        best_mse = mse;
+                        best_coef = coef_idx;
+                        best_raw_shift = cand_shift;
+                        best_hist1 = ph1;
+                        best_hist2 = ph2;
+                        for (int w = 0; w < 4; w++) best_words[w] = words[w];
+                    }
+                }
+            }
         }
 
         coefs_word |= ((uint32_t)(best_coef & 0x07)) << (group * 4);
         shifts_word |= ((uint32_t)(best_raw_shift & 0x0F)) << (group * 4);
-
-        // Stage 2: Closed-loop quantization directly into packed 32-bit nibble words
-        int32_t c1 = FADPCM_COEF1[best_coef];
-        int32_t c2 = FADPCM_COEF2[best_coef];
-        int32_t half_step = (best_raw_shift > 0) ? (1 << (best_raw_shift - 1)) : 0;
-        int32_t recon_mul = 1 << (6 + best_raw_shift);
-
-        int sample_idx = group_start;
         for (int w = 0; w < 4; w++) {
-            uint32_t packed = 0;
-            for (int n = 0; n < 8; n++) {
-                int32_t target = (int32_t)samples[sample_idx++];
-                int32_t pred_base = hist1 * c1 - hist2 * c2 + 32;
-                int32_t res = target - (pred_base >> 6);
-                int32_t q = (res >= 0)
-                    ? ((res + half_step) >> best_raw_shift)
-                    : -(((-res) + half_step) >> best_raw_shift);
-                if (q < -8) q = -8;
-                else if (q > 7) q = 7;
-
-                uint32_t nibble4 = (uint32_t)(q & 0x0F);
-                packed |= (nibble4 << (n * 4));
-
-                int32_t recon_step = q * recon_mul;
-                int32_t recon = (recon_step + pred_base) >> 6;
-                if (recon < -32768) recon = -32768;
-                else if (recon > 32767) recon = 32767;
-                hist2 = hist1;
-                hist1 = recon;
-            }
-            write_u32_le(dst, data_pos, packed);
+            write_u32_le(dst, data_pos, best_words[w]);
             data_pos += 4;
         }
+        hist1 = best_hist1;
+        hist2 = best_hist2;
     }
 
     write_u32_le(dst, dst_offset, coefs_word);
@@ -442,6 +649,7 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeTranscodeOggVorbisBooste
     jint targetChannels,
     jfloat gainDb,
     jboolean autoNormalize,
+    jboolean suppressNoise,
     jint outputMode,
     jintArray outMeta
 ) {
@@ -492,7 +700,15 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeTranscodeOggVorbisBooste
         work_owned_separately = 1;
     }
 
-    apply_loudness_inplace(work_pcm, final_frames * final_ch, (float)gainDb, autoNormalize ? 1 : 0);
+    apply_loudness_inplace(
+        work_pcm,
+        final_frames * final_ch,
+        final_ch,
+        final_sr,
+        (float)gainDb,
+        autoNormalize ? 1 : 0,
+        suppressNoise ? 1 : 0
+    );
 
     int encoded_len = 0;
     uint8_t *encoded = encode_pcm_to_fsb(work_pcm, final_frames, final_ch, (int)outputMode, &encoded_len);
@@ -523,8 +739,10 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeBoostAndEncodePcm16(
     jobject thiz,
     jshortArray pcmArray,
     jint channels,
+    jint sampleRate,
     jfloat gainDb,
     jboolean autoNormalize,
+    jboolean suppressNoise,
     jint outputMode
 ) {
     (void)thiz;
@@ -540,7 +758,15 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeBoostAndEncodePcm16(
     if (!work) return NULL;
     (*env)->GetShortArrayRegion(env, pcmArray, 0, total_samples, (jshort *)work);
 
-    apply_loudness_inplace(work, total_samples, (float)gainDb, autoNormalize ? 1 : 0);
+    apply_loudness_inplace(
+        work,
+        total_samples,
+        ch,
+        (int)sampleRate,
+        (float)gainDb,
+        autoNormalize ? 1 : 0,
+        suppressNoise ? 1 : 0
+    );
 
     int encoded_len = 0;
     uint8_t *encoded = encode_pcm_to_fsb(work, num_frames, ch, (int)outputMode, &encoded_len);

@@ -525,8 +525,8 @@ class MainActivity : ComponentActivity() {
                                         onDismissPackReAdapt = { viewModel.dismissPackReAdaptNotice(it) },
                                         onDeletePack = { viewModel.deletePack(it) },
                                         onExportPack = { viewModel.exportPackZip(it) },
-                                        onBoostPackVolume = { id, preset, overwrite, newName, selectedFiles ->
-                                            viewModel.boostVoicePackVolume(id, preset, overwrite, newName, selectedFiles)
+                                        onBoostPackVolume = { id, preset, overwrite, newName, selectedFiles, suppressNoise ->
+                                            viewModel.boostVoicePackVolume(id, preset, overwrite, newName, selectedFiles, suppressNoise)
                                         },
                                         onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) },
                                         onOpenPcAdapter = {

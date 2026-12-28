@@ -37,7 +37,8 @@ object NativeAudioBridge {
         targetSampleRate: Int,
         targetChannels: Int,
         preset: VolumeBoostPreset,
-        outputMode: Fsb5Mode
+        outputMode: Fsb5Mode,
+        suppressNoise: Boolean = true
     ): NativeTranscodeResult? {
         if (!isAvailable || oggBytes.isEmpty()) return null
         val modeCode = when (outputMode) {
@@ -52,6 +53,7 @@ object NativeAudioBridge {
             targetChannels = targetChannels,
             gainDb = if (preset.isActive) preset.gainDb else 0f,
             autoNormalize = preset.isActive && preset.autoNormalize,
+            suppressNoise = suppressNoise,
             outputMode = modeCode,
             outMeta = meta
         ) ?: return null
@@ -71,7 +73,9 @@ object NativeAudioBridge {
         pcm: ShortArray,
         channels: Int,
         preset: VolumeBoostPreset,
-        outputMode: Fsb5Mode
+        outputMode: Fsb5Mode,
+        suppressNoise: Boolean = true,
+        sampleRate: Int = 44100
     ): ByteArray? {
         if (!isAvailable || pcm.isEmpty()) return null
         val modeCode = when (outputMode) {
@@ -82,8 +86,10 @@ object NativeAudioBridge {
         return nativeBoostAndEncodePcm16(
             pcmArray = pcm,
             channels = channels.coerceAtLeast(1),
+            sampleRate = if (sampleRate > 0) sampleRate else 44100,
             gainDb = if (preset.isActive) preset.gainDb else 0f,
             autoNormalize = preset.isActive && preset.autoNormalize,
+            suppressNoise = suppressNoise,
             outputMode = modeCode
         )
     }
@@ -99,6 +105,7 @@ object NativeAudioBridge {
         targetChannels: Int,
         gainDb: Float,
         autoNormalize: Boolean,
+        suppressNoise: Boolean,
         outputMode: Int,
         outMeta: IntArray
     ): ByteArray?
@@ -106,8 +113,10 @@ object NativeAudioBridge {
     private external fun nativeBoostAndEncodePcm16(
         pcmArray: ShortArray,
         channels: Int,
+        sampleRate: Int,
         gainDb: Float,
         autoNormalize: Boolean,
+        suppressNoise: Boolean,
         outputMode: Int
     ): ByteArray?
 }

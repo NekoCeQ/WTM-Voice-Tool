@@ -1,6 +1,8 @@
 package com.wtmt.voicechanger.fmod
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -95,9 +97,9 @@ object AudioLoudnessProcessor {
 
     private const val TARGET_ACTIVE_RMS = 0.211f       // ~ -13.5 dBFS
     private const val SILENCE_GATE_AMPLITUDE = 0.0056f // ~ -45 dBFS
-    private const val MIN_MEANINGFUL_RMS = 0.002f      // ~ -54 dBFS (skip pure silence)
+    private const val MIN_MEANINGFUL_RMS = 0.004f      // ~ -48 dBFS (skip pure silence / noise floor)
     private const val AUTO_MIN_GAIN_DB = -3.0f
-    private const val AUTO_MAX_GAIN_DB = 18.0f
+    private const val AUTO_MAX_GAIN_DB = 12.0f
 
     private const val LIMITER_THRESHOLD = 0.78f        // -2.16 dBFS linear threshold
     private const val LIMITER_CEILING = 0.90f          // -0.92 dBFS headroom to avoid post-FADPCM clipping
@@ -105,9 +107,17 @@ object AudioLoudnessProcessor {
 
     fun processPcm16(
         pcm: ShortArray,
-        preset: VolumeBoostPreset
+        preset: VolumeBoostPreset,
+        sampleRate: Int = 44100,
+        channels: Int = 1,
+        suppressNoise: Boolean = true
     ): ShortArray {
         if (!preset.isActive || pcm.isEmpty()) return pcm
+
+        val ch = channels.coerceAtLeast(1)
+        val sr = if (sampleRate > 0) sampleRate else 44100
+        val totalFrames = pcm.size / ch
+        if (totalFrames <= 0) return pcm
 
         val linearGain = if (preset.autoNormalize) {
             computeAutoNormalizeGain(pcm)
@@ -120,6 +130,88 @@ object AudioLoudnessProcessor {
         }
 
         val out = ShortArray(pcm.size)
+        if (suppressNoise && linearGain > 1.25f) {
+            val hpBuf = FloatArray(pcm.size)
+            val hpAlpha = (1.0 / (1.0 + (2.0 * PI * 75.0) / sr.toDouble())).toFloat()
+            val prevX = FloatArray(ch)
+            val prevY = FloatArray(ch)
+            for (f in 0 until totalFrames) {
+                val base = f * ch
+                for (c in 0 until ch) {
+                    val x = pcm[base + c].toFloat() / 32768f
+                    val y = hpAlpha * (prevY[c] + x - prevX[c])
+                    prevX[c] = x
+                    prevY[c] = y
+                    hpBuf[base + c] = y
+                }
+            }
+
+            val frameLen = (sr / 100).coerceIn(64, 512)
+            val numBlocks = (totalFrames + frameLen - 1) / frameLen
+            val frameRms = FloatArray(numBlocks)
+            val nzRms = FloatArray(numBlocks)
+            var nzCount = 0
+
+            for (blk in 0 until numBlocks) {
+                val fStart = blk * frameLen
+                val fEnd = minOf(totalFrames, fStart + frameLen)
+                var sumSq = 0.0
+                var cnt = 0L
+                for (f in fStart until fEnd) {
+                    val base = f * ch
+                    for (c in 0 until ch) {
+                        val s = hpBuf[base + c].toDouble()
+                        sumSq += s * s
+                        cnt++
+                    }
+                }
+                val rms = if (cnt > 0L) sqrt(sumSq / cnt.toDouble()).toFloat() else 0f
+                frameRms[blk] = rms
+                if (rms > 0f) {
+                    nzRms[nzCount++] = rms
+                }
+            }
+
+            val noiseFloor = if (nzCount > 0) {
+                val sorted = nzRms.copyOf(nzCount)
+                sorted.sort()
+                val pctIdx = ((nzCount - 1) * 0.15).toInt().coerceIn(0, nzCount - 1)
+                sorted[pctIdx]
+            } else {
+                0.0005f
+            }.coerceIn(0.0005f, 0.0125f)
+
+            val gateThresh = noiseFloor * 2.0f
+            val targetGains = FloatArray(numBlocks) { blk ->
+                val r = frameRms[blk]
+                if (r >= gateThresh) {
+                    1.0f
+                } else {
+                    val ratio = if (gateThresh > 1e-9f) r / gateThresh else 0f
+                    ratio.toDouble().pow(1.5).toFloat().coerceAtLeast(0.22f)
+                }
+            }
+
+            val atkCoeff = exp(-1.0 / (sr.toDouble() * 0.005)).toFloat()
+            val relCoeff = exp(-1.0 / (sr.toDouble() * 0.060)).toFloat()
+            var envGain = targetGains[0]
+
+            for (f in 0 until totalFrames) {
+                val blk = (f / frameLen).coerceAtMost(numBlocks - 1)
+                val targetG = targetGains[blk]
+                val coeff = if (targetG > envGain) atkCoeff else relCoeff
+                envGain = coeff * envGain + (1f - coeff) * targetG
+
+                val effGain = linearGain * envGain
+                val base = f * ch
+                for (c in 0 until ch) {
+                    val limited = softLimit(hpBuf[base + c] * effGain)
+                    out[base + c] = (limited * 32767f).roundToInt().coerceIn(-32768, 32767).toShort()
+                }
+            }
+            return out
+        }
+
         for (i in pcm.indices) {
             val sampleNorm = pcm[i].toFloat() / 32768f
             val boosted = sampleNorm * linearGain

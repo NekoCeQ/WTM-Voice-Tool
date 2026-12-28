@@ -645,15 +645,27 @@ fun BusyOverlayDialog(
 ) {
     Dialog(
         onDismissRequest = {},
-        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = ObsidianShapes.CardLarge,
-            color = WtmColors.SurfaceElevated,
-            border = BorderStroke(1.dp, WtmColors.TechYellow.copy(alpha = 0.55f)),
-            shadowElevation = 16.dp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
         ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 400.dp),
+                shape = ObsidianShapes.CardLarge,
+                color = WtmColors.SurfaceElevated,
+                border = BorderStroke(1.dp, WtmColors.TechYellow.copy(alpha = 0.55f)),
+                shadowElevation = 16.dp
+            ) {
             Column(
                 modifier = Modifier.padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -707,7 +719,10 @@ fun BusyOverlayDialog(
                 Text(
                     text = task.message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = WtmColors.TextSecondary
+                    color = WtmColors.TextSecondary,
+                    minLines = 2,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (task.cancellable && onCancel != null) {
                     Row(
@@ -730,6 +745,7 @@ fun BusyOverlayDialog(
                     }
                 }
             }
+        }
         }
     }
 }

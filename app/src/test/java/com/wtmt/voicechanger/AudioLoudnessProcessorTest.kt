@@ -1,13 +1,16 @@
 package com.wtmt.voicechanger
 
 import com.wtmt.voicechanger.fmod.AudioLoudnessProcessor
+import com.wtmt.voicechanger.fmod.FsbAudioCodec
 import com.wtmt.voicechanger.fmod.VolumeBoostPreset
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 class AudioLoudnessProcessorTest {
 
@@ -47,14 +50,14 @@ class AudioLoudnessProcessorTest {
 
         assertTrue(
             "Expected quiet voice to be lifted significantly (before=$voiceSliceBefore, after=$voiceSliceAfter)",
-            voiceSliceAfter > voiceSliceBefore + 10.0f && voiceSliceAfter in -15.5f..-11.5f
+            voiceSliceAfter > voiceSliceBefore + 10.0f && voiceSliceAfter in -16.5f..-11.5f
         )
     }
 
     @Test
     fun `soft-knee limiter prevents hard clipping even under +12dB boost on loud signal`() {
         val loud = generateSine(4410, 0.85)
-        val boosted = AudioLoudnessProcessor.processPcm16(loud, VolumeBoostPreset.BOOST_12DB)
+        val boosted = AudioLoudnessProcessor.processPcm16(loud, VolumeBoostPreset.BOOST_12DB, suppressNoise = false)
         val maxAbs = boosted.maxOf { abs(it.toInt()) }
         assertTrue("Soft limiter ceiling (0.90) should stay <= 29600, got $maxAbs", maxAbs <= 29600)
         // Verify polarity preserved (no sign wrap-around overflow)
@@ -69,5 +72,80 @@ class AudioLoudnessProcessorTest {
         val silent = ShortArray(2048)
         val out = AudioLoudnessProcessor.processPcm16(silent, VolumeBoostPreset.AUTO_BALANCE)
         assertArrayEquals(silent, out)
+    }
+
+    @Test
+    fun `suppressNoise reduces noise floor in gaps while keeping speech RMS stable`() {
+        val sr = 44100
+        val noiseAmp = 0.007 // ~ -46 dBFS RMS
+        val rng = java.util.Random(42L)
+        fun noiseBed(frames: Int): ShortArray = ShortArray(frames) {
+            val w = (rng.nextDouble() * 2.0 - 1.0) * noiseAmp * 32767.0
+            w.toInt().coerceIn(-32768, 32767).toShort()
+        }
+        val gap1 = noiseBed(sr / 2)
+        val gap2 = noiseBed(sr / 2)
+        val voice = ShortArray(sr / 2) { i ->
+            val v = sin(2.0 * PI * 440.0 * i / sr) * 0.14 * 32767.0
+            val n = (rng.nextDouble() * 2.0 - 1.0) * noiseAmp * 32767.0
+            (v + n).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        val input = gap1 + voice + gap2
+
+        val denoised = AudioLoudnessProcessor.processPcm16(input, VolumeBoostPreset.BOOST_12DB, sampleRate = sr, channels = 1, suppressNoise = true)
+        val rawBoosted = AudioLoudnessProcessor.processPcm16(input, VolumeBoostPreset.BOOST_12DB, sampleRate = sr, channels = 1, suppressNoise = false)
+
+        // Compare middle of trailing gap (well after envelope release settles)
+        val gapStart = sr + sr / 4
+        val gapEnd = input.size
+        val gapDbDenoised = AudioLoudnessProcessor.measureRmsDbfs(denoised.copyOfRange(gapStart, gapEnd))
+        val gapDbRaw = AudioLoudnessProcessor.measureRmsDbfs(rawBoosted.copyOfRange(gapStart, gapEnd))
+        assertTrue(
+            "Expected denoised gap RMS < raw gap RMS by > 6 dB (denoised=$gapDbDenoised, raw=$gapDbRaw)",
+            gapDbDenoised < gapDbRaw - 6.0f
+        )
+
+        // Compare middle of speech segment (well after attack settles)
+        val spStart = sr / 2 + sr / 8
+        val spEnd = sr - sr / 16
+        val spDbDenoised = AudioLoudnessProcessor.measureRmsDbfs(denoised.copyOfRange(spStart, spEnd))
+        val spDbRaw = AudioLoudnessProcessor.measureRmsDbfs(rawBoosted.copyOfRange(spStart, spEnd))
+        assertTrue(
+            "Expected speech RMS delta < 1.5 dB (denoised=$spDbDenoised, raw=$spDbRaw)",
+            abs(spDbDenoised - spDbRaw) < 1.5f
+        )
+    }
+
+    @Test
+    fun `AUTO_BALANCE leaves weak -50dBFS noise track untouched`() {
+        val rng = java.util.Random(7L)
+        val weakNoise = ShortArray(4410) {
+            val w = (rng.nextDouble() * 2.0 - 1.0) * 0.005 * 32767.0 // RMS ~ 0.0029 (~ -50.8 dBFS)
+            w.toInt().coerceIn(-32768, 32767).toShort()
+        }
+        val out = AudioLoudnessProcessor.processPcm16(weakNoise, VolumeBoostPreset.AUTO_BALANCE)
+        assertArrayEquals(weakNoise, out)
+    }
+
+    @Test
+    fun `closed-loop FADPCM outputs zero hiss on silence and achieves SNR at least 38dB on sine`() {
+        val silence = ShortArray(1024)
+        val encodedSilence = FsbAudioCodec.encodeFadpcm(silence, 1)
+        val decodedSilence = FsbAudioCodec.decodeFadpcm(encodedSilence, 1, silence.size)
+        assertTrue(decodedSilence.all { it.toInt() == 0 })
+
+        val sine = generateSine(4096, 0.45, freqHz = 520.0, sr = 44100)
+        val encodedSine = FsbAudioCodec.encodeFadpcm(sine, 1)
+        val decodedSine = FsbAudioCodec.decodeFadpcm(encodedSine, 1, sine.size)
+        var sigSq = 0.0
+        var errSq = 0.0
+        for (i in sine.indices) {
+            val s = sine[i].toDouble()
+            val e = s - decodedSine[i].toDouble()
+            sigSq += s * s
+            errSq += e * e
+        }
+        val snrDb = 10.0 * log10(sigSq / maxOf(1e-9, errSq))
+        assertTrue("Expected closed-loop FADPCM SNR >= 38 dB, got ${snrDb} dB", snrDb >= 38.0)
     }
 }

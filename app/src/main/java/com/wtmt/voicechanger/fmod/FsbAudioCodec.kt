@@ -257,76 +257,117 @@ object FsbAudioCodec {
         for (group in 0 until 8) {
             val groupStart = group * 32
 
-            // Stage 1: Fast open-loop predictor selection (5 coefs, pure 32-bit integer math)
-            var bestCoefIdx = 0
-            var bestSumAbs = Int.MAX_VALUE
-            var bestMaxAbs = 0
-
-            for (coefIdx in 0..4) {
-                val c1 = FADPCM_COEF1[coefIdx]
-                val c2 = FADPCM_COEF2[coefIdx]
-                var ph1 = hist1
-                var ph2 = hist2
-                var sumAbs = 0
-                var maxAbs = 0
-                for (i in 0 until 32) {
-                    val target = samples[groupStart + i].toInt()
-                    val pred = (ph1 * c1 - ph2 * c2 + 32) shr 6
-                    val diff = abs(target - pred)
-                    sumAbs += diff
-                    if (diff > maxAbs) maxAbs = diff
-                    if (sumAbs >= bestSumAbs) break
-                    ph2 = ph1
-                    ph1 = target
-                }
-                if (sumAbs < bestSumAbs) {
-                    bestSumAbs = sumAbs
-                    bestCoefIdx = coefIdx
-                    bestMaxAbs = maxAbs
-                }
+            // Short-circuit near-silent groups to avoid second-order predictor self-oscillation hiss
+            var groupPeak = 0
+            for (i in 0 until 32) {
+                val a = abs(samples[groupStart + i].toInt())
+                if (a > groupPeak) groupPeak = a
             }
 
-            // Compute exact step shift directly from max residual
+            var bestCoefIdx = 0
             var bestRawShift = 0
-            while (bestRawShift < 12 && (7 shl bestRawShift) < bestMaxAbs) {
-                bestRawShift++
+            var bestHist1 = hist1
+            var bestHist2 = hist2
+            val bestWords = IntArray(4)
+
+            if (groupPeak <= 2) {
+                var ph1 = hist1
+                var ph2 = hist2
+                for (w in 0 until 4) {
+                    var packed = 0
+                    for (n in 0 until 8) {
+                        val target = samples[groupStart + w * 8 + n].toInt()
+                        val q = target.coerceIn(-8, 7)
+                        packed = packed or ((q and 0x0F) shl (n * 4))
+                        ph2 = ph1
+                        ph1 = q
+                    }
+                    bestWords[w] = packed
+                }
+                bestHist1 = ph1
+                bestHist2 = ph2
+            } else {
+                // Closed-loop MSE search over predictor coefs (0..4) and shifts (baseShift..min(12, baseShift+1))
+                var bestMse = Long.MAX_VALUE
+                val candWords = IntArray(4)
+
+                for (coefIdx in 0..4) {
+                    val c1 = FADPCM_COEF1[coefIdx]
+                    val c2 = FADPCM_COEF2[coefIdx]
+                    var oh1 = hist1
+                    var oh2 = hist2
+                    var maxAbs = 0
+                    for (i in 0 until 32) {
+                        val target = samples[groupStart + i].toInt()
+                        val pred = (oh1 * c1 - oh2 * c2 + 32) shr 6
+                        val diff = abs(target - pred)
+                        if (diff > maxAbs) maxAbs = diff
+                        oh2 = oh1
+                        oh1 = target
+                    }
+
+                    var baseShift = 0
+                    while (baseShift < 12 && (7 shl baseShift) < maxAbs) {
+                        baseShift++
+                    }
+                    val maxCandShift = minOf(12, baseShift + 1)
+
+                    for (candShift in baseShift..maxCandShift) {
+                        var ph1 = hist1
+                        var ph2 = hist2
+                        val shift = 22 - candShift
+                        val halfStep = if (candShift > 0) 1 shl (candShift - 1) else 0
+                        var mse = 0L
+
+                        var sampleIdx = groupStart
+                        for (w in 0 until 4) {
+                            var packed = 0
+                            for (n in 0 until 8) {
+                                val target = samples[sampleIdx++].toInt()
+                                val predBase = ph1 * c1 - ph2 * c2 + 32
+                                val res = target - (predBase shr 6)
+                                var q = if (res >= 0) {
+                                    (res + halfStep) shr candShift
+                                } else {
+                                    -(((-res) + halfStep) shr candShift)
+                                }
+                                if (q < -8) q = -8 else if (q > 7) q = 7
+
+                                val nibble4 = q and 0x0F
+                                packed = packed or (nibble4 shl (n * 4))
+
+                                val reconStep = (nibble4 shl 28) shr shift
+                                var recon = (reconStep + predBase) shr 6
+                                if (recon < -32768) recon = -32768 else if (recon > 32767) recon = 32767
+                                val err = (target - recon).toLong()
+                                mse += err * err
+                                ph2 = ph1
+                                ph1 = recon
+                            }
+                            candWords[w] = packed
+                            if (mse >= bestMse) break
+                        }
+
+                        if (mse < bestMse) {
+                            bestMse = mse
+                            bestCoefIdx = coefIdx
+                            bestRawShift = candShift
+                            bestHist1 = ph1
+                            bestHist2 = ph2
+                            for (w in 0 until 4) bestWords[w] = candWords[w]
+                        }
+                    }
+                }
             }
 
             coefsWord = coefsWord or ((bestCoefIdx and 0x07) shl (group * 4))
             shiftsWord = shiftsWord or ((bestRawShift and 0x0F) shl (group * 4))
-
-            // Stage 2: Single closed-loop quantization pass writing packed nibbles straight into dst
-            val c1 = FADPCM_COEF1[bestCoefIdx]
-            val c2 = FADPCM_COEF2[bestCoefIdx]
-            val shift = 22 - bestRawShift
-            val halfStep = if (bestRawShift > 0) 1 shl (bestRawShift - 1) else 0
-
-            var sampleIdx = groupStart
             for (w in 0 until 4) {
-                var packed = 0
-                for (n in 0 until 8) {
-                    val target = samples[sampleIdx++].toInt()
-                    val predBase = hist1 * c1 - hist2 * c2 + 32
-                    val res = target - (predBase shr 6)
-                    var q = if (res >= 0) {
-                        (res + halfStep) shr bestRawShift
-                    } else {
-                        -(((-res) + halfStep) shr bestRawShift)
-                    }
-                    if (q < -8) q = -8 else if (q > 7) q = 7
-
-                    val nibble4 = q and 0x0F
-                    packed = packed or (nibble4 shl (n * 4))
-
-                    val reconStep = (nibble4 shl 28) shr shift
-                    var recon = (reconStep + predBase) shr 6
-                    if (recon < -32768) recon = -32768 else if (recon > 32767) recon = 32767
-                    hist2 = hist1
-                    hist1 = recon
-                }
-                writeI32Le(dst, dataPos, packed)
+                writeI32Le(dst, dataPos, bestWords[w])
                 dataPos += 4
             }
+            hist1 = bestHist1
+            hist2 = bestHist2
         }
 
         writeI32Le(dst, dstOffset, coefsWord)

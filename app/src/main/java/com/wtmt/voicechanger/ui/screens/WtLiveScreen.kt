@@ -530,7 +530,6 @@ private fun WtLiveSoundCard(
     downloadStatusText: String,
     onOpenDetail: () -> Unit,
     onDownloadAndAdapt: () -> Unit,
-    onSaveToDownloads: () -> Unit,
     onCancelDownload: () -> Unit,
     onCopyLink: () -> Unit,
     onOpenPost: () -> Unit

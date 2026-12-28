@@ -16,6 +16,7 @@ import com.wtmt.voicechanger.fmod.Fsb5Mode
 import com.wtmt.voicechanger.fmod.Fsb5SampleInfo
 import com.wtmt.voicechanger.fmod.ResolvedEventOverrides
 import com.wtmt.voicechanger.fmod.SndhOffsetMode
+import com.wtmt.voicechanger.storage.PathSafetyGuard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

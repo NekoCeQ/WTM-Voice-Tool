@@ -156,9 +156,9 @@ class PathSafetyGuardTest {
     @Test
     fun `enforces import count and size circuit breakers`() {
         assertTrue(PathSafetyGuard.checkImportFileQuota(10, 50_000_000L, 12_000_000L, "a.bank").isSuccess)
-        assertTrue(PathSafetyGuard.checkImportFileQuota(300, 10_000L, 1000L, "overflow.bank").isFailure)
-        assertTrue(PathSafetyGuard.checkImportFileQuota(1, 0L, 600L * 1024 * 1024, "huge.bank").isFailure)
-        assertTrue(PathSafetyGuard.checkImportFileQuota(5, 1500L * 1024 * 1024, 100L * 1024 * 1024, "too_much.bank").isFailure)
+        assertTrue(PathSafetyGuard.checkImportFileQuota(PathSafetyGuard.MAX_IMPORT_FILES, 10_000L, 1000L, "overflow.bank").isFailure)
+        assertTrue(PathSafetyGuard.checkImportFileQuota(1, 0L, PathSafetyGuard.MAX_SINGLE_FILE_BYTES + 1L, "huge.bank").isFailure)
+        assertTrue(PathSafetyGuard.checkImportFileQuota(5, PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES - 100L, 200L, "too_much.bank").isFailure)
     }
 
     @Test

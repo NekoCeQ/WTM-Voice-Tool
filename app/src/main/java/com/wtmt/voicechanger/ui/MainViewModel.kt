@@ -114,7 +114,8 @@ data class WtLiveUiState(
     val hasLoadedOnce: Boolean = false,
     val downloadingItemId: Long? = null,
     val downloadProgress: Float = -1f,
-    val downloadStatusText: String = ""
+    val downloadStatusText: String = "",
+    val downloadSpeedBytesPerSec: Long = 0L
 )
 
 data class SmartZipPrompt(
@@ -1503,7 +1504,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _wtLiveState.value = _wtLiveState.value.copy(
             downloadingItemId = null,
             downloadProgress = -1f,
-            downloadStatusText = ""
+            downloadStatusText = "",
+            downloadSpeedBytesPerSec = 0L
         )
     }
 
@@ -1524,27 +1526,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _wtLiveState.value = _wtLiveState.value.copy(
             downloadingItemId = item.id,
             downloadProgress = if (item.fileSizeBytes > 0L) 0f else -1f,
-            downloadStatusText = "正在连接 WT Live..."
+            downloadStatusText = "正在连接 WT Live...",
+            downloadSpeedBytesPerSec = 0L
         )
 
         wtLiveDownloadJob = viewModelScope.launch {
+            var lastSpeedSampleMs = System.currentTimeMillis()
+            var lastSpeedSampleBytes = 0L
+            var smoothedSpeedBytesPerSec = 0L
             try {
                 val dlRes = WtLiveClient.downloadArchive(
                     url = item.downloadUrl,
                     destFile = destFile,
                     expectedSize = item.fileSizeBytes
                 ) { downloaded, total ->
+                    val now = System.currentTimeMillis()
+                    val deltaMs = now - lastSpeedSampleMs
+                    if (deltaMs >= 400L) {
+                        val deltaBytes = (downloaded - lastSpeedSampleBytes).coerceAtLeast(0L)
+                        val instant = (deltaBytes * 1000L) / deltaMs
+                        smoothedSpeedBytesPerSec = if (smoothedSpeedBytesPerSec <= 0L) {
+                            instant
+                        } else {
+                            (smoothedSpeedBytesPerSec * 3L + instant * 7L) / 10L
+                        }
+                        lastSpeedSampleMs = now
+                        lastSpeedSampleBytes = downloaded
+                    }
                     val progress = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
                     val dlMb = String.format(java.util.Locale.US, "%.1f", downloaded / (1024f * 1024f))
+                    val speedSuffix = if (smoothedSpeedBytesPerSec > 0L) {
+                        " · ${formatTransferSpeed(smoothedSpeedBytesPerSec)}"
+                    } else {
+                        ""
+                    }
                     val text = if (total > 0L) {
                         val totalMb = String.format(java.util.Locale.US, "%.1f", total / (1024f * 1024f))
-                        "下载中 $dlMb / $totalMb MB"
+                        val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                        "$dlMb / $totalMb MB$speedSuffix ($pct%)"
                     } else {
-                        "下载中 $dlMb MB"
+                        "下载中 $dlMb MB$speedSuffix"
                     }
                     _wtLiveState.value = _wtLiveState.value.copy(
                         downloadProgress = progress,
-                        downloadStatusText = text
+                        downloadStatusText = text,
+                        downloadSpeedBytesPerSec = smoothedSpeedBytesPerSec
                     )
                 }
 
@@ -1588,10 +1614,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _wtLiveState.value = _wtLiveState.value.copy(
                     downloadingItemId = null,
                     downloadProgress = -1f,
-                    downloadStatusText = ""
+                    downloadStatusText = "",
+                    downloadSpeedBytesPerSec = 0L
                 )
                 wtLiveDownloadJob = null
             }
+        }
+    }
+
+    private fun formatTransferSpeed(bytesPerSec: Long): String {
+        return when {
+            bytesPerSec >= 1024L * 1024L -> String.format(
+                java.util.Locale.US,
+                "%.1f MB/s",
+                bytesPerSec / (1024f * 1024f)
+            )
+            bytesPerSec >= 1024L -> String.format(
+                java.util.Locale.US,
+                "%.0f KB/s",
+                bytesPerSec / 1024f
+            )
+            else -> "$bytesPerSec B/s"
         }
     }
 

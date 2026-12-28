@@ -1,11 +1,15 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,9 +23,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -34,6 +41,7 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -54,6 +62,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import android.widget.Toast
 import androidx.compose.ui.layout.ContentScale
@@ -73,6 +82,8 @@ import com.wtmt.voicechanger.network.WtLiveSort
 import com.wtmt.voicechanger.ui.WtLiveUiState
 import com.wtmt.voicechanger.ui.components.EmptyStateCard
 import com.wtmt.voicechanger.ui.components.GlassCard
+import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
+import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
@@ -82,6 +93,8 @@ import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import kotlinx.coroutines.flow.distinctUntilChanged
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -107,6 +120,7 @@ fun WtLiveScreen(
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     var searchInput by remember(state.query) { mutableStateOf(state.query) }
+    var detailItem by remember { mutableStateOf<WtLiveSoundItem?>(null) }
 
     LaunchedEffect(isPageActive, disclaimerAccepted, state.hasLoadedOnce) {
         if (isPageActive && disclaimerAccepted && !state.hasLoadedOnce && !state.isLoading) {
@@ -429,6 +443,7 @@ fun WtLiveScreen(
                     anyDownloading = state.downloadingItemId != null,
                     downloadProgress = state.downloadProgress,
                     downloadStatusText = state.downloadStatusText,
+                    onOpenDetail = { detailItem = item },
                     onDownloadAndAdapt = { onDownloadAndAdapt(item) },
                     onCancelDownload = onCancelDownload,
                     onCopyLink = {
@@ -475,6 +490,31 @@ fun WtLiveScreen(
             }
         }
     }
+
+    val activeDetail = detailItem
+    if (activeDetail != null) {
+        WtLivePostDetailSheet(
+            item = activeDetail,
+            isDownloading = state.downloadingItemId == activeDetail.id,
+            anyDownloading = state.downloadingItemId != null,
+            downloadProgress = state.downloadProgress,
+            downloadStatusText = state.downloadStatusText,
+            onDismiss = { detailItem = null },
+            onDownloadAndAdapt = { onDownloadAndAdapt(activeDetail) },
+            onCancelDownload = onCancelDownload,
+            onCopyLink = {
+                clipboardManager.setText(AnnotatedString(activeDetail.downloadUrl))
+                Toast.makeText(context, "已复制官方下载直链", Toast.LENGTH_SHORT).show()
+            },
+            onOpenPost = { onOpenPost(activeDetail.postUrl) },
+            onSelectTag = { tag ->
+                detailItem = null
+                focusManager.clearFocus()
+                searchInput = tag
+                onSubmitQuery(tag)
+            }
+        )
+    }
 }
 
 @Composable
@@ -484,6 +524,7 @@ private fun WtLiveSoundCard(
     anyDownloading: Boolean,
     downloadProgress: Float,
     downloadStatusText: String,
+    onOpenDetail: () -> Unit,
     onDownloadAndAdapt: () -> Unit,
     onCancelDownload: () -> Unit,
     onCopyLink: () -> Unit,
@@ -499,7 +540,10 @@ private fun WtLiveSoundCard(
         }
     }
 
-    GlassCard(shape = ObsidianShapes.CardMedium) {
+    GlassCard(
+        shape = ObsidianShapes.CardMedium,
+        onClick = onOpenDetail
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -650,7 +694,342 @@ private fun WtLiveSoundCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun WtLivePostDetailSheet(
+    item: WtLiveSoundItem,
+    isDownloading: Boolean,
+    anyDownloading: Boolean,
+    downloadProgress: Float,
+    downloadStatusText: String,
+    onDismiss: () -> Unit,
+    onDownloadAndAdapt: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onCopyLink: () -> Unit,
+    onOpenPost: () -> Unit,
+    onSelectTag: (String) -> Unit
+) {
+    val imageUrls = remember(item.id, item.imageUrls, item.thumbnailUrl) {
+        if (item.imageUrls.isNotEmpty()) item.imageUrls
+        else listOfNotNull(item.thumbnailUrl)
+    }
+
+    NonDraggableBottomSheetDialog(
+        onDismissRequest = onDismiss,
+        heightFraction = 0.86f
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            SheetHeader(
+                title = "帖子详情",
+                subtitle = item.authorName,
+                onClose = onDismiss,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+            )
+            HorizontalDivider(color = WtmColors.BorderGlass, thickness = 0.5.dp)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (imageUrls.size > 1) {
+                    val pagerState = rememberPagerState(pageCount = { imageUrls.size })
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .background(WtmColors.SurfaceHighlight)
+                    ) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize()
+                        ) { pageIndex ->
+                            WtLiveRemoteImage(
+                                url = imageUrls[pageIndex],
+                                contentDescription = "${item.fileName} 预览图 ${pageIndex + 1}",
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                                .clip(ObsidianShapes.Pill)
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${imageUrls.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                } else if (imageUrls.size == 1) {
+                    WtLiveRemoteImage(
+                        url = imageUrls.first(),
+                        contentDescription = item.fileName,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .background(WtmColors.SurfaceHighlight)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = item.fileName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WtmColors.TextPrimary
+                    )
+                    val dateText = formatEpochDate(item.createdEpochSec)
+                    Text(
+                        text = if (dateText.isNotEmpty()) "${item.authorName} · $dateText" else item.authorName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextSecondary
+                    )
+                }
+
+                if (item.categories.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item.categories.forEach { cat ->
+                            StatusPill(
+                                text = cat.label,
+                                color = WtmColors.ElectricCyan
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ObsidianShapes.ButtonCompact)
+                        .background(WtmColors.SurfaceHighlight)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    DetailStatCell(
+                        label = "大小",
+                        value = if (item.fileSizeBytes > 0L) formatFileSize(item.fileSizeBytes) else "未知"
+                    )
+                    DetailStatCell(label = "浏览", value = formatCompactCount(item.views))
+                    DetailStatCell(label = "下载", value = formatCompactCount(item.downloads))
+                    DetailStatCell(label = "点赞", value = formatCompactCount(item.likes))
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "简介",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WtmColors.TextPrimary
+                    )
+                    val descriptionText = item.fullDescription.ifBlank { item.summary }
+                    Text(
+                        text = descriptionText.ifBlank { "作者未填写文字简介" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (descriptionText.isBlank()) WtmColors.TextSecondary else WtmColors.TextPrimary
+                    )
+                }
+
+                if (item.tags.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "原帖标签（点击搜同款）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TextPrimary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            item.tags.forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(ObsidianShapes.Pill)
+                                        .background(WtmColors.SurfaceHighlight)
+                                        .clickable { onSelectTag(tag) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = WtmColors.ElectricCyan
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = WtmColors.BorderGlass, thickness = 0.5.dp)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (isDownloading) {
+                    if (downloadProgress >= 0f) {
+                        LinearProgressIndicator(
+                            progress = { downloadProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(ObsidianShapes.Pill),
+                            color = WtmColors.TechYellow,
+                            trackColor = WtmColors.SurfaceHighlight
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(ObsidianShapes.Pill),
+                            color = WtmColors.TechYellow,
+                            trackColor = WtmColors.SurfaceHighlight
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = downloadStatusText.ifBlank { "正在下载..." },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary
+                        )
+                        TextButton(onClick = onCancelDownload) {
+                            Text("取消", color = WtmColors.AlertCrimson)
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = onDownloadAndAdapt,
+                        enabled = !anyDownloading,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = ObsidianShapes.ButtonPrimary
+                    ) {
+                        Icon(
+                            Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("下载并导入", maxLines = 1)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onCopyLink,
+                            modifier = Modifier.weight(1f),
+                            shape = ObsidianShapes.ButtonPrimary
+                        ) {
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("复制直链", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenPost,
+                            modifier = Modifier.weight(1f),
+                            shape = ObsidianShapes.ButtonPrimary
+                        ) {
+                            Icon(
+                                Icons.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("浏览器打开原帖", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WtLiveRemoteImage(
+    url: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = WtLiveImageLoader.getCached(url),
+        key1 = url
+    ) {
+        if (value == null) {
+            value = WtLiveImageLoader.load(url)
+        }
+    }
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 2.dp,
+                color = WtmColors.TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailStatCell(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = WtmColors.TextPrimary
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = WtmColors.TextSecondary
+        )
+    }
+}
+
 private val QUICK_TAGS = listOf("#tank", "#aircraft", "#rwr", "#naval", "#crew", "#chinese", "#anime")
+
+private fun formatEpochDate(epochSec: Long): String {
+    if (epochSec <= 0L) return ""
+    return runCatching {
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochSec * 1000L))
+    }.getOrDefault("")
+}
 
 private fun buildMetaLine(item: WtLiveSoundItem): String {
     val sizeText = if (item.fileSizeBytes > 0L) formatFileSize(item.fileSizeBytes) else "未知大小"

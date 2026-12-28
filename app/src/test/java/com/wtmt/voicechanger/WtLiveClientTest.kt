@@ -147,4 +147,94 @@ class WtLiveClientTest {
         assertEquals(1, page.page)
         assertTrue(page.hasMore)
     }
+
+    @Test
+    fun `parseContentRangeTotal parses valid header and rejects invalid values`() {
+        assertEquals(579546726L, WtLiveClient.parseContentRangeTotal("bytes 0-0/579546726"))
+        assertEquals(1024L, WtLiveClient.parseContentRangeTotal("BYTES 100-199/1024"))
+        assertNull(WtLiveClient.parseContentRangeTotal("bytes 0-0/*"))
+        assertNull(WtLiveClient.parseContentRangeTotal("bytes 0-0/0"))
+        assertNull(WtLiveClient.parseContentRangeTotal(""))
+        assertNull(WtLiveClient.parseContentRangeTotal(null))
+    }
+
+    @Test
+    fun `splitDownloadRanges covers full file without gaps or overlaps`() {
+        val even = WtLiveClient.splitDownloadRanges(totalBytes = 100L, threadCount = 4)
+        assertEquals(listOf(0L..24L, 25L..49L, 50L..74L, 75L..99L), even)
+
+        val odd = WtLiveClient.splitDownloadRanges(totalBytes = 10L, threadCount = 4)
+        assertEquals(listOf(0L..2L, 3L..5L, 6L..7L, 8L..9L), odd)
+
+        val tiny = WtLiveClient.splitDownloadRanges(totalBytes = 2L, threadCount = 4)
+        assertEquals(listOf(0L..1L), tiny)
+
+        assertTrue(WtLiveClient.splitDownloadRanges(totalBytes = 0L, threadCount = 4).isEmpty())
+    }
+
+    @Test
+    fun `cleanHtmlDescription preserves paragraph breaks and decodes entities`() {
+        val raw = "<p>First line &amp; info</p><p>Line 2<br/>Line 3</p><br/><br/><br/><div>Tail</div>"
+        val cleaned = WtLiveClient.cleanHtmlDescription(raw)
+        assertEquals("First line & info\nLine 2\nLine 3\n\nTail", cleaned)
+    }
+
+    @Test
+    fun `extractHashtags deduplicates preserves order and caps count`() {
+        val raw = "Mod for #tank #anime #Tank #tank #rwr_2026 #中文标签"
+        assertEquals(
+            listOf("#tank", "#anime", "#Tank", "#rwr_2026", "#中文标签"),
+            WtLiveClient.extractHashtags(raw)
+        )
+        assertTrue(WtLiveClient.extractHashtags(null).isEmpty())
+    }
+
+    @Test
+    fun `parseFeedResponse extracts views fullDescription imageUrls and tags`() {
+        val sampleJson = """
+            {
+              "status": "ok",
+              "data": {
+                "list": [
+                  {
+                    "id": 99901,
+                    "author": { "nickname": "DetailAuthor" },
+                    "file": {
+                      "name": "crew_pack.zip",
+                      "link": "https://live.warthunder.com/dl/xyz/",
+                      "size": 8388608
+                    },
+                    "views": 12345,
+                    "downloads": 500,
+                    "likes": 90,
+                    "created": 1700000000,
+                    "description": "<p>Line one #tank</p><p>Line two #rwr #tank</p>",
+                    "images": [
+                      { "src": "https://cdn-live.warthunder.com/a.jpg" },
+                      { "preview": "https://cdn-live.warthunder.com/b.jpg" },
+                      { "src": "https://cdn-live.warthunder.com/a.jpg" },
+                      { "src": "http://insecure.example.com/c.jpg" }
+                    ]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val item = WtLiveClient.parseFeedResponse(sampleJson, page = 0).items.single()
+        assertEquals(12345, item.views)
+        assertEquals("Line one #tank\nLine two #rwr #tank", item.fullDescription)
+        assertEquals(
+            listOf(
+                "https://cdn-live.warthunder.com/a.jpg",
+                "https://cdn-live.warthunder.com/b.jpg"
+            ),
+            item.imageUrls
+        )
+        assertEquals("https://cdn-live.warthunder.com/a.jpg", item.thumbnailUrl)
+        assertEquals(listOf("#tank", "#rwr"), item.tags)
+        assertTrue(item.categories.contains(WtLiveCategory.CREW))
+        assertTrue(item.categories.contains(WtLiveCategory.RWR))
+        assertTrue(item.categories.contains(WtLiveCategory.AIR))
+    }
 }

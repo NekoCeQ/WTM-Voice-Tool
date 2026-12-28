@@ -6,7 +6,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -21,10 +25,13 @@ import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicLong
 
 enum class WtLiveSort(val label: String, val apiValue: String) {
     DOWNLOADS("最多下载", "downloads"),
@@ -52,7 +59,11 @@ data class WtLiveSoundItem(
     val createdEpochSec: Long,
     val summary: String,
     val thumbnailUrl: String?,
-    val categories: Set<WtLiveCategory>
+    val categories: Set<WtLiveCategory>,
+    val views: Int = 0,
+    val fullDescription: String = "",
+    val imageUrls: List<String> = emptyList(),
+    val tags: List<String> = emptyList()
 )
 
 data class WtLiveFeedPage(
@@ -69,9 +80,16 @@ object WtLiveClient {
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 20_000
     private const val PROGRESS_BYTE_INTERVAL = 128L * 1024L
-    private const val PROGRESS_TIME_INTERVAL_MS = 100L
+    private const val PROGRESS_TIME_INTERVAL_MS = 120L
+    private const val MULTI_THREAD_COUNT = 4
+    private const val MULTI_THREAD_THRESHOLD_BYTES = 4L * 1024L * 1024L
+    private const val MAX_CHUNK_RETRIES = 2
+    private const val CHUNK_RETRY_DELAY_MS = 600L
+    private const val MAX_EXTRACTED_TAGS = 20
     private const val MOBILE_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+    private class RangeUnsupportedException(message: String) : IOException(message)
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -79,7 +97,11 @@ object WtLiveClient {
     }
 
     private val htmlTagRegex = Regex("<[^>]+>")
+    private val htmlBreakRegex = Regex("(?i)<br\\s*/?>|</p>|</div>|</li>")
     private val whitespaceRegex = Regex("\\s+")
+    private val multipleNewlinesRegex = Regex("\\n{3,}")
+    private val hashtagRegex = Regex("#([A-Za-z0-9_\\u4e00-\\u9fa5]+)")
+    private val contentRangeRegex = Regex("bytes\\s+\\d+-\\d+/(\\d+)", RegexOption.IGNORE_CASE)
     private val illegalFileNameRegex = Regex("[^A-Za-z0-9._\\-\\u4e00-\\u9fa5]+")
 
     private val groundKeywords = listOf("tank", "ground", "ground_forces", "陆战", "坦克")
@@ -111,10 +133,71 @@ object WtLiveClient {
 
     fun cleanHtmlSummary(raw: String?, maxLength: Int = 140): String {
         if (raw.isNullOrBlank()) return ""
-        val decoded = raw
-            .replace(Regex("(?i)<br\\s*/?>"), " ")
-            .replace(Regex("(?i)</p>"), " ")
-            .replace(htmlTagRegex, " ")
+        val decoded = decodeHtmlEntities(
+            raw
+                .replace(Regex("(?i)<br\\s*/?>"), " ")
+                .replace(Regex("(?i)</p>"), " ")
+                .replace(htmlTagRegex, " ")
+        )
+            .replace(whitespaceRegex, " ")
+            .trim()
+        if (decoded.length <= maxLength) return decoded
+        return decoded.take(maxLength).trimEnd() + "..."
+    }
+
+    fun cleanHtmlDescription(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val withBreaks = decodeHtmlEntities(
+            raw
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .replace(htmlBreakRegex, "\n")
+                .replace(htmlTagRegex, "")
+        )
+        return withBreaks
+            .lines()
+            .joinToString("\n") { it.trim() }
+            .replace(multipleNewlinesRegex, "\n\n")
+            .trim()
+    }
+
+    fun extractHashtags(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val seen = linkedSetOf<String>()
+        for (match in hashtagRegex.findAll(raw)) {
+            val tag = "#${match.groupValues[1]}"
+            if (seen.add(tag) && seen.size >= MAX_EXTRACTED_TAGS) break
+        }
+        return seen.toList()
+    }
+
+    fun parseContentRangeTotal(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val total = contentRangeRegex.find(header)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        return total?.takeIf { it > 0L }
+    }
+
+    fun splitDownloadRanges(totalBytes: Long, threadCount: Int): List<LongRange> {
+        if (totalBytes <= 0L) return emptyList()
+        val safeThreads = threadCount.coerceAtLeast(1)
+        if (safeThreads == 1 || totalBytes < safeThreads.toLong()) {
+            return listOf(0L..(totalBytes - 1L))
+        }
+        val baseSize = totalBytes / safeThreads
+        val remainder = totalBytes % safeThreads
+        val ranges = mutableListOf<LongRange>()
+        var start = 0L
+        for (i in 0 until safeThreads) {
+            val chunkSize = baseSize + if (i < remainder) 1L else 0L
+            val end = start + chunkSize - 1L
+            ranges.add(start..end)
+            start = end + 1L
+        }
+        return ranges
+    }
+
+    private fun decodeHtmlEntities(input: String): String {
+        return input
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
@@ -122,10 +205,6 @@ object WtLiveClient {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&nbsp;", " ")
-            .replace(whitespaceRegex, " ")
-            .trim()
-        if (decoded.length <= maxLength) return decoded
-        return decoded.take(maxLength).trimEnd() + "..."
     }
 
     fun detectCategories(fileName: String, description: String): Set<WtLiveCategory> {
@@ -189,11 +268,15 @@ object WtLiveClient {
             val fileSizeBytes = fileObj?.get("size").asLongOrNull() ?: 0L
             val downloads = obj["downloads"].asIntOrNull() ?: 0
             val likes = obj["likes"].asIntOrNull() ?: 0
+            val views = obj["views"].asIntOrNull() ?: 0
             val createdEpochSec = obj["created"].asLongOrNull() ?: 0L
             val rawDesc = obj["description"].asStringOrNull().orEmpty()
             val summary = cleanHtmlSummary(rawDesc)
-            val thumbnailUrl = extractThumbnailUrl(obj["images"])
-            val categories = detectCategories(fileName, summary)
+            val fullDescription = cleanHtmlDescription(rawDesc)
+            val imageUrls = extractImageUrls(obj["images"])
+            val thumbnailUrl = imageUrls.firstOrNull()
+            val tags = extractHashtags(fullDescription)
+            val categories = detectCategories(fileName, fullDescription.ifEmpty { summary })
             items.add(
                 WtLiveSoundItem(
                     id = id,
@@ -207,7 +290,11 @@ object WtLiveClient {
                     createdEpochSec = createdEpochSec.coerceAtLeast(0L),
                     summary = summary,
                     thumbnailUrl = thumbnailUrl,
-                    categories = categories
+                    categories = categories,
+                    views = views.coerceAtLeast(0),
+                    fullDescription = fullDescription,
+                    imageUrls = imageUrls,
+                    tags = tags
                 )
             )
         }
@@ -266,91 +353,44 @@ object WtLiveClient {
         }
         val partFile = File(destFile.parentFile, "${destFile.name}.part")
         try {
-            var currentUrl = url
-            var conn: HttpURLConnection? = null
-            var redirects = 0
-            while (true) {
-                if (!currentCoroutineContext().isActive) {
-                    throw CancellationException("已取消下载")
+            val probe = probeDownloadTarget(url, expectedSize)
+            val resolvedUrl = probe.resolvedUrl
+            val totalBytes = probe.totalBytes
+
+            var completedMultiThread = false
+            if (probe.supportsRange && totalBytes >= MULTI_THREAD_THRESHOLD_BYTES) {
+                try {
+                    downloadMultiThread(
+                        resolvedUrl = resolvedUrl,
+                        partFile = partFile,
+                        totalBytes = totalBytes,
+                        onProgress = onProgress
+                    )
+                    completedMultiThread = true
+                } catch (_: RangeUnsupportedException) {
+                    runCatching { if (partFile.exists()) partFile.delete() }
                 }
-                val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = READ_TIMEOUT_MS
-                    instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", MOBILE_USER_AGENT)
-                    setRequestProperty("Referer", FEED_SOUNDS_URL)
-                    setRequestProperty("Accept", "*/*")
-                }
-                val code = c.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val location = c.getHeaderField("Location")
-                    c.disconnect()
-                    if (location.isNullOrBlank()) {
-                        error("下载重定向缺少目标地址 (HTTP $code)")
-                    }
-                    if (++redirects > MAX_REDIRECTS) {
-                        error("下载重定向次数过多")
-                    }
-                    currentUrl = URL(URL(currentUrl), location).toString()
-                    continue
-                }
-                conn = c
-                break
             }
 
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) {
-                    error("下载失败 (HTTP $code)")
-                }
-                val contentLength = conn.contentLengthLong
-                val totalBytes = when {
-                    contentLength > 0L -> contentLength
-                    expectedSize > 0L -> expectedSize
-                    else -> -1L
-                }
-                if (partFile.exists()) partFile.delete()
-                var downloaded = 0L
-                var lastEmitBytes = 0L
-                var lastEmitTime = 0L
-                val buffer = ByteArray(32 * 1024)
-                conn.inputStream.use { input ->
-                    FileOutputStream(partFile).use { output ->
-                        while (true) {
-                            if (!currentCoroutineContext().isActive) {
-                                throw CancellationException("已取消下载")
-                            }
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (downloaded - lastEmitBytes >= PROGRESS_BYTE_INTERVAL ||
-                                now - lastEmitTime >= PROGRESS_TIME_INTERVAL_MS
-                            ) {
-                                lastEmitBytes = downloaded
-                                lastEmitTime = now
-                                onProgress(downloaded, totalBytes)
-                            }
-                        }
-                        output.flush()
-                    }
-                }
-                if (downloaded <= 0L || partFile.length() <= 0L) {
-                    error("下载到的文件为空")
-                }
-                onProgress(downloaded, totalBytes.takeIf { it > 0L } ?: downloaded)
-                if (destFile.exists()) destFile.delete()
-                val renamed = partFile.renameTo(destFile)
-                if (!renamed) {
-                    partFile.copyTo(destFile, overwrite = true)
-                    partFile.delete()
-                }
-                Result.success(destFile)
-            } finally {
-                conn.disconnect()
+            if (!completedMultiThread) {
+                downloadSingleThread(
+                    resolvedUrl = resolvedUrl,
+                    partFile = partFile,
+                    expectedSize = totalBytes.takeIf { it > 0L } ?: expectedSize,
+                    onProgress = onProgress
+                )
             }
+
+            if (partFile.length() <= 0L) {
+                error("下载到的文件为空")
+            }
+            if (destFile.exists()) destFile.delete()
+            val renamed = partFile.renameTo(destFile)
+            if (!renamed) {
+                partFile.copyTo(destFile, overwrite = true)
+                partFile.delete()
+            }
+            Result.success(destFile)
         } catch (ce: CancellationException) {
             runCatching { if (partFile.exists()) partFile.delete() }
             throw ce
@@ -360,15 +400,235 @@ object WtLiveClient {
         }
     }
 
-    private fun extractThumbnailUrl(imagesEl: JsonElement?): String? {
-        val arr = imagesEl as? JsonArray ?: return null
-        val first = arr.firstOrNull() as? JsonObject ?: return null
-        val candidate = first["thumbnail"].asStringOrNull()
-            ?: first["preview"].asStringOrNull()
-            ?: first["src"].asStringOrNull()
-            ?: return null
-        val trimmed = candidate.trim()
-        return trimmed.takeIf { it.startsWith("https://", ignoreCase = true) }
+    private data class DownloadProbe(
+        val resolvedUrl: String,
+        val supportsRange: Boolean,
+        val totalBytes: Long
+    )
+
+    private suspend fun probeDownloadTarget(url: String, expectedSize: Long): DownloadProbe {
+        var currentUrl = url
+        var redirects = 0
+        while (true) {
+            if (!currentCoroutineContext().isActive) {
+                throw CancellationException("已取消下载")
+            }
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", MOBILE_USER_AGENT)
+                setRequestProperty("Referer", FEED_SOUNDS_URL)
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Range", "bytes=0-0")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val location = conn.getHeaderField("Location")
+                    if (location.isNullOrBlank()) {
+                        error("下载重定向缺少目标地址 (HTTP $code)")
+                    }
+                    if (++redirects > MAX_REDIRECTS) {
+                        error("下载重定向次数过多")
+                    }
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    continue
+                }
+                val contentRangeTotal = parseContentRangeTotal(conn.getHeaderField("Content-Range"))
+                val totalBytes = when {
+                    contentRangeTotal != null && contentRangeTotal > 0L -> contentRangeTotal
+                    conn.contentLengthLong > 0L -> conn.contentLengthLong
+                    expectedSize > 0L -> expectedSize
+                    else -> -1L
+                }
+                return DownloadProbe(
+                    resolvedUrl = currentUrl,
+                    supportsRange = code == 206 && totalBytes > 0L,
+                    totalBytes = totalBytes
+                )
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    private suspend fun downloadMultiThread(
+        resolvedUrl: String,
+        partFile: File,
+        totalBytes: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ) {
+        if (partFile.exists()) partFile.delete()
+        RandomAccessFile(partFile, "rw").use { raf ->
+            raf.setLength(totalBytes)
+        }
+        val ranges = splitDownloadRanges(totalBytes, MULTI_THREAD_COUNT)
+        val downloaded = AtomicLong(0L)
+        val lastEmitBytes = AtomicLong(0L)
+        val lastEmitTime = AtomicLong(0L)
+
+        coroutineScope {
+            val jobs = ranges.map { range ->
+                async(Dispatchers.IO) {
+                    var cursor = range.first
+                    var retries = 0
+                    while (cursor <= range.last) {
+                        if (!currentCoroutineContext().isActive) {
+                            throw CancellationException("已取消下载")
+                        }
+                        val conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = CONNECT_TIMEOUT_MS
+                            readTimeout = READ_TIMEOUT_MS
+                            instanceFollowRedirects = false
+                            setRequestProperty("User-Agent", MOBILE_USER_AGENT)
+                            setRequestProperty("Referer", FEED_SOUNDS_URL)
+                            setRequestProperty("Accept", "*/*")
+                            setRequestProperty("Range", "bytes=$cursor-${range.last}")
+                        }
+                        try {
+                            val code = conn.responseCode
+                            if (code != 206) {
+                                throw RangeUnsupportedException("服务端未返回 206 分片响应 (HTTP $code)")
+                            }
+                            val buffer = ByteArray(32 * 1024)
+                            conn.inputStream.use { input ->
+                                RandomAccessFile(partFile, "rw").use { raf ->
+                                    raf.seek(cursor)
+                                    while (cursor <= range.last) {
+                                        if (!currentCoroutineContext().isActive) {
+                                            throw CancellationException("已取消下载")
+                                        }
+                                        val remaining = (range.last - cursor + 1L)
+                                            .coerceAtMost(buffer.size.toLong())
+                                            .toInt()
+                                        val read = input.read(buffer, 0, remaining)
+                                        if (read <= 0) break
+                                        raf.write(buffer, 0, read)
+                                        cursor += read
+                                        val totalDone = downloaded.addAndGet(read.toLong())
+                                        val now = System.currentTimeMillis()
+                                        val prevBytes = lastEmitBytes.get()
+                                        val prevTime = lastEmitTime.get()
+                                        if (totalDone - prevBytes >= PROGRESS_BYTE_INTERVAL ||
+                                            now - prevTime >= PROGRESS_TIME_INTERVAL_MS
+                                        ) {
+                                            lastEmitBytes.set(totalDone)
+                                            lastEmitTime.set(now)
+                                            onProgress(totalDone, totalBytes)
+                                        }
+                                    }
+                                }
+                            }
+                            if (cursor <= range.last) {
+                                throw IOException("分片连接提前结束")
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (re: RangeUnsupportedException) {
+                            throw re
+                        } catch (io: IOException) {
+                            if (!currentCoroutineContext().isActive) {
+                                throw CancellationException("已取消下载")
+                            }
+                            if (++retries > MAX_CHUNK_RETRIES) {
+                                throw io
+                            }
+                            delay(CHUNK_RETRY_DELAY_MS)
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                }
+            }
+            jobs.awaitAll()
+        }
+
+        if (downloaded.get() != totalBytes || partFile.length() != totalBytes) {
+            error("分片下载字节校验不一致")
+        }
+        onProgress(totalBytes, totalBytes)
+    }
+
+    private suspend fun downloadSingleThread(
+        resolvedUrl: String,
+        partFile: File,
+        expectedSize: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ) {
+        val conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", MOBILE_USER_AGENT)
+            setRequestProperty("Referer", FEED_SOUNDS_URL)
+            setRequestProperty("Accept", "*/*")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                error("下载失败 (HTTP $code)")
+            }
+            val contentLength = conn.contentLengthLong
+            val totalBytes = when {
+                contentLength > 0L -> contentLength
+                expectedSize > 0L -> expectedSize
+                else -> -1L
+            }
+            if (partFile.exists()) partFile.delete()
+            var downloaded = 0L
+            var lastEmitBytes = 0L
+            var lastEmitTime = 0L
+            val buffer = ByteArray(32 * 1024)
+            conn.inputStream.use { input ->
+                FileOutputStream(partFile).use { output ->
+                    while (true) {
+                        if (!currentCoroutineContext().isActive) {
+                            throw CancellationException("已取消下载")
+                        }
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val now = System.currentTimeMillis()
+                        if (downloaded - lastEmitBytes >= PROGRESS_BYTE_INTERVAL ||
+                            now - lastEmitTime >= PROGRESS_TIME_INTERVAL_MS
+                        ) {
+                            lastEmitBytes = downloaded
+                            lastEmitTime = now
+                            onProgress(downloaded, totalBytes)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            if (downloaded <= 0L || partFile.length() <= 0L) {
+                error("下载到的文件为空")
+            }
+            onProgress(downloaded, totalBytes.takeIf { it > 0L } ?: downloaded)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun extractImageUrls(imagesEl: JsonElement?): List<String> {
+        val arr = imagesEl as? JsonArray ?: return emptyList()
+        val urls = linkedSetOf<String>()
+        for (el in arr) {
+            val obj = el as? JsonObject ?: continue
+            val candidate = obj["src"].asStringOrNull()
+                ?: obj["preview"].asStringOrNull()
+                ?: obj["thumbnail"].asStringOrNull()
+                ?: continue
+            val trimmed = candidate.trim()
+            if (trimmed.startsWith("https://", ignoreCase = true)) {
+                urls.add(trimmed)
+            }
+        }
+        return urls.toList()
     }
 
     private fun JsonElement?.asStringOrNull(): String? {

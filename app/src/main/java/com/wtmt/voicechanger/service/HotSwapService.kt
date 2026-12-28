@@ -867,5 +867,12 @@ class HotSwapService : Service() {
             }
             context.startService(intent)
         }
+
+        fun triggerRestoreAndStop(context: Context) {
+            val intent = Intent(context, HotSwapService::class.java).apply {
+                action = ACTION_RESTORE_AND_STOP
+            }
+            context.startService(intent)
+        }
     }
 }

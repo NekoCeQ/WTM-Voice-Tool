@@ -885,7 +885,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun triggerHotSwapRestoreNow() {
-        HotSwapService.triggerRestoreNow(app)
+        HotSwapService.triggerRestoreAndStop(app)
     }
 
     fun scanGameSoundDir(silent: Boolean = false) {
@@ -1063,6 +1063,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 res.onSuccess { r ->
                     AppLogger.i("Pack", "restoreOriginal ok: restored=${r.restoredCount}, deletedAdded=${r.deletedAddedCount}")
+                    if (HotSwapService.status.value.isRunning) {
+                        HotSwapService.stopHotSwap(app)
+                    }
                     toast("还原完成：恢复 ${r.restoredCount} 个原版文件，清理 ${r.deletedAddedCount} 个新增文件")
                     scanGameSoundDir(silent = true)
                 }.onFailure { e ->

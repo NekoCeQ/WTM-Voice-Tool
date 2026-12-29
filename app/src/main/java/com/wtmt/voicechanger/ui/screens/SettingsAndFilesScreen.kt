@@ -323,15 +323,20 @@ fun SettingsScreen(
         }
 
         item {
-            val selectedMode = storageOverview.selectedMode
+            val pinnedMode = when (storageOverview.selectedMode) {
+                AccessMode.AUTO -> storageOverview.activeProviderMode ?: AccessMode.SHIZUKU
+                else -> storageOverview.selectedMode
+            }
+            val pinnedSelected = storageOverview.selectedMode == pinnedMode ||
+                (storageOverview.selectedMode == AccessMode.AUTO && storageOverview.activeProviderMode == pinnedMode)
             val shizukuStatus = storageOverview.statuses[AccessMode.SHIZUKU]
             val safLocked = remember { SafStorageProvider.isRestrictedByOs() }
-            val otherEngineSummary = remember(selectedMode, safLocked) {
+            val otherEngineSummary = remember(pinnedMode, safLocked) {
                 buildList {
-                    if (selectedMode != AccessMode.SHIZUKU) add("Shizuku")
-                    if (selectedMode != AccessMode.WIRELESS_ADB) add("内置无线 ADB")
-                    if (selectedMode != AccessMode.ROOT) add("Root")
-                    if (selectedMode != AccessMode.SAF && !safLocked) add("SAF")
+                    if (pinnedMode != AccessMode.SHIZUKU) add("Shizuku")
+                    if (pinnedMode != AccessMode.WIRELESS_ADB) add("内置无线 ADB")
+                    if (pinnedMode != AccessMode.ROOT) add("Root")
+                    if (pinnedMode != AccessMode.SAF && !safLocked) add("SAF")
                 }.joinToString(" / ")
             }
             val arrowRotation by animateFloatAsState(
@@ -341,26 +346,36 @@ fun SettingsScreen(
             )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Active selected engine card pinned at top
-                when (selectedMode) {
-                    AccessMode.SHIZUKU -> ProviderStatusCard(
+                when (pinnedMode) {
+                    AccessMode.AUTO, AccessMode.SHIZUKU -> ProviderStatusCard(
                         modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
                         title = "Shizuku（推荐）",
                         status = shizukuStatus,
-                        isSelected = true,
+                        isSelected = pinnedSelected,
                         hint = if (shizukuStatus?.isReady != true) {
                             "请先在 Shizuku 内启动服务；若授权列表未刷新，点下方申请按钮后重启 Shizuku 重试。"
                         } else null,
-                        onSelect = {},
+                        onSelect = {
+                            if (!pinnedSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectAccessMode(pinnedMode)
+                            }
+                        },
                         actionLabel = "申请 Shizuku 授权",
                         onAction = onRequestShizuku
                     )
                     AccessMode.WIRELESS_ADB -> WirelessAdbProviderCard(
                         modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
                         status = storageOverview.statuses[AccessMode.WIRELESS_ADB],
-                        isSelected = true,
+                        isSelected = pinnedSelected,
                         isPairedOnce = config.adbPairedOnce,
                         pairingState = adbPairingState,
-                        onSelect = {},
+                        onSelect = {
+                            if (!pinnedSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectAccessMode(pinnedMode)
+                            }
+                        },
                         onStartNotificationPairing = onStartAdbNotificationPairing,
                         onStopNotificationPairing = onStopAdbNotificationPairing,
                         onActivateAuto = { onActivateAdbDaemon(null, null) },
@@ -372,8 +387,13 @@ fun SettingsScreen(
                         modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
                         title = "Root 权限 (libsu)",
                         status = storageOverview.statuses[AccessMode.ROOT],
-                        isSelected = true,
-                        onSelect = {},
+                        isSelected = pinnedSelected,
+                        onSelect = {
+                            if (!pinnedSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectAccessMode(pinnedMode)
+                            }
+                        },
                         actionLabel = "申请 / 检测 Root",
                         onAction = onRequestRoot
                     )
@@ -381,11 +401,16 @@ fun SettingsScreen(
                         modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
                         title = "SAF 系统目录授权",
                         status = storageOverview.statuses[AccessMode.SAF],
-                        isSelected = true,
+                        isSelected = pinnedSelected,
                         locked = safLocked,
                         lockedBadge = "Android 13+ 已锁定",
                         lockedMessage = "当前为 Android ${Build.VERSION.RELEASE}（13+），系统已禁止 SAF 访问 Android/data 目录，请改用上方「Shizuku」「内置无线 ADB」或「Root」",
-                        onSelect = {},
+                        onSelect = {
+                            if (!pinnedSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectAccessMode(pinnedMode)
+                            }
+                        },
                         actionLabel = "选择 sound 目录",
                         onAction = onRequestSaf
                     )
@@ -440,7 +465,7 @@ fun SettingsScreen(
                                     .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (selectedMode != AccessMode.SHIZUKU) {
+                                if (pinnedMode != AccessMode.SHIZUKU) {
                                     ProviderStatusCard(
                                         title = "Shizuku（推荐）",
                                         status = shizukuStatus,
@@ -454,7 +479,7 @@ fun SettingsScreen(
                                         onAction = onRequestShizuku
                                     )
                                 }
-                                if (selectedMode != AccessMode.WIRELESS_ADB) {
+                                if (pinnedMode != AccessMode.WIRELESS_ADB) {
                                     WirelessAdbProviderCard(
                                         status = storageOverview.statuses[AccessMode.WIRELESS_ADB],
                                         isSelected = false,
@@ -472,7 +497,7 @@ fun SettingsScreen(
                                         onOpenDeveloperOptions = onOpenDeveloperOptions
                                     )
                                 }
-                                if (selectedMode != AccessMode.ROOT) {
+                                if (pinnedMode != AccessMode.ROOT) {
                                     ProviderStatusCard(
                                         title = "Root 权限 (libsu)",
                                         status = storageOverview.statuses[AccessMode.ROOT],
@@ -485,7 +510,7 @@ fun SettingsScreen(
                                         onAction = onRequestRoot
                                     )
                                 }
-                                if (selectedMode != AccessMode.SAF) {
+                                if (pinnedMode != AccessMode.SAF) {
                                     if (safLocked) {
                                         Row(
                                             modifier = Modifier

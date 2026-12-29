@@ -183,6 +183,12 @@ fun SettingsScreen(
     var showPathEditor by remember { mutableStateOf(false) }
     var showManualAdbSheet by remember { mutableStateOf(false) }
     var confirmClearBackup by remember { mutableStateOf(false) }
+    var showOtherEngines by remember { mutableStateOf(false) }
+    LaunchedEffect(storageOverview.selectedMode, storageOverview.isReady) {
+        if (storageOverview.isReady) {
+            showOtherEngines = false
+        }
+    }
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     LaunchedEffect(listState, topBarCollapsePx) {
@@ -230,6 +236,57 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(WtmSpacing.lg)
     ) {
+        // 0. Update available light banner
+        if (updateState.availableRelease != null) {
+            item(key = "settings_update_banner") {
+                val rel = updateState.availableRelease
+                GlassCard(
+                    containerColor = WtmColors.TechYellow.copy(alpha = if (WtmColors.IsLight) 0.12f else 0.14f),
+                    borderColor = WtmColors.TechYellow.copy(alpha = 0.50f),
+                    shape = ObsidianShapes.CardMedium
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.CardMedium)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenAbout()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = WtmColors.TechYellow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "发现新版本 v${rel.versionName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "去更新",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TechYellow
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "查看更新",
+                            tint = WtmColors.TechYellow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // 1. Permission Engine (explicit inline selection on each card, no auto-fallback)
         item {
             SectionHeader(
@@ -268,85 +325,208 @@ fun SettingsScreen(
         item {
             val selectedMode = storageOverview.selectedMode
             val shizukuStatus = storageOverview.statuses[AccessMode.SHIZUKU]
+            val safLocked = remember { SafStorageProvider.isRestrictedByOs() }
+            val otherEngineSummary = remember(selectedMode, safLocked) {
+                buildList {
+                    if (selectedMode != AccessMode.SHIZUKU) add("Shizuku")
+                    if (selectedMode != AccessMode.WIRELESS_ADB) add("内置无线 ADB")
+                    if (selectedMode != AccessMode.ROOT) add("Root")
+                    if (selectedMode != AccessMode.SAF && !safLocked) add("SAF")
+                }.joinToString(" / ")
+            }
+            val arrowRotation by animateFloatAsState(
+                targetValue = if (showOtherEngines) 180f else 0f,
+                animationSpec = tween(durationMillis = 180),
+                label = "other_engines_arrow"
+            )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ProviderStatusCard(
-                    modifier = if (selectedMode == AccessMode.SHIZUKU) {
-                        Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD)
-                    } else {
-                        Modifier
-                    },
-                    title = "Shizuku（推荐）",
-                    status = shizukuStatus,
-                    isSelected = selectedMode == AccessMode.SHIZUKU,
-                    hint = if (selectedMode == AccessMode.SHIZUKU && shizukuStatus?.isReady != true) {
-                        "请先在 Shizuku 内启动服务；若授权列表未刷新，点下方申请按钮后重启 Shizuku 重试。"
-                    } else null,
-                    onSelect = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectAccessMode(AccessMode.SHIZUKU)
-                    },
-                    actionLabel = "申请 Shizuku 授权",
-                    onAction = onRequestShizuku
-                )
-                WirelessAdbProviderCard(
-                    modifier = if (selectedMode == AccessMode.WIRELESS_ADB) {
-                        Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD)
-                    } else {
-                        Modifier
-                    },
-                    status = storageOverview.statuses[AccessMode.WIRELESS_ADB],
-                    isSelected = selectedMode == AccessMode.WIRELESS_ADB,
-                    isPairedOnce = config.adbPairedOnce,
-                    pairingState = adbPairingState,
-                    onSelect = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectAccessMode(AccessMode.WIRELESS_ADB)
-                    },
-                    onStartNotificationPairing = onStartAdbNotificationPairing,
-                    onStopNotificationPairing = onStopAdbNotificationPairing,
-                    onActivateAuto = { onActivateAdbDaemon(null, null) },
-                    onOpenManualSheet = { showManualAdbSheet = true },
-                    onStopDaemon = onStopAdbDaemon,
-                    onOpenDeveloperOptions = onOpenDeveloperOptions
-                )
-                ProviderStatusCard(
-                    modifier = if (selectedMode == AccessMode.ROOT) {
-                        Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD)
-                    } else {
-                        Modifier
-                    },
-                    title = "Root 权限 (libsu)",
-                    status = storageOverview.statuses[AccessMode.ROOT],
-                    isSelected = selectedMode == AccessMode.ROOT,
-                    onSelect = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectAccessMode(AccessMode.ROOT)
-                    },
-                    actionLabel = "申请 / 检测 Root",
-                    onAction = onRequestRoot
-                )
-                val safLocked = remember { SafStorageProvider.isRestrictedByOs() }
-                ProviderStatusCard(
-                    modifier = if (selectedMode == AccessMode.SAF) {
-                        Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD)
-                    } else {
-                        Modifier
-                    },
-                    title = "SAF 系统目录授权",
-                    status = storageOverview.statuses[AccessMode.SAF],
-                    isSelected = selectedMode == AccessMode.SAF,
-                    locked = safLocked,
-                    lockedBadge = "Android 13+ 已锁定",
-                    lockedMessage = "当前为 Android ${Build.VERSION.RELEASE}（13+），系统已禁止 SAF 访问 Android/data 目录，请改用上方「Shizuku」「内置无线 ADB」或「Root」",
-                    onSelect = {
-                        if (!safLocked) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectAccessMode(AccessMode.SAF)
+                // Active selected engine card pinned at top
+                when (selectedMode) {
+                    AccessMode.SHIZUKU -> ProviderStatusCard(
+                        modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
+                        title = "Shizuku（推荐）",
+                        status = shizukuStatus,
+                        isSelected = true,
+                        hint = if (shizukuStatus?.isReady != true) {
+                            "请先在 Shizuku 内启动服务；若授权列表未刷新，点下方申请按钮后重启 Shizuku 重试。"
+                        } else null,
+                        onSelect = {},
+                        actionLabel = "申请 Shizuku 授权",
+                        onAction = onRequestShizuku
+                    )
+                    AccessMode.WIRELESS_ADB -> WirelessAdbProviderCard(
+                        modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
+                        status = storageOverview.statuses[AccessMode.WIRELESS_ADB],
+                        isSelected = true,
+                        isPairedOnce = config.adbPairedOnce,
+                        pairingState = adbPairingState,
+                        onSelect = {},
+                        onStartNotificationPairing = onStartAdbNotificationPairing,
+                        onStopNotificationPairing = onStopAdbNotificationPairing,
+                        onActivateAuto = { onActivateAdbDaemon(null, null) },
+                        onOpenManualSheet = { showManualAdbSheet = true },
+                        onStopDaemon = onStopAdbDaemon,
+                        onOpenDeveloperOptions = onOpenDeveloperOptions
+                    )
+                    AccessMode.ROOT -> ProviderStatusCard(
+                        modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
+                        title = "Root 权限 (libsu)",
+                        status = storageOverview.statuses[AccessMode.ROOT],
+                        isSelected = true,
+                        onSelect = {},
+                        actionLabel = "申请 / 检测 Root",
+                        onAction = onRequestRoot
+                    )
+                    AccessMode.SAF -> ProviderStatusCard(
+                        modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
+                        title = "SAF 系统目录授权",
+                        status = storageOverview.statuses[AccessMode.SAF],
+                        isSelected = true,
+                        locked = safLocked,
+                        lockedBadge = "Android 13+ 已锁定",
+                        lockedMessage = "当前为 Android ${Build.VERSION.RELEASE}（13+），系统已禁止 SAF 访问 Android/data 目录，请改用上方「Shizuku」「内置无线 ADB」或「Root」",
+                        onSelect = {},
+                        actionLabel = "选择 sound 目录",
+                        onAction = onRequestSaf
+                    )
+                }
+
+                // Collapsed switcher for other permission engines
+                GlassCard(
+                    containerColor = WtmColors.SurfaceElevated,
+                    shape = ObsidianShapes.CardMedium
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(ObsidianShapes.CardMedium)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showOtherEngines = !showOtherEngines
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "切换其他权限引擎",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = WtmColors.TextPrimary
+                                )
+                                if (otherEngineSummary.isNotEmpty()) {
+                                    Text(
+                                        text = otherEngineSummary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = if (showOtherEngines) "收起" else "展开",
+                                tint = WtmColors.TextSecondary,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer { rotationZ = arrowRotation }
+                            )
                         }
-                    },
-                    actionLabel = "选择 sound 目录",
-                    onAction = onRequestSaf
-                )
+                        AnimatedVisibility(visible = showOtherEngines) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (selectedMode != AccessMode.SHIZUKU) {
+                                    ProviderStatusCard(
+                                        title = "Shizuku（推荐）",
+                                        status = shizukuStatus,
+                                        isSelected = false,
+                                        hint = null,
+                                        onSelect = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectAccessMode(AccessMode.SHIZUKU)
+                                        },
+                                        actionLabel = "申请 Shizuku 授权",
+                                        onAction = onRequestShizuku
+                                    )
+                                }
+                                if (selectedMode != AccessMode.WIRELESS_ADB) {
+                                    WirelessAdbProviderCard(
+                                        status = storageOverview.statuses[AccessMode.WIRELESS_ADB],
+                                        isSelected = false,
+                                        isPairedOnce = config.adbPairedOnce,
+                                        pairingState = adbPairingState,
+                                        onSelect = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectAccessMode(AccessMode.WIRELESS_ADB)
+                                        },
+                                        onStartNotificationPairing = onStartAdbNotificationPairing,
+                                        onStopNotificationPairing = onStopAdbNotificationPairing,
+                                        onActivateAuto = { onActivateAdbDaemon(null, null) },
+                                        onOpenManualSheet = { showManualAdbSheet = true },
+                                        onStopDaemon = onStopAdbDaemon,
+                                        onOpenDeveloperOptions = onOpenDeveloperOptions
+                                    )
+                                }
+                                if (selectedMode != AccessMode.ROOT) {
+                                    ProviderStatusCard(
+                                        title = "Root 权限 (libsu)",
+                                        status = storageOverview.statuses[AccessMode.ROOT],
+                                        isSelected = false,
+                                        onSelect = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectAccessMode(AccessMode.ROOT)
+                                        },
+                                        actionLabel = "申请 / 检测 Root",
+                                        onAction = onRequestRoot
+                                    )
+                                }
+                                if (selectedMode != AccessMode.SAF) {
+                                    if (safLocked) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(ObsidianShapes.ButtonCompact)
+                                                .background(WtmColors.SurfaceDark.copy(alpha = 0.6f))
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = null,
+                                                tint = WtmColors.TextMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "SAF 系统目录授权（Android 13+ 已锁定）",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = WtmColors.TextMuted
+                                            )
+                                        }
+                                    } else {
+                                        ProviderStatusCard(
+                                            title = "SAF 系统目录授权",
+                                            status = storageOverview.statuses[AccessMode.SAF],
+                                            isSelected = false,
+                                            locked = false,
+                                            onSelect = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectAccessMode(AccessMode.SAF)
+                                            },
+                                            actionLabel = "选择 sound 目录",
+                                            onAction = onRequestSaf
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -400,12 +580,14 @@ fun SettingsScreen(
                         checked = config.enableFloatingOverlay,
                         onCheckedChange = onToggleFloatingOverlay
                     )
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
                     SettingsSwitchRow(
                         title = "启动游戏前自动保持原版语音",
                         subtitle = "防止开屏完整性检测触发重新下载原版资源",
                         checked = config.autoRestoreBeforeLaunch,
                         onCheckedChange = onToggleAutoRestoreBeforeLaunch
                     )
+                    HorizontalDivider(color = WtmColors.BorderSubtle)
                     SettingsSwitchRow(
                         title = "退出游戏后自动还原原版语音",
                         subtitle = "后台监测游戏关闭后自动还原，下次启动秒过校验",
@@ -426,7 +608,7 @@ fun SettingsScreen(
         }
 
         item {
-            GlassCard(containerColor = WtmColors.SurfaceGlassElevated) {
+            GlassCard(containerColor = WtmColors.SurfaceElevated) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -696,20 +878,35 @@ fun SettingsScreen(
 
                     SettingsSwitchRow(
                         title = "替换前自动备份原版文件",
-                        subtitle = "当前备份库：${backupManifest.entries.size} 个文件 (${formatFileSize(backupManifest.totalBackupSize)})",
+                        subtitle = if (backupManifest.entries.isEmpty()) {
+                            "当前备份库：0 个文件"
+                        } else {
+                            "替换时自动保留原版副本，随时一键还原"
+                        },
                         checked = config.autoBackupBeforeApply,
                         onCheckedChange = onToggleAutoBackup
                     )
 
                     if (backupManifest.entries.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = { confirmClearBackup = true },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WtmColors.AlertCrimson),
-                            shape = ObsidianShapes.ButtonCompact
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(WtmSpacing.sm))
-                            Text("清空原版备份库", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "已备份 ${backupManifest.entries.size} 个原版文件（${formatFileSize(backupManifest.totalBackupSize)}）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WtmColors.TextSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { confirmClearBackup = true },
+                                colors = ButtonDefaults.textButtonColors(contentColor = WtmColors.AlertCrimson),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text("清空", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }

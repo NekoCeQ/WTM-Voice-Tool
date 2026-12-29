@@ -462,7 +462,14 @@ jobs:
           path: |
             dist/*.apk
             dist/SHA256SUMS.txt
-            app/build/outputs/mapping/**/mapping.txt
+          retention-days: 30
+
+      - name: Upload ProGuard Mapping Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WTMVoiceTool-v${{ env.APP_VERSION }}-build-${{ github.run_number }}-mappings
+          path: app/build/outputs/mapping/**/mapping.txt
+          if-no-files-found: ignore
           retention-days: 30
 
       - name: Publish GitHub Release with Changelog & SHA-256

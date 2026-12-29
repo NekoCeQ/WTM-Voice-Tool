@@ -11,9 +11,11 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -66,6 +68,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
@@ -217,10 +220,13 @@ fun PacksScreen(
     var corruptedLaunchGuardPack by remember { mutableStateOf<Pair<List<VoicePack>, Boolean>?>(null) }
     var confirmDismissHeroFlowTip by remember { mutableStateOf(false) }
     var packCategoryFilter by remember { mutableStateOf(0) } // 0=全部 1=车组语音 2=音效包
+    var packSearchQuery by remember { mutableStateOf("") }
+    var showPackSearch by remember { mutableStateOf(false) }
     var integrityBannerDismissedSession by remember { mutableStateOf(false) }
 
-    val filteredPacks = remember(packs, packCategoryFilter) {
-        if (packs.size < 4) {
+    val filteredPacks = remember(packs, packCategoryFilter, packSearchQuery) {
+        val trimmedQuery = packSearchQuery.trim()
+        val categoryFiltered = if (packs.size < 4) {
             packs
         } else {
             packs.filter { pack ->
@@ -230,6 +236,14 @@ fun PacksScreen(
                     2 -> isCannonOnly
                     else -> true
                 }
+            }
+        }
+        if (trimmedQuery.isEmpty()) {
+            categoryFiltered
+        } else {
+            categoryFiltered.filter { pack ->
+                pack.name.contains(trimmedQuery, ignoreCase = true) ||
+                    pack.description.contains(trimmedQuery, ignoreCase = true)
             }
         }
     }
@@ -595,37 +609,107 @@ fun PacksScreen(
         } else {
             if (packs.size >= 4) {
                 item(contentType = "filter_chips") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .consumeHorizontalOverscroll()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = packCategoryFilter == 0,
-                            onClick = { packCategoryFilter = 0; onExpandTopBar() },
-                            shape = ObsidianShapes.Pill,
-                            colors = wtmFilterChipColors(inSheetOrCard = false),
-                            border = wtmFilterChipBorder(selected = packCategoryFilter == 0),
-                            label = { Text("全部 (${packs.size})", fontSize = 11.5.sp) }
-                        )
-                        FilterChip(
-                            selected = packCategoryFilter == 1,
-                            onClick = { packCategoryFilter = 1; onExpandTopBar() },
-                            shape = ObsidianShapes.Pill,
-                            colors = wtmFilterChipColors(inSheetOrCard = false),
-                            border = wtmFilterChipBorder(selected = packCategoryFilter == 1),
-                            label = { Text("车组语音 (${packs.size - cannonOnlyCount})", fontSize = 11.5.sp) }
-                        )
-                        FilterChip(
-                            selected = packCategoryFilter == 2,
-                            onClick = { packCategoryFilter = 2; onExpandTopBar() },
-                            shape = ObsidianShapes.Pill,
-                            colors = wtmFilterChipColors(inSheetOrCard = false),
-                            border = wtmFilterChipBorder(selected = packCategoryFilter == 2),
-                            label = { Text("音效包 ($cannonOnlyCount)", fontSize = 11.5.sp) }
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .consumeHorizontalOverscroll()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = packCategoryFilter == 0,
+                                    onClick = { packCategoryFilter = 0; onExpandTopBar() },
+                                    shape = ObsidianShapes.Pill,
+                                    colors = wtmFilterChipColors(inSheetOrCard = false),
+                                    border = wtmFilterChipBorder(selected = packCategoryFilter == 0),
+                                    label = { Text("全部 (${packs.size})", fontSize = 11.5.sp) }
+                                )
+                                FilterChip(
+                                    selected = packCategoryFilter == 1,
+                                    onClick = { packCategoryFilter = 1; onExpandTopBar() },
+                                    shape = ObsidianShapes.Pill,
+                                    colors = wtmFilterChipColors(inSheetOrCard = false),
+                                    border = wtmFilterChipBorder(selected = packCategoryFilter == 1),
+                                    label = { Text("车组语音 (${packs.size - cannonOnlyCount})", fontSize = 11.5.sp) }
+                                )
+                                FilterChip(
+                                    selected = packCategoryFilter == 2,
+                                    onClick = { packCategoryFilter = 2; onExpandTopBar() },
+                                    shape = ObsidianShapes.Pill,
+                                    colors = wtmFilterChipColors(inSheetOrCard = false),
+                                    border = wtmFilterChipBorder(selected = packCategoryFilter == 2),
+                                    label = { Text("音效包 ($cannonOnlyCount)", fontSize = 11.5.sp) }
+                                )
+                            }
+                            if (packs.size >= 6) {
+                                val searchActive = showPackSearch || packSearchQuery.isNotBlank()
+                                IconButton(
+                                    onClick = {
+                                        if (showPackSearch) {
+                                            showPackSearch = false
+                                            packSearchQuery = ""
+                                        } else {
+                                            showPackSearch = true
+                                        }
+                                        onExpandTopBar()
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = if (showPackSearch) "收起搜索" else "搜索语音包",
+                                        tint = if (searchActive) WtmColors.TechYellow else WtmColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (packs.size >= 6) {
+                            AnimatedVisibility(
+                                visible = showPackSearch,
+                                enter = expandVertically(animationSpec = tween(180)) + fadeIn(animationSpec = tween(160)),
+                                exit = shrinkVertically(animationSpec = tween(160)) + fadeOut(animationSpec = tween(140))
+                            ) {
+                                OutlinedTextField(
+                                    value = packSearchQuery,
+                                    onValueChange = { packSearchQuery = it },
+                                    placeholder = { Text("搜索语音包名称或备注", fontSize = 13.sp) },
+                                    singleLine = true,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = WtmColors.TextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (packSearchQuery.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { packSearchQuery = "" },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "清空搜索词",
+                                                    tint = WtmColors.TextSecondary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    shape = ObsidianShapes.InputField,
+                                    colors = wtmOutlinedTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -634,7 +718,11 @@ fun PacksScreen(
                 item(contentType = "empty_state") {
                     GlassCard {
                         Text(
-                            text = "当前分类下暂无语音包，可切换「全部」查看。",
+                            text = if (packSearchQuery.isNotBlank()) {
+                                "未找到匹配的语音包，可清空搜索词或切换分类查看。"
+                            } else {
+                                "当前分类下暂无语音包，可切换「全部」查看。"
+                            },
                             modifier = Modifier.padding(18.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary
@@ -1461,12 +1549,11 @@ private fun LauncherHeroCard(
                 )
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Top telemetry strip (permission status already shown in top-right app bar)
-                val showTopPills = isActiveNow ||
-                    storageOverview.isReady ||
+                val showTopPills = (!isActiveNow && storageOverview.isReady) ||
                     backupManifest.entries.isNotEmpty() ||
                     selectedNeedsReAdapt
                 if (showTopPills) {
@@ -1478,12 +1565,7 @@ private fun LauncherHeroCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isActiveNow) {
-                            StatusPill(
-                                text = "已替换生效",
-                                color = WtmColors.SignalGreen
-                            )
-                        } else if (storageOverview.isReady) {
+                        if (!isActiveNow && storageOverview.isReady) {
                             StatusPill(
                                 text = "当前为原版语音",
                                 color = WtmColors.TextMuted
@@ -1517,7 +1599,7 @@ private fun LauncherHeroCard(
                             .fillMaxWidth()
                             .clip(ObsidianShapes.CardMedium)
                             .background(WtmColors.SignalGreen.copy(alpha = if (WtmColors.IsLight) 0.11f else 0.15f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -1599,8 +1681,8 @@ private fun LauncherHeroCard(
                         )
                         Text(
                             text = primaryPack?.name ?: "尚未导入任何语音包",
-                            fontSize = 26.sp,
-                            lineHeight = 32.sp,
+                            fontSize = 22.sp,
+                            lineHeight = 28.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = WtmColors.TextPrimary,
                             maxLines = 1,
@@ -1841,6 +1923,7 @@ private fun HeroStackedSlotRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SelectableVoicePackRow(
     pack: VoicePack,
@@ -1851,6 +1934,7 @@ private fun SelectableVoicePackRow(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     val languageBadge = remember(pack.id, pack.files) {
         PcVoicePackAdapter.formatPackLanguagesBadge(pack.files.map { it.relativePath })
     }
@@ -1895,8 +1979,16 @@ private fun SelectableVoicePackRow(
 
     GlassCard(
         borderColor = animatedBorderColor,
-        borderWidth = if (isSelected) 2.5.dp else 1.dp,
-        containerColor = if (isSelected) WtmColors.SurfaceElevated else WtmColors.SurfaceDark,
+        borderWidth = if (isSelected) 1.75.dp else 1.dp,
+        containerColor = if (isSelected) {
+            androidx.compose.ui.graphics.lerp(
+                WtmColors.SurfaceElevated,
+                selectedAccent,
+                if (WtmColors.IsLight) 0.05f else 0.07f
+            )
+        } else {
+            WtmColors.SurfaceDark
+        },
         shape = ObsidianShapes.CardMedium,
         modifier = modifier
             .graphicsLayer {
@@ -1905,10 +1997,14 @@ private fun SelectableVoicePackRow(
                 scaleY = s
             }
             .clip(ObsidianShapes.CardMedium)
-            .clickable(
+            .combinedClickable(
                 interactionSource = rowInteraction,
                 indication = null,
-                onClick = onSelect
+                onClick = onSelect,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onMoreClick()
+                }
             )
     ) {
         Row(

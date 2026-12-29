@@ -1367,9 +1367,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setWtLiveQuery(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isNotEmpty()) {
+            configStore.update { cfg ->
+                val updated = buildList {
+                    add(trimmed)
+                    cfg.wtLiveSearchHistory.forEach { old ->
+                        if (!old.equals(trimmed, ignoreCase = true) && size < 6) {
+                            add(old)
+                        }
+                    }
+                }
+                cfg.copy(wtLiveSearchHistory = updated)
+            }
+        }
         _wtLiveState.update { it.copy(query = query) }
         if (configStore.current.wtLiveDisclaimerAccepted) {
             refreshWtLiveFeed()
+        }
+    }
+
+    fun removeWtLiveSearchHistory(term: String) {
+        configStore.update { cfg ->
+            cfg.copy(wtLiveSearchHistory = cfg.wtLiveSearchHistory.filterNot { it == term })
+        }
+    }
+
+    fun clearWtLiveSearchHistory() {
+        configStore.update { cfg ->
+            cfg.copy(wtLiveSearchHistory = emptyList())
+        }
+    }
+
+    fun setWtLiveAlsoSaveToDownloads(enabled: Boolean) {
+        configStore.update { cfg ->
+            cfg.copy(wtLiveAlsoSaveToDownloads = enabled)
         }
     }
 
@@ -1585,6 +1617,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                var alsoSavedToDownloads = false
+                if (!saveOnly && configStore.current.wtLiveAlsoSaveToDownloads && lowerName.endsWith(".zip")) {
+                    val exportRes = com.wtmt.voicechanger.util.DownloadExportHelper.saveFileToPublicDownloads(
+                        context = app,
+                        sourceFile = downloadedFile,
+                        displayName = safeName
+                    )
+                    exportRes.onSuccess { savedPath ->
+                        alsoSavedToDownloads = true
+                        AppLogger.i("WtLive", "auto-save to downloads ok: id=${item.id}, path=$savedPath")
+                    }.onFailure { e ->
+                        AppLogger.w("WtLive", "auto-save to downloads failed (non-blocking): id=${item.id}, err=${e.message}")
+                    }
+                }
+
                 val token = tryAcquireExclusiveTask(notifyOnReject = false)
                 if (token == null) {
                     runCatching { downloadedFile.delete() }
@@ -1607,7 +1654,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 "WtLive",
                                 "download+adapt ok: id=${item.id}, banks=${session.items.size}, author=${item.authorName}"
                             )
-                            toast("已导入 PC 适配：识别到 ${session.items.size} 个 .bank 文件")
+                            val savedSuffix = if (alsoSavedToDownloads) "，并已保存到下载目录" else ""
+                            toast("已导入 PC 适配：识别到 ${session.items.size} 个 .bank 文件$savedSuffix")
                         } else {
                             pcAdapter.disposeSession(session)
                         }

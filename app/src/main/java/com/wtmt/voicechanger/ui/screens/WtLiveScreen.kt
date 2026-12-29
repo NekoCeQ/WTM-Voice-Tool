@@ -1,5 +1,8 @@
 package com.wtmt.voicechanger.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,8 +20,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,6 +39,7 @@ import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -41,7 +47,9 @@ import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -53,6 +61,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -60,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -79,6 +89,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.wtmt.voicechanger.network.WtLiveCategory
 import com.wtmt.voicechanger.network.WtLiveImageLoader
 import com.wtmt.voicechanger.network.WtLiveSoundItem
@@ -98,11 +110,13 @@ import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WtLiveScreen(
     state: WtLiveUiState,
@@ -117,12 +131,18 @@ fun WtLiveScreen(
     onSaveToDownloads: (WtLiveSoundItem) -> Unit,
     onCancelDownload: () -> Unit,
     onOpenPost: (String) -> Unit,
+    searchHistory: List<String> = emptyList(),
+    alsoSaveToDownloads: Boolean = false,
+    onToggleAlsoSaveToDownloads: (Boolean) -> Unit = {},
+    onRemoveSearchHistory: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
     topContentPadding: Dp = 0.dp,
     isPageActive: Boolean = true,
     topBarCollapsePx: Float = 0f,
     onTopScrollOffsetChanged: (Float) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
@@ -148,6 +168,24 @@ fun WtLiveScreen(
     val filteredItems = remember(state.items, state.selectedCategory) {
         val cat = state.selectedCategory
         if (cat == null) state.items else state.items.filter { cat in it.categories }
+    }
+
+    val categoryCounts = remember(state.items) {
+        WtLiveCategory.entries.associateWith { category ->
+            state.items.count { category in it.categories }
+        }
+    }
+
+    val visiblePostIds by remember(listState) {
+        derivedStateOf {
+            listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { it.key as? Long }
+                .toSet()
+        }
+    }
+
+    val showBackToTop by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex >= 4 }
     }
 
     val shouldLoadMore by remember {
@@ -214,316 +252,258 @@ fun WtLiveScreen(
         return
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = topContentPadding + 8.dp,
-            bottom = 28.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item(key = "wtlive_controls") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = searchInput,
-                        onValueChange = { searchInput = it },
-                        placeholder = {
-                            Text(
-                                text = "输入标签关键词，如 anime tank",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Search, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            if (searchInput.isNotEmpty()) {
-                                IconButton(
-                                    onClick = {
-                                        searchInput = ""
-                                        focusManager.clearFocus()
-                                        onSubmitQuery("")
-                                    }
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清空搜索")
+    Box(modifier = Modifier.fillMaxSize()) {
+        PullToRefreshBox(
+            isRefreshing = state.isLoading,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = topContentPadding + 8.dp,
+                    bottom = 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "wtlive_controls") {
+                    WtLiveFilterControls(
+                        state = state,
+                        searchInput = searchInput,
+                        searchHistory = searchHistory,
+                        categoryCounts = categoryCounts,
+                        onSearchInputChange = { searchInput = it },
+                        onRefresh = onRefresh,
+                        onSubmitQuery = onSubmitQuery,
+                        onSelectSort = onSelectSort,
+                        onSelectCategory = onSelectCategory,
+                        onRemoveSearchHistory = onRemoveSearchHistory,
+                        onClearSearchHistory = onClearSearchHistory
+                    )
+                }
+
+                if (state.error != null && state.items.isNotEmpty() && !state.isLoading) {
+                    item(key = "wtlive_refresh_error") {
+                        GlassCard(shape = ObsidianShapes.CardMedium) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = WtmColors.WarningAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "列表刷新失败，当前显示上次内容：${state.error}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WtmColors.TextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onRefresh) {
+                                    Text("重试", fontSize = 12.sp)
                                 }
                             }
-                        },
-                        singleLine = true,
-                        shape = ObsidianShapes.InputField,
-                        colors = wtmOutlinedTextFieldColors(),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                focusManager.clearFocus()
-                                onSubmitQuery(searchInput)
+                        }
+                    }
+                }
+
+                if (state.isLoading && state.items.isEmpty()) {
+                    item(key = "wtlive_loading") {
+                        GlassCard(shape = ObsidianShapes.CardMedium) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = WtmColors.TechYellow
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = "正在加载 WT Live 音效列表...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = WtmColors.TextSecondary
+                                )
                             }
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = {
-                            focusManager.clearFocus()
-                            if (searchInput != state.query) onSubmitQuery(searchInput) else onRefresh()
-                        },
-                        enabled = !state.isLoading
-                    ) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = "刷新列表",
-                            tint = WtmColors.TextPrimary
-                        )
+                        }
                     }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .consumeHorizontalOverscroll()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    QUICK_TAGS.forEach { tag ->
-                        FilterChip(
-                            selected = state.query.trim().equals(tag, ignoreCase = true),
-                            onClick = {
-                                focusManager.clearFocus()
-                                searchInput = tag
-                                onSubmitQuery(tag)
+                } else if (state.error != null && state.items.isEmpty()) {
+                    item(key = "wtlive_error") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EmptyStateCard(
+                                icon = Icons.Rounded.Warning,
+                                title = "加载社区列表失败",
+                                subtitle = state.error,
+                                iconTint = WtmColors.WarningAmber,
+                                actionLabel = "重试加载",
+                                actionIcon = Icons.Rounded.Refresh,
+                                primaryAction = true,
+                                onActionClick = onRefresh
+                            )
+                            OutlinedButton(
+                                onClick = { onOpenPost("https://live.warthunder.com/feed/sounds/") },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = ObsidianShapes.ButtonPrimary
+                            ) {
+                                Icon(
+                                    Icons.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("浏览器打开 WT Live", maxLines = 1)
+                            }
+                        }
+                    }
+                } else if (filteredItems.isEmpty() && state.hasLoadedOnce && !state.isLoading) {
+                    val selectedCategory = state.selectedCategory
+                    val canContinueInCategory = selectedCategory != null && state.hasMore
+                    item(key = "wtlive_empty") {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Search,
+                            title = if (selectedCategory != null) {
+                                "当前已加载 ${state.items.size} 条中暂无「${selectedCategory.label}」"
+                            } else {
+                                "未找到匹配的音效资源"
                             },
-                            label = { Text(tag) },
-                            colors = wtmFilterChipColors(),
-                            border = wtmFilterChipBorder(state.query.trim().equals(tag, ignoreCase = true))
+                            subtitle = when {
+                                canContinueInCategory -> "可继续加载下一页，或切换回「全部」查看已加载结果。"
+                                selectedCategory != null -> "可以切换回「全部」查看已加载结果，或更换关键词重新搜索。"
+                                else -> "请尝试更换英文标签关键词，或清空搜索查看全部。"
+                            },
+                            actionLabel = when {
+                                canContinueInCategory -> "继续加载下一页"
+                                selectedCategory != null -> "切换回全部"
+                                else -> "重置筛选"
+                            },
+                            primaryAction = canContinueInCategory,
+                            onActionClick = {
+                                if (canContinueInCategory) {
+                                    onLoadMore()
+                                } else if (selectedCategory != null) {
+                                    onSelectCategory(null)
+                                } else {
+                                    searchInput = ""
+                                    onSelectCategory(null)
+                                    onSubmitQuery("")
+                                }
+                            }
                         )
                     }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .consumeHorizontalOverscroll()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    WtLiveSort.entries.forEach { sort ->
-                        FilterChip(
-                            selected = state.sort == sort,
-                            onClick = { onSelectSort(sort) },
-                            label = { Text(sort.label) },
-                            colors = wtmFilterChipColors(),
-                            border = wtmFilterChipBorder(state.sort == sort)
+                } else {
+                    items(
+                        items = filteredItems,
+                        key = { it.id },
+                        contentType = { "wtlive_sound_card" }
+                    ) { item ->
+                        WtLiveSoundCard(
+                            item = item,
+                            isDownloading = state.downloadingItemId == item.id,
+                            anyDownloading = state.downloadingItemId != null,
+                            downloadProgress = state.downloadProgress,
+                            downloadStatusText = state.downloadStatusText,
+                            onOpenDetail = { detailItem = item },
+                            onDownloadAndAdapt = { onDownloadAndAdapt(item) },
+                            onCancelDownload = onCancelDownload,
+                            onCopyLink = {
+                                clipboardManager.setText(AnnotatedString(item.downloadUrl))
+                                Toast.makeText(context, "已复制官方下载直链", Toast.LENGTH_SHORT).show()
+                            },
+                            onOpenPost = { onOpenPost(item.postUrl) }
                         )
                     }
-                }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .consumeHorizontalOverscroll()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = state.selectedCategory == null,
-                        onClick = { onSelectCategory(null) },
-                        label = { Text("全部") },
-                        colors = wtmFilterChipColors(),
-                        border = wtmFilterChipBorder(state.selectedCategory == null)
-                    )
-                    WtLiveCategory.entries.forEach { category ->
-                        val selected = state.selectedCategory == category
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectCategory(if (selected) null else category) },
-                            label = { Text(category.label) },
-                            colors = wtmFilterChipColors(),
-                            border = wtmFilterChipBorder(selected)
-                        )
+                    if (state.isLoadingMore) {
+                        item(key = "wtlive_loading_more") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = WtmColors.TechYellow
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "正在加载更多...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WtmColors.TextSecondary
+                                )
+                            }
+                        }
+                    } else if (state.hasMore) {
+                        item(key = "wtlive_load_more_btn") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                TextButton(onClick = onLoadMore) {
+                                    Text("加载更多")
+                                }
+                            }
+                        }
                     }
                 }
+            }
+        }
 
+        val downloadingId = state.downloadingItemId
+        val showFloatingDownload = downloadingId != null && downloadingId !in visiblePostIds
+        if (showFloatingDownload) {
+            WtLiveFloatingDownloadBar(
+                progress = state.downloadProgress,
+                statusText = state.downloadStatusText,
+                speedBytesPerSec = state.downloadSpeedBytesPerSec,
+                onCancel = onCancelDownload,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showBackToTop,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = if (showFloatingDownload) 96.dp else 16.dp)
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    coroutineScope.launch { listState.animateScrollToItem(0) }
+                },
+                modifier = Modifier.height(34.dp),
+                shape = ObsidianShapes.ButtonPrimary,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "分类按文件名与简介自动推断，仅作快速筛选参考；搜索按空格自动补 # 标签。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = WtmColors.TextSecondary
+                    text = "回到顶部",
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
                 )
-            }
-        }
-
-        if (state.error != null && state.items.isNotEmpty() && !state.isLoading) {
-            item(key = "wtlive_refresh_error") {
-                GlassCard(shape = ObsidianShapes.CardMedium) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = WtmColors.WarningAmber,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "列表刷新失败，当前显示上次内容：${state.error}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WtmColors.TextSecondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = onRefresh) {
-                            Text("重试", fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (state.isLoading && state.items.isEmpty()) {
-            item(key = "wtlive_loading") {
-                GlassCard(shape = ObsidianShapes.CardMedium) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = WtmColors.TechYellow
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "正在加载 WT Live 音效列表...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = WtmColors.TextSecondary
-                        )
-                    }
-                }
-            }
-        } else if (state.error != null && state.items.isEmpty()) {
-            item(key = "wtlive_error") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.Warning,
-                        title = "加载社区列表失败",
-                        subtitle = state.error,
-                        iconTint = WtmColors.WarningAmber,
-                        actionLabel = "重试加载",
-                        actionIcon = Icons.Rounded.Refresh,
-                        primaryAction = true,
-                        onActionClick = onRefresh
-                    )
-                    OutlinedButton(
-                        onClick = { onOpenPost("https://live.warthunder.com/feed/sounds/") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = ObsidianShapes.ButtonPrimary
-                    ) {
-                        Icon(
-                            Icons.Rounded.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("浏览器打开 WT Live", maxLines = 1)
-                    }
-                }
-            }
-        } else if (filteredItems.isEmpty() && state.hasLoadedOnce && !state.isLoading) {
-            item(key = "wtlive_empty") {
-                EmptyStateCard(
-                    icon = Icons.Rounded.Search,
-                    title = if (state.selectedCategory != null && state.items.isNotEmpty()) {
-                        "当前分类暂无已加载条目"
-                    } else {
-                        "未找到匹配的音效资源"
-                    },
-                    subtitle = if (state.selectedCategory != null && state.items.isNotEmpty()) {
-                        "可以切换回「全部」查看全部结果，或点击下方加载更多。"
-                    } else {
-                        "请尝试更换英文标签关键词，或清空搜索查看全部。"
-                    },
-                    actionLabel = if (state.selectedCategory != null && state.hasMore) "加载更多" else "重置筛选",
-                    primaryAction = false,
-                    onActionClick = {
-                        if (state.selectedCategory != null && state.hasMore) {
-                            onLoadMore()
-                        } else {
-                            searchInput = ""
-                            onSelectCategory(null)
-                            onSubmitQuery("")
-                        }
-                    }
-                )
-            }
-        } else {
-            items(
-                items = filteredItems,
-                key = { it.id },
-                contentType = { "wtlive_sound_card" }
-            ) { item ->
-                WtLiveSoundCard(
-                    item = item,
-                    isDownloading = state.downloadingItemId == item.id,
-                    anyDownloading = state.downloadingItemId != null,
-                    downloadProgress = state.downloadProgress,
-                    downloadStatusText = state.downloadStatusText,
-                    onOpenDetail = { detailItem = item },
-                    onDownloadAndAdapt = { onDownloadAndAdapt(item) },
-                    onCancelDownload = onCancelDownload,
-                    onCopyLink = {
-                        clipboardManager.setText(AnnotatedString(item.downloadUrl))
-                        Toast.makeText(context, "已复制官方下载直链", Toast.LENGTH_SHORT).show()
-                    },
-                    onOpenPost = { onOpenPost(item.postUrl) }
-                )
-            }
-
-            if (state.isLoadingMore) {
-                item(key = "wtlive_loading_more") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = WtmColors.TechYellow
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "正在加载更多...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WtmColors.TextSecondary
-                        )
-                    }
-                }
-            } else if (state.hasMore) {
-                item(key = "wtlive_load_more_btn") {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        TextButton(onClick = onLoadMore) {
-                            Text("加载更多")
-                        }
-                    }
-                }
             }
         }
     }
@@ -536,6 +516,8 @@ fun WtLiveScreen(
             anyDownloading = state.downloadingItemId != null,
             downloadProgress = state.downloadProgress,
             downloadStatusText = state.downloadStatusText,
+            alsoSaveToDownloads = alsoSaveToDownloads,
+            onToggleAlsoSaveToDownloads = onToggleAlsoSaveToDownloads,
             onDismiss = { detailItem = null },
             onDownloadAndAdapt = { onDownloadAndAdapt(activeDetail) },
             onSaveToDownloads = { onSaveToDownloads(activeDetail) },
@@ -552,6 +534,286 @@ fun WtLiveScreen(
                 onSubmitQuery(tag)
             }
         )
+    }
+}
+
+@Composable
+private fun WtLiveFilterControls(
+    state: WtLiveUiState,
+    searchInput: String,
+    searchHistory: List<String>,
+    categoryCounts: Map<WtLiveCategory, Int>,
+    onSearchInputChange: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onSubmitQuery: (String) -> Unit,
+    onSelectSort: (WtLiveSort) -> Unit,
+    onSelectCategory: (WtLiveCategory?) -> Unit,
+    onRemoveSearchHistory: (String) -> Unit,
+    onClearSearchHistory: () -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = searchInput,
+                onValueChange = onSearchInputChange,
+                placeholder = {
+                    Text(
+                        text = "输入标签关键词，如 anime tank",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    if (searchInput.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                onSearchInputChange("")
+                                focusManager.clearFocus()
+                                onSubmitQuery("")
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清空搜索")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = ObsidianShapes.InputField,
+                colors = wtmOutlinedTextFieldColors(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        focusManager.clearFocus()
+                        onSubmitQuery(searchInput)
+                    }
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = {
+                    focusManager.clearFocus()
+                    if (searchInput != state.query) onSubmitQuery(searchInput) else onRefresh()
+                },
+                enabled = !state.isLoading
+            ) {
+                Icon(
+                    Icons.Rounded.Refresh,
+                    contentDescription = "刷新列表",
+                    tint = WtmColors.TextPrimary
+                )
+            }
+        }
+
+        if (searchHistory.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "最近搜索",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WtmColors.TextSecondary
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .consumeHorizontalOverscroll()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    searchHistory.forEach { term ->
+                        val selected = state.query.trim().equals(term, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                focusManager.clearFocus()
+                                onSearchInputChange(term)
+                                onSubmitQuery(term)
+                            },
+                            label = {
+                                Text(
+                                    text = term,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "移除 $term",
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clickable { onRemoveSearchHistory(term) }
+                                )
+                            },
+                            colors = wtmFilterChipColors(),
+                            border = wtmFilterChipBorder(selected)
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onClearSearchHistory,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("清空", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .consumeHorizontalOverscroll()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QUICK_TAGS.forEach { tag ->
+                val selected = state.query.trim().equals(tag, ignoreCase = true)
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        focusManager.clearFocus()
+                        onSearchInputChange(tag)
+                        onSubmitQuery(tag)
+                    },
+                    label = { Text(tag) },
+                    colors = wtmFilterChipColors(),
+                    border = wtmFilterChipBorder(selected)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .consumeHorizontalOverscroll()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            WtLiveSort.entries.forEach { sort ->
+                FilterChip(
+                    selected = state.sort == sort,
+                    onClick = { onSelectSort(sort) },
+                    label = { Text(sort.label) },
+                    colors = wtmFilterChipColors(),
+                    border = wtmFilterChipBorder(state.sort == sort)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .consumeHorizontalOverscroll()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = state.selectedCategory == null,
+                onClick = { onSelectCategory(null) },
+                label = {
+                    val total = state.items.size
+                    Text(if (total > 0) "全部 $total" else "全部")
+                },
+                colors = wtmFilterChipColors(),
+                border = wtmFilterChipBorder(state.selectedCategory == null)
+            )
+            WtLiveCategory.entries.forEach { category ->
+                val selected = state.selectedCategory == category
+                val count = categoryCounts[category] ?: 0
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectCategory(if (selected) null else category) },
+                    label = {
+                        Text(if (count > 0) "${category.label} $count" else category.label)
+                    },
+                    colors = wtmFilterChipColors(),
+                    border = wtmFilterChipBorder(selected)
+                )
+            }
+        }
+
+        Text(
+            text = "分类按文件名与简介自动推断，仅作快速筛选参考；搜索按空格自动补 # 标签。",
+            style = MaterialTheme.typography.bodySmall,
+            color = WtmColors.TextSecondary
+        )
+    }
+}
+
+@Composable
+private fun WtLiveFloatingDownloadBar(
+    progress: Float,
+    statusText: String,
+    speedBytesPerSec: Long,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    GlassCard(
+        shape = ObsidianShapes.CardMedium,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val speedText = if (speedBytesPerSec > 0L) {
+                    " · ${formatFileSize(speedBytesPerSec)}/s"
+                } else {
+                    ""
+                }
+                Text(
+                    text = statusText.ifBlank { "正在下载...$speedText" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = WtmColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onCancel,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("取消", color = WtmColors.AlertCrimson, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (progress >= 0f) {
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(ObsidianShapes.Pill),
+                    color = WtmColors.TechYellow,
+                    trackColor = WtmColors.SurfaceHighlight
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(ObsidianShapes.Pill),
+                    color = WtmColors.TechYellow,
+                    trackColor = WtmColors.SurfaceHighlight
+                )
+            }
+        }
     }
 }
 
@@ -747,6 +1009,8 @@ private fun WtLivePostDetailSheet(
     anyDownloading: Boolean,
     downloadProgress: Float,
     downloadStatusText: String,
+    alsoSaveToDownloads: Boolean,
+    onToggleAlsoSaveToDownloads: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onDownloadAndAdapt: () -> Unit,
     onSaveToDownloads: () -> Unit,
@@ -759,6 +1023,7 @@ private fun WtLivePostDetailSheet(
         if (item.imageUrls.isNotEmpty()) item.imageUrls
         else listOfNotNull(item.thumbnailUrl)
     }
+    var fullscreenImageIndex by remember { mutableStateOf<Int?>(null) }
 
     NonDraggableBottomSheetDialog(
         onDismissRequest = onDismiss,
@@ -797,7 +1062,9 @@ private fun WtLivePostDetailSheet(
                             WtLiveRemoteImage(
                                 url = imageUrls[pageIndex],
                                 contentDescription = "${item.fileName} 预览图 ${pageIndex + 1}",
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable { fullscreenImageIndex = pageIndex }
                             )
                         }
                         Box(
@@ -824,6 +1091,7 @@ private fun WtLivePostDetailSheet(
                             .aspectRatio(16f / 9f)
                             .clip(ObsidianShapes.ButtonCompact)
                             .background(WtmColors.SurfaceHighlight)
+                            .clickable { fullscreenImageIndex = 0 }
                     )
                 }
 
@@ -964,6 +1232,25 @@ private fun WtLivePostDetailSheet(
                         }
                     }
                 } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .clickable { onToggleAlsoSaveToDownloads(!alsoSaveToDownloads) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = alsoSaveToDownloads,
+                            onCheckedChange = onToggleAlsoSaveToDownloads
+                        )
+                        Text(
+                            text = "下载并导入时同时保存到下载目录",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
                     Button(
                         onClick = onDownloadAndAdapt,
                         enabled = !anyDownloading,
@@ -1027,13 +1314,77 @@ private fun WtLivePostDetailSheet(
             }
         }
     }
+
+    val previewIdx = fullscreenImageIndex
+    if (previewIdx != null && imageUrls.isNotEmpty()) {
+        val safeIdx = previewIdx.coerceIn(0, imageUrls.lastIndex)
+        Dialog(
+            onDismissRequest = { fullscreenImageIndex = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            val pagerState = rememberPagerState(
+                initialPage = safeIdx,
+                pageCount = { imageUrls.size }
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize()
+                ) { pageIndex ->
+                    WtLiveRemoteImage(
+                        url = imageUrls[pageIndex],
+                        contentDescription = "${item.fileName} 预览图 ${pageIndex + 1}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { fullscreenImageIndex = null }
+                    )
+                }
+                IconButton(
+                    onClick = { fullscreenImageIndex = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭大图预览",
+                        tint = Color.White
+                    )
+                }
+                if (imageUrls.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 20.dp)
+                            .clip(ObsidianShapes.Pill)
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${imageUrls.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun WtLiveRemoteImage(
     url: String,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
 ) {
     val cachedBitmap = remember(url) { WtLiveImageLoader.getCached(url) }
     var imageState by remember(url) {
@@ -1069,7 +1420,7 @@ private fun WtLiveRemoteImage(
             is WtLiveRemoteImageState.Loaded -> Image(
                 bitmap = state.bitmap,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxSize()
             )
             WtLiveRemoteImageState.Failed -> Column(

@@ -552,6 +552,10 @@ class MainActivity : ComponentActivity() {
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
                                 .height(statusBarTop + 14.dp)
+                                .graphicsLayer {
+                                    val safeHeight = topBarHeightPx.coerceAtLeast(1f)
+                                    alpha = (-topBarOffsetPxState.floatValue / safeHeight).coerceIn(0f, 1f)
+                                }
                                 .background(
                                     Brush.verticalGradient(
                                         listOf(
@@ -1112,6 +1116,11 @@ private fun WorkshopTabHost(
                 WorkshopSubTab.WT_LIVE -> WtLiveScreen(
                     state = wtLiveState,
                     disclaimerAccepted = config.wtLiveDisclaimerAccepted,
+                    searchHistory = config.wtLiveSearchHistory,
+                    alsoSaveToDownloads = config.wtLiveAlsoSaveToDownloads,
+                    onToggleAlsoSaveToDownloads = { viewModel.setWtLiveAlsoSaveToDownloads(it) },
+                    onRemoveSearchHistory = { viewModel.removeWtLiveSearchHistory(it) },
+                    onClearSearchHistory = { viewModel.clearWtLiveSearchHistory() },
                     onAcceptDisclaimer = { viewModel.acceptWtLiveDisclaimer() },
                     onRefresh = { viewModel.refreshWtLiveFeed() },
                     onLoadMore = { viewModel.loadMoreWtLiveFeed() },
@@ -1138,8 +1147,16 @@ private fun WorkshopTabHost(
                     translationY = (topBarHeightPx + topBarOffsetProvider())
                         .coerceIn(0f, topBarHeightPx)
                 }
-                .background(workshopBarBackdrop)
         ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        val safeHeight = topBarHeightPx.coerceAtLeast(1f)
+                        alpha = (-topBarOffsetProvider() / safeHeight).coerceIn(0f, 1f)
+                    }
+                    .background(workshopBarBackdrop)
+            )
             ObsidianSegmentedBar(
                 items = WorkshopSubTab.entries,
                 selected = workshopSubTab,

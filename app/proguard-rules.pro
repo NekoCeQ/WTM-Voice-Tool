@@ -42,6 +42,12 @@
 # Suppress benign R8 warnings from Haze
 -dontwarn dev.chrisbanes.haze.**
 
+# Suppress benign R8 warnings from OkHttp / Okio
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn javax.annotation.**
+
 # Keep kotlinx.serialization
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {

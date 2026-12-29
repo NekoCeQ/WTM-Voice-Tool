@@ -237,4 +237,83 @@ class WtLiveClientTest {
         assertTrue(item.categories.contains(WtLiveCategory.RWR))
         assertTrue(item.categories.contains(WtLiveCategory.AIR))
     }
+
+    @Test
+    fun `parseFeedResponse prefers preview for thumbnailUrl and keeps src in imageUrls`() {
+        val sampleJson = """
+            {
+              "status": "ok",
+              "data": {
+                "list": [
+                  {
+                    "id": 20001,
+                    "file": {
+                      "name": "with_preview.zip",
+                      "link": "https://live.warthunder.com/dl/p1/",
+                      "size": 1000
+                    },
+                    "images": [
+                      {
+                        "preview": "https://cdn-live.warthunder.com/p1_preview.jpg",
+                        "src": "https://cdn-live.warthunder.com/p1_src.jpg"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 20002,
+                    "file": {
+                      "name": "src_only.zip",
+                      "link": "https://live.warthunder.com/dl/p2/",
+                      "size": 1000
+                    },
+                    "images": [
+                      {
+                        "src": "https://cdn-live.warthunder.com/p2_src.jpg"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val items = WtLiveClient.parseFeedResponse(sampleJson, page = 0).items
+        assertEquals(2, items.size)
+
+        val withPreview = items[0]
+        assertEquals("https://cdn-live.warthunder.com/p1_preview.jpg", withPreview.thumbnailUrl)
+        assertEquals(listOf("https://cdn-live.warthunder.com/p1_src.jpg"), withPreview.imageUrls)
+
+        val srcOnly = items[1]
+        assertEquals("https://cdn-live.warthunder.com/p2_src.jpg", srcOnly.thumbnailUrl)
+        assertEquals(listOf("https://cdn-live.warthunder.com/p2_src.jpg"), srcOnly.imageUrls)
+    }
+
+    @Test
+    fun `parseProxyConfig and isValidProxyInput validate supported schemes and ports`() {
+        assertNull(WtLiveClient.parseProxyConfig(""))
+        assertNull(WtLiveClient.parseProxyConfig("   "))
+        assertTrue(WtLiveClient.isValidProxyInput(""))
+        assertTrue(WtLiveClient.isValidProxyInput("   "))
+
+        val hostPort = WtLiveClient.parseProxyConfig("127.0.0.1:7890")
+        assertEquals(java.net.Proxy.Type.HTTP, hostPort?.type())
+        assertTrue(WtLiveClient.isValidProxyInput("127.0.0.1:7890"))
+
+        val httpProxy = WtLiveClient.parseProxyConfig("http://127.0.0.1:7890")
+        assertEquals(java.net.Proxy.Type.HTTP, httpProxy?.type())
+        assertTrue(WtLiveClient.isValidProxyInput("http://127.0.0.1:7890"))
+
+        val socks5Proxy = WtLiveClient.parseProxyConfig("socks5://127.0.0.1:7891")
+        assertEquals(java.net.Proxy.Type.SOCKS, socks5Proxy?.type())
+        assertTrue(WtLiveClient.isValidProxyInput("socks5://127.0.0.1:7891"))
+
+        assertNull(WtLiveClient.parseProxyConfig("127.0.0.1:0"))
+        assertNull(WtLiveClient.parseProxyConfig("127.0.0.1:65536"))
+        assertNull(WtLiveClient.parseProxyConfig("ftp://127.0.0.1:21"))
+        assertNull(WtLiveClient.parseProxyConfig("not-a-proxy"))
+        assertFalse(WtLiveClient.isValidProxyInput("127.0.0.1:0"))
+        assertFalse(WtLiveClient.isValidProxyInput("127.0.0.1:70000"))
+        assertFalse(WtLiveClient.isValidProxyInput("invalid"))
+    }
 }

@@ -16,8 +16,8 @@ android {
         applicationId = "com.wtmt.voicechanger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 98
-        versionName = "2.12.5.8"
+        versionCode = 99
+        versionName = "2.12.5.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -144,6 +144,7 @@ dependencies {
     implementation(libs.spake2.java)
     implementation(libs.conscrypt.android)
     implementation(libs.bcpkix)
+    implementation(libs.okhttp)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

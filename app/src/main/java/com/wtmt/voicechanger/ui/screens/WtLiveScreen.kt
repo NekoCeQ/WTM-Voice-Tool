@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,6 +111,7 @@ import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
 import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -135,7 +137,11 @@ fun WtLiveScreen(
     onOpenPost: (String) -> Unit,
     searchHistory: List<String> = emptyList(),
     alsoSaveToDownloads: Boolean = false,
+    noImageMode: Boolean = false,
+    customProxy: String = "",
     onToggleAlsoSaveToDownloads: (Boolean) -> Unit = {},
+    onToggleNoImageMode: (Boolean) -> Unit = {},
+    onSaveCustomProxy: (String) -> Unit = {},
     onRemoveSearchHistory: (String) -> Unit = {},
     onClearSearchHistory: () -> Unit = {},
     topContentPadding: Dp = 0.dp,
@@ -150,6 +156,19 @@ fun WtLiveScreen(
     val context = LocalContext.current
     var searchInput by remember(state.query) { mutableStateOf(state.query) }
     var detailItem by remember { mutableStateOf<WtLiveSoundItem?>(null) }
+    var showProxyDialog by remember { mutableStateOf(false) }
+    var proxyInput by remember(customProxy) { mutableStateOf(customProxy) }
+    var showSlowLoadingHint by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.isLoading, state.items.isEmpty()) {
+        if (state.isLoading && state.items.isEmpty()) {
+            showSlowLoadingHint = false
+            delay(5000L)
+            showSlowLoadingHint = true
+        } else {
+            showSlowLoadingHint = false
+        }
+    }
 
     LaunchedEffect(isPageActive, disclaimerAccepted, state.hasLoadedOnce) {
         if (isPageActive && disclaimerAccepted && !state.hasLoadedOnce && !state.isLoading) {
@@ -288,14 +307,44 @@ fun WtLiveScreen(
                         searchInput = searchInput,
                         searchHistory = searchHistory,
                         categoryCounts = categoryCounts,
+                        noImageMode = noImageMode,
+                        hasCustomProxy = customProxy.isNotBlank(),
                         onSearchInputChange = { searchInput = it },
                         onRefresh = onRefresh,
                         onSubmitQuery = onSubmitQuery,
                         onSelectSort = onSelectSort,
                         onSelectCategory = onSelectCategory,
+                        onToggleNoImageMode = onToggleNoImageMode,
+                        onOpenProxyDialog = {
+                            proxyInput = customProxy
+                            showProxyDialog = true
+                        },
                         onRemoveSearchHistory = onRemoveSearchHistory,
                         onClearSearchHistory = onClearSearchHistory
                     )
+                }
+
+                if (state.isShowingCachedData && state.isLoading && state.items.isNotEmpty()) {
+                    item(key = "wtlive_updating_cache") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.8.dp,
+                                color = WtmColors.TechYellow
+                            )
+                            Text(
+                                text = "正在后台更新最新列表…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WtmColors.TextSecondary
+                            )
+                        }
+                    }
                 }
 
                 if (state.error != null && state.items.isNotEmpty() && !state.isLoading) {
@@ -331,24 +380,54 @@ fun WtLiveScreen(
                 if (state.isLoading && state.items.isEmpty()) {
                     item(key = "wtlive_loading") {
                         GlassCard(shape = ObsidianShapes.CardMedium) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(20.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = WtmColors.TechYellow
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    text = "正在加载 WT Live 音效列表...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = WtmColors.TextSecondary
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = WtmColors.TechYellow
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = if (showSlowLoadingHint) {
+                                            "海外节点响应较慢，正在自动重试…"
+                                        } else {
+                                            "正在加载 WT Live 音效列表..."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = WtmColors.TextSecondary
+                                    )
+                                }
+                                if (showSlowLoadingHint) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onRefresh,
+                                            shape = ObsidianShapes.ButtonPrimary
+                                        ) {
+                                            Text("立即重试", maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                proxyInput = customProxy
+                                                showProxyDialog = true
+                                            },
+                                            shape = ObsidianShapes.ButtonPrimary
+                                        ) {
+                                            Text("配置代理", maxLines = 1)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -423,6 +502,7 @@ fun WtLiveScreen(
                     ) { item ->
                         WtLiveSoundCard(
                             item = item,
+                            noImageMode = noImageMode,
                             isDownloading = state.downloadingItemId == item.id,
                             anyDownloading = state.downloadingItemId != null,
                             downloadProgress = state.downloadProgress,
@@ -548,6 +628,60 @@ fun WtLiveScreen(
             }
         )
     }
+
+    if (showProxyDialog) {
+        AlertDialog(
+            onDismissRequest = { showProxyDialog = false },
+            title = { Text("自定义代理") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "仅用于 WT Live 列表、封面与下载请求。支持 HTTP 或 SOCKS5 代理，留空表示直连。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = proxyInput,
+                        onValueChange = { proxyInput = it },
+                        placeholder = { Text("如 127.0.0.1:7890 或 socks5://127.0.0.1:7891") },
+                        singleLine = true,
+                        shape = ObsidianShapes.InputField,
+                        colors = wtmOutlinedTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveCustomProxy(proxyInput.trim())
+                        showProxyDialog = false
+                    },
+                    shape = ObsidianShapes.ButtonPrimary
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (customProxy.isNotBlank() || proxyInput.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                proxyInput = ""
+                                onSaveCustomProxy("")
+                                showProxyDialog = false
+                            }
+                        ) {
+                            Text("清空直连")
+                        }
+                    }
+                    TextButton(onClick = { showProxyDialog = false }) {
+                        Text("取消")
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -556,11 +690,15 @@ private fun WtLiveFilterControls(
     searchInput: String,
     searchHistory: List<String>,
     categoryCounts: Map<WtLiveCategory, Int>,
+    noImageMode: Boolean,
+    hasCustomProxy: Boolean,
     onSearchInputChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onSubmitQuery: (String) -> Unit,
     onSelectSort: (WtLiveSort) -> Unit,
     onSelectCategory: (WtLiveCategory?) -> Unit,
+    onToggleNoImageMode: (Boolean) -> Unit,
+    onOpenProxyDialog: () -> Unit,
     onRemoveSearchHistory: (String) -> Unit,
     onClearSearchHistory: () -> Unit
 ) {
@@ -721,6 +859,20 @@ private fun WtLiveFilterControls(
                     border = wtmFilterChipBorder(state.sort == sort)
                 )
             }
+            FilterChip(
+                selected = noImageMode,
+                onClick = { onToggleNoImageMode(!noImageMode) },
+                label = { Text("无图模式") },
+                colors = wtmFilterChipColors(),
+                border = wtmFilterChipBorder(noImageMode)
+            )
+            FilterChip(
+                selected = hasCustomProxy,
+                onClick = onOpenProxyDialog,
+                label = { Text(if (hasCustomProxy) "已设代理" else "代理") },
+                colors = wtmFilterChipColors(),
+                border = wtmFilterChipBorder(hasCustomProxy)
+            )
         }
 
         Row(
@@ -833,6 +985,7 @@ private fun WtLiveFloatingDownloadBar(
 @Composable
 private fun WtLiveSoundCard(
     item: WtLiveSoundItem,
+    noImageMode: Boolean,
     isDownloading: Boolean,
     anyDownloading: Boolean,
     downloadProgress: Float,
@@ -843,7 +996,7 @@ private fun WtLiveSoundCard(
     onCopyLink: () -> Unit,
     onOpenPost: () -> Unit
 ) {
-    val thumbnailUrl = item.thumbnailUrl
+    val thumbnailUrl = if (noImageMode) null else item.thumbnailUrl
     val bitmap by produceState<ImageBitmap?>(
         initialValue = thumbnailUrl?.let { WtLiveImageLoader.getCached(it) },
         key1 = thumbnailUrl

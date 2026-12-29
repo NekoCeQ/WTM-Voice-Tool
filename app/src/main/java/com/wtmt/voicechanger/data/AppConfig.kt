@@ -53,6 +53,8 @@ data class AppConfig(
     val wtLiveDisclaimerAccepted: Boolean = false,
     val wtLiveSearchHistory: List<String> = emptyList(),
     val wtLiveAlsoSaveToDownloads: Boolean = false,
+    val wtLiveNoImageMode: Boolean = false,
+    val wtLiveCustomProxy: String = "",
     val integrityBannerDismissed: Boolean = false,
     val enableDiagnosticLogging: Boolean = false,
     val adbDaemonPort: Int = 41937,

@@ -115,6 +115,7 @@ data class WtLiveUiState(
     val query: String = "",
     val selectedCategory: WtLiveCategory? = null,
     val hasLoadedOnce: Boolean = false,
+    val isShowingCachedData: Boolean = false,
     val downloadingItemId: Long? = null,
     val downloadProgress: Float = -1f,
     val downloadStatusText: String = "",

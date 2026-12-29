@@ -40,6 +40,9 @@ import com.wtmt.voicechanger.fmod.FsbVorbisRebuilder
 import com.wtmt.voicechanger.fmod.NativeAudioBridge
 import com.wtmt.voicechanger.network.WtLiveCategory
 import com.wtmt.voicechanger.network.WtLiveClient
+import com.wtmt.voicechanger.network.WtLiveFeedDiskCache
+import com.wtmt.voicechanger.network.WtLiveFeedPage
+import com.wtmt.voicechanger.network.WtLiveImageLoader
 import com.wtmt.voicechanger.network.WtLiveSoundItem
 import com.wtmt.voicechanger.network.WtLiveSort
 import com.wtmt.voicechanger.fmod.SampleDecoderSession
@@ -129,6 +132,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var wtLiveFetchJob: Job? = null
     private var wtLiveDownloadJob: Job? = null
     private val wtLiveDownloadGeneration = AtomicLong(0L)
+    private val wtLiveMemoryCache = object : LinkedHashMap<Pair<WtLiveSort, String>, WtLiveFeedPage>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<WtLiveSort, String>, WtLiveFeedPage>?): Boolean {
+            return size > 12
+        }
+    }
 
     private val scanGameDirLock = Any()
     private var scanGameDirJob: Job? = null
@@ -189,6 +197,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val shareFileEvent: SharedFlow<Pair<File, String>> = _shareFileEvent.asSharedFlow()
 
     init {
+        WtLiveClient.configureProxy(configStore.current.wtLiveCustomProxy)
+        WtLiveImageLoader.initDiskCache(app.cacheDir)
         viewModelScope.launch {
             repository.reloadAll()
             refreshStorageAndGameDir()
@@ -1405,6 +1415,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setWtLiveNoImageMode(enabled: Boolean) {
+        configStore.update { cfg ->
+            cfg.copy(wtLiveNoImageMode = enabled)
+        }
+        toast(if (enabled) "已开启无图模式，列表跳过封面加载" else "已关闭无图模式")
+    }
+
+    fun setWtLiveCustomProxy(raw: String) {
+        val trimmed = raw.trim()
+        if (!WtLiveClient.isValidProxyInput(trimmed)) {
+            toast("代理格式无效，请使用 127.0.0.1:7890 或 socks5://127.0.0.1:7891", ToastLevel.WARNING)
+            return
+        }
+        configStore.update { cfg ->
+            cfg.copy(wtLiveCustomProxy = trimmed)
+        }
+        WtLiveClient.configureProxy(trimmed)
+        toast(if (trimmed.isEmpty()) "已清除代理，恢复直连" else "已保存自定义代理")
+        if (configStore.current.wtLiveDisclaimerAccepted) {
+            refreshWtLiveFeed()
+        }
+    }
+
     fun setWtLiveCategory(category: WtLiveCategory?) {
         _wtLiveState.update { it.copy(selectedCategory = category) }
     }
@@ -1413,16 +1446,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         wtLiveFetchJob?.cancel()
         val sort = _wtLiveState.value.sort
         val query = _wtLiveState.value.query
-        _wtLiveState.update {
-            it.copy(
-                isLoading = true,
-                isLoadingMore = false,
-                error = null
-            )
+        val cacheKey = sort to query.trim().lowercase()
+        val cachedMemory = synchronized(wtLiveMemoryCache) { wtLiveMemoryCache[cacheKey] }
+        val isInitialEmptyDefault = _wtLiveState.value.items.isEmpty() && query.isBlank()
+        if (cachedMemory != null) {
+            _wtLiveState.update {
+                it.copy(
+                    items = cachedMemory.items,
+                    page = cachedMemory.page,
+                    hasMore = cachedMemory.hasMore,
+                    isLoading = true,
+                    isLoadingMore = false,
+                    isShowingCachedData = true,
+                    error = null,
+                    hasLoadedOnce = true
+                )
+            }
+        } else {
+            _wtLiveState.update {
+                it.copy(
+                    isLoading = true,
+                    isLoadingMore = false,
+                    isShowingCachedData = false,
+                    error = null
+                )
+            }
         }
         wtLiveFetchJob = viewModelScope.launch {
-            val res = WtLiveClient.fetchSoundFeed(page = 0, sort = sort, rawQuery = query)
+            if (cachedMemory == null && isInitialEmptyDefault) {
+                val diskCached = withContext(Dispatchers.IO) {
+                    WtLiveFeedDiskCache.readCachedFeed(getApplication<Application>().cacheDir, sort)
+                }
+                if (diskCached != null && diskCached.items.isNotEmpty()) {
+                    synchronized(wtLiveMemoryCache) { wtLiveMemoryCache[cacheKey] = diskCached }
+                    _wtLiveState.update {
+                        if (it.items.isEmpty() && it.isLoading) {
+                            it.copy(
+                                items = diskCached.items,
+                                page = diskCached.page,
+                                hasMore = diskCached.hasMore,
+                                isShowingCachedData = true,
+                                hasLoadedOnce = true
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+            val cacheDir = getApplication<Application>().cacheDir
+            val res = WtLiveClient.fetchSoundFeed(
+                page = 0,
+                sort = sort,
+                rawQuery = query,
+                onRawJson = { rawJson ->
+                    if (query.isBlank()) {
+                        WtLiveFeedDiskCache.writeCachedFeed(cacheDir, sort, rawJson)
+                    }
+                }
+            )
             res.onSuccess { feedPage ->
+                synchronized(wtLiveMemoryCache) { wtLiveMemoryCache[cacheKey] = feedPage }
                 _wtLiveState.update {
                     it.copy(
                         items = feedPage.items,
@@ -1430,6 +1514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         hasMore = feedPage.hasMore,
                         isLoading = false,
                         isLoadingMore = false,
+                        isShowingCachedData = false,
                         error = null,
                         hasLoadedOnce = true
                     )

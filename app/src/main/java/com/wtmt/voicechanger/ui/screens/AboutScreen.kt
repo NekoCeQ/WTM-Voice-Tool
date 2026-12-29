@@ -55,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +94,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.delay
 
 private data class OpenSourceCredit(
     val name: String,
@@ -134,6 +136,25 @@ fun AboutSubScreen(
     var copiedSignatureHint by remember { mutableStateOf(false) }
     var copiedQqGroupHint by remember { mutableStateOf(false) }
     var licensesExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedVersionHint) {
+        if (copiedVersionHint) {
+            delay(2000L)
+            copiedVersionHint = false
+        }
+    }
+    LaunchedEffect(copiedSignatureHint) {
+        if (copiedSignatureHint) {
+            delay(2000L)
+            copiedSignatureHint = false
+        }
+    }
+    LaunchedEffect(copiedQqGroupHint) {
+        if (copiedQqGroupHint) {
+            delay(2000L)
+            copiedQqGroupHint = false
+        }
+    }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

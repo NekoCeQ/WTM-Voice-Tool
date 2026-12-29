@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.network.WtLiveCategory
 import com.wtmt.voicechanger.network.WtLiveImageLoader
 import com.wtmt.voicechanger.network.WtLiveSoundItem
@@ -95,8 +97,10 @@ import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
 import kotlinx.coroutines.flow.distinctUntilChanged
-import java.text.SimpleDateFormat
-import java.util.Date
+import kotlinx.coroutines.CancellationException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
@@ -355,6 +359,36 @@ fun WtLiveScreen(
             }
         }
 
+        if (state.error != null && state.items.isNotEmpty() && !state.isLoading) {
+            item(key = "wtlive_refresh_error") {
+                GlassCard(shape = ObsidianShapes.CardMedium) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = WtmColors.WarningAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "列表刷新失败，当前显示上次内容：${state.error}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onRefresh) {
+                            Text("重试", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
         if (state.isLoading && state.items.isEmpty()) {
             item(key = "wtlive_loading") {
                 GlassCard(shape = ObsidianShapes.CardMedium) {
@@ -554,17 +588,24 @@ private fun WtLiveSoundCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap!!,
-                    contentDescription = item.fileName,
-                    contentScale = ContentScale.Crop,
+            if (thumbnailUrl != null) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
                         .clip(ObsidianShapes.ButtonCompact)
                         .background(WtmColors.SurfaceHighlight)
-                )
+                ) {
+                    val loadedBitmap = bitmap
+                    if (loadedBitmap != null) {
+                        Image(
+                            bitmap = loadedBitmap,
+                            contentDescription = item.fileName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -994,34 +1035,72 @@ private fun WtLiveRemoteImage(
     contentDescription: String,
     modifier: Modifier = Modifier
 ) {
-    val bitmap by produceState<ImageBitmap?>(
-        initialValue = WtLiveImageLoader.getCached(url),
-        key1 = url
-    ) {
-        if (value == null) {
-            value = WtLiveImageLoader.load(url)
+    val cachedBitmap = remember(url) { WtLiveImageLoader.getCached(url) }
+    var imageState by remember(url) {
+        mutableStateOf<WtLiveRemoteImageState>(
+            if (cachedBitmap != null) {
+                WtLiveRemoteImageState.Loaded(cachedBitmap)
+            } else {
+                WtLiveRemoteImageState.Loading
+            }
+        )
+    }
+    LaunchedEffect(url) {
+        if (imageState !is WtLiveRemoteImageState.Loaded) {
+            val loaded = try {
+                WtLiveImageLoader.load(url)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            imageState = if (loaded != null) {
+                WtLiveRemoteImageState.Loaded(loaded)
+            } else {
+                WtLiveRemoteImageState.Failed
+            }
         }
     }
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        val loaded = bitmap
-        if (loaded != null) {
-            Image(
-                bitmap = loaded,
+        when (val state = imageState) {
+            is WtLiveRemoteImageState.Loaded -> Image(
+                bitmap = state.bitmap,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
-            CircularProgressIndicator(
+            WtLiveRemoteImageState.Failed -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BrokenImage,
+                    contentDescription = "图片加载失败",
+                    tint = WtmColors.TextMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text(
+                    text = "预览图加载失败",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WtmColors.TextSecondary
+                )
+            }
+            WtLiveRemoteImageState.Loading -> CircularProgressIndicator(
                 modifier = Modifier.size(20.dp),
                 strokeWidth = 2.dp,
                 color = WtmColors.TextSecondary
             )
         }
     }
+}
+
+private sealed interface WtLiveRemoteImageState {
+    data object Loading : WtLiveRemoteImageState
+    data class Loaded(val bitmap: ImageBitmap) : WtLiveRemoteImageState
+    data object Failed : WtLiveRemoteImageState
 }
 
 @Composable
@@ -1043,10 +1122,13 @@ private fun DetailStatCell(label: String, value: String) {
 
 private val QUICK_TAGS = listOf("#tank", "#aircraft", "#rwr", "#naval", "#crew", "#chinese", "#anime")
 
+private val WT_LIVE_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US).withZone(ZoneId.systemDefault())
+
 private fun formatEpochDate(epochSec: Long): String {
     if (epochSec <= 0L) return ""
     return runCatching {
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochSec * 1000L))
+        WT_LIVE_DATE_FORMATTER.format(Instant.ofEpochSecond(epochSec))
     }.getOrDefault("")
 }
 

@@ -38,10 +38,12 @@ import com.wtmt.voicechanger.R
 import com.wtmt.voicechanger.WtmVoiceApp
 import com.wtmt.voicechanger.util.AppLogger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -163,6 +165,7 @@ class HotSwapService : Service() {
             }
 
             ACTION_STOP_SESSION -> {
+                promoteToForeground()
                 stopSelfSafely()
             }
         }
@@ -181,7 +184,8 @@ class HotSwapService : Service() {
 
     private fun startHotSwapSession(shouldLaunchGame: Boolean) {
         actionJob?.cancel()
-        actionJob = serviceScope.launch {
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             isBusy = true
             AppLogger.i("HotSwap", "startSession: pack=$currentPackName, launchGame=$shouldLaunchGame")
             try {
@@ -195,7 +199,10 @@ class HotSwapService : Service() {
                     pillLabelText = "准备原版..."
                     updateState(HotSwapStage.PREPARING_LAUNCH, "确保原版语音就绪以通过开屏校验...")
                     val restoreRes = app.voicePackRepository.ensureOriginalBeforeLaunch { _, msg ->
-                        serviceScope.launch { updateState(HotSwapStage.PREPARING_LAUNCH, msg) }
+                        launch {
+                            if (!isActive || !isBusy || stage != HotSwapStage.PREPARING_LAUNCH) return@launch
+                            updateState(HotSwapStage.PREPARING_LAUNCH, msg)
+                        }
                     }
                     if (restoreRes.isFailure) {
                         val err = restoreRes.exceptionOrNull()?.message ?: "未知错误"
@@ -249,17 +256,22 @@ class HotSwapService : Service() {
                     startGameExitWatcher(cfg.packageName)
                 }
             } finally {
-                isBusy = false
-                refreshPillVisual()
+                if (actionJob === self) {
+                    isBusy = false
+                    refreshPillVisual()
+                }
             }
         }
+        actionJob = job
+        job.start()
     }
 
     private fun triggerReplace() {
         val packIds = currentPackIds.ifEmpty { listOfNotNull(currentPackId) }
         if (packIds.isEmpty() || isBusy) return
         actionJob?.cancel()
-        actionJob = serviceScope.launch {
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             isBusy = true
             AppLogger.i("HotSwap", "triggerReplace: pack=$currentPackName, count=${packIds.size}")
             try {
@@ -268,7 +280,8 @@ class HotSwapService : Service() {
                 updateState(HotSwapStage.REPLACING, "正在替换「$currentPackName」...")
                 val res = app.voicePackRepository.applyPacks(packIds) { p, msg ->
                     val pct = (p * 100).toInt().coerceIn(0, 100)
-                    serviceScope.launch {
+                    launch {
+                        if (!isActive || !isBusy || stage != HotSwapStage.REPLACING) return@launch
                         pillLabelText = "替换中 $pct%"
                         currentProgressPct = pct
                         updateState(HotSwapStage.REPLACING, "$pct% · $msg", throttleNotify = true)
@@ -301,16 +314,21 @@ class HotSwapService : Service() {
                     Toast.makeText(this@HotSwapService, "替换失败: $errMsg", Toast.LENGTH_LONG).show()
                 }
             } finally {
-                isBusy = false
-                refreshPillVisual()
+                if (actionJob === self) {
+                    isBusy = false
+                    refreshPillVisual()
+                }
             }
         }
+        actionJob = job
+        job.start()
     }
 
     private fun triggerRestore(stopAfter: Boolean) {
         if (isBusy) return
         actionJob?.cancel()
-        actionJob = serviceScope.launch {
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             isBusy = true
             AppLogger.i("HotSwap", "triggerRestore: stopAfter=$stopAfter")
             try {
@@ -319,7 +337,8 @@ class HotSwapService : Service() {
                 updateState(HotSwapStage.RESTORING, "正在还原游戏原版语音...")
                 val res = app.voicePackRepository.restoreOriginal { p, msg ->
                     val pct = (p * 100).toInt().coerceIn(0, 100)
-                    serviceScope.launch {
+                    launch {
+                        if (!isActive || !isBusy || stage != HotSwapStage.RESTORING) return@launch
                         pillLabelText = "还原中 $pct%"
                         currentProgressPct = pct
                         updateState(HotSwapStage.RESTORING, "$pct% · $msg", throttleNotify = true)
@@ -345,10 +364,14 @@ class HotSwapService : Service() {
                     Toast.makeText(this@HotSwapService, "还原失败: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             } finally {
-                isBusy = false
-                refreshPillVisual()
+                if (actionJob === self) {
+                    isBusy = false
+                    refreshPillVisual()
+                }
             }
         }
+        actionJob = job
+        job.start()
     }
 
     /**
@@ -377,8 +400,13 @@ class HotSwapService : Service() {
                             app.voicePackRepository.hasPendingInstalledFiles()
                         if (needsRestore) {
                             AppLogger.i("HotSwap", "game exit detected ($packageName), triggering auto-restore")
+                            val prevAction = withContext(Dispatchers.Main) {
+                                val j = actionJob
+                                actionJob = null
+                                j
+                            }
+                            prevAction?.cancelAndJoin()
                             withContext(Dispatchers.Main) {
-                                actionJob?.cancel()
                                 isBusy = true
                                 currentProgressPct = 0
                                 updateState(HotSwapStage.RESTORING, "检测到游戏已退出，正在自动还原原版...")

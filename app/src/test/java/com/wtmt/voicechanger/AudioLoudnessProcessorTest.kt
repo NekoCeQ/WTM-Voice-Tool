@@ -148,4 +148,39 @@ class AudioLoudnessProcessorTest {
         val snrDb = 10.0 * log10(sigSq / maxOf(1e-9, errSq))
         assertTrue("Expected closed-loop FADPCM SNR >= 38 dB, got ${snrDb} dB", snrDb >= 38.0)
     }
+
+    @Test
+    fun `two-pass streaming high-pass denoise handles stereo signal cleanly`() {
+        val sr = 48000
+        val frames = sr // 1s stereo
+        val stereo = ShortArray(frames * 2)
+        val rng = java.util.Random(99L)
+        for (f in 0 until frames) {
+            val isSpeech = f in (sr / 4) until (sr * 3 / 4)
+            val l = if (isSpeech) (kotlin.math.sin(2.0 * kotlin.math.PI * 330.0 * f / sr) * 0.14 * 32767.0) else 0.0
+            val r = if (isSpeech) (kotlin.math.sin(2.0 * kotlin.math.PI * 550.0 * f / sr) * 0.14 * 32767.0) else 0.0
+            val nl = (rng.nextDouble() * 2.0 - 1.0) * 0.004 * 32767.0
+            val nr = (rng.nextDouble() * 2.0 - 1.0) * 0.004 * 32767.0
+            stereo[f * 2] = (l + nl).toInt().coerceIn(-32768, 32767).toShort()
+            stereo[f * 2 + 1] = (r + nr).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        val denoised = AudioLoudnessProcessor.processPcm16(
+            pcm = stereo,
+            preset = VolumeBoostPreset.BOOST_12DB,
+            sampleRate = sr,
+            channels = 2,
+            suppressNoise = true
+        )
+        val rawBoosted = AudioLoudnessProcessor.processPcm16(
+            pcm = stereo,
+            preset = VolumeBoostPreset.BOOST_12DB,
+            sampleRate = sr,
+            channels = 2,
+            suppressNoise = false
+        )
+        val tailStart = (sr * 7 / 8) * 2
+        val tailDenoised = AudioLoudnessProcessor.measureRmsDbfs(denoised.copyOfRange(tailStart, denoised.size))
+        val tailRaw = AudioLoudnessProcessor.measureRmsDbfs(rawBoosted.copyOfRange(tailStart, rawBoosted.size))
+        assertTrue("Expected stereo gap noise suppression > 5 dB", tailDenoised < tailRaw - 5.0f)
+    }
 }

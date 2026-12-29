@@ -232,39 +232,85 @@ class VoicePackRepository(
             val stagingDir = File(context.cacheDir, "bank_import_${System.nanoTime()}").apply { mkdirs() }
             try {
                 val stagedMap = linkedMapOf<String, File>()
+                val canonicalRoot = stagingDir.canonicalPath + File.separator
                 var skippedNonAudio = 0
+                var totalBytes = 0L
+                val buffer = ByteArray(64 * 1024)
                 uris.forEachIndexed { idx, uri ->
                     onProgress(0.5f * idx / uris.size, "正在读取文件 ${idx + 1}/${uris.size}...")
-                    val fileName = queryDisplayName(uri) ?: "voice_${idx + 1}.bank"
-                    if (!PathSafetyGuard.isVoicePackAudioFile(fileName)) {
+                    val rawName = queryDisplayName(uri) ?: "voice_${idx + 1}.bank"
+                    val baseName = rawName.substringAfterLast('/').substringAfterLast('\\')
+                    if (!PathSafetyGuard.isVoicePackAudioFile(baseName)) {
                         skippedNonAudio++
                         return@forEachIndexed
                     }
-                    val outFile = File(stagingDir, fileName)
+                    val safeName = PathSafetyGuard.sanitizeRelativePath(baseName)
+                        ?: error("非法文件名: $rawName")
+                    PathSafetyGuard.checkImportFileQuota(
+                        currentFileCount = stagedMap.size,
+                        currentTotalBytes = totalBytes,
+                        nextFileBytes = 0L,
+                        fileName = safeName
+                    ).getOrThrow()
+
+                    val outFile = File(stagingDir, safeName)
+                    if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
+                        error("非法文件路径: $safeName")
+                    }
+                    outFile.parentFile?.mkdirs()
                     val ins = context.contentResolver.openInputStream(uri)
-                        ?: error("无法读取文件: $fileName")
+                        ?: error("无法读取文件: $safeName")
+                    var fileBytes = 0L
                     ins.use { input ->
                         FileOutputStream(outFile).use { output ->
-                            input.copyTo(output, 64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                fileBytes += read
+                                if (fileBytes > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
+                                    error(
+                                        "安全熔断：文件 $safeName 超过单文件大小上限 (${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_SINGLE_FILE_BYTES)})"
+                                    )
+                                }
+                                if (totalBytes + fileBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                    error(
+                                        "安全熔断：导入总大小超过上限 (${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)})"
+                                    )
+                                }
+                                output.write(buffer, 0, read)
+                            }
                         }
                     }
-                    stagedMap[fileName] = outFile
+                    totalBytes += fileBytes
+                    stagedMap[safeName] = outFile
                 }
 
                 require(stagedMap.isNotEmpty()) {
                     "仅支持 .bank / .fsb 音频文件，压缩包请改用「导入 ZIP 压缩包」或解压后「导入文件夹」"
                 }
 
+                val installedNames = fetchInstalledGameBankNamesLower()
+                val filterRes = filterImportedBankEntries(stagedMap, installedNames)
+                require(filterRes.kept.isNotEmpty()) {
+                    "所选文件中没有可用的有效音频 Bank（已跳过 ${filterRes.skippedSystemOrEmptyCount} 个系统/空占位文件）"
+                }
+
                 val desc = buildString {
-                    append("直接导入 ${stagedMap.size} 个音频 Bank 文件")
+                    append("直接导入 ${filterRes.kept.size} 个音频 Bank 文件")
                     if (skippedNonAudio > 0) append(" · 已忽略 $skippedNonAudio 个非音频文件")
+                    if (filterRes.skippedNotInGameCount > 0) {
+                        append(" · 已筛除 ${filterRes.skippedNotInGameCount} 个手游目录不存在的文件")
+                    }
+                    if (filterRes.skippedSystemOrEmptyCount > 0) {
+                        append(" · 已跳过 ${filterRes.skippedSystemOrEmptyCount} 个空/系统文件")
+                    }
                 }
                 createPackFromStagedFiles(
                     name = packName.trim().ifEmpty { "自定义 Bank 语音包" },
                     author = "本地导入",
                     description = desc,
                     sourceType = PackSourceType.MOBILE_IMPORT,
-                    stagedMap = stagedMap,
+                    stagedMap = filterRes.kept,
                     onProgress = { p, msg -> onProgress(0.5f + p * 0.5f, msg) }
                 ).getOrThrow()
             } finally {
@@ -325,13 +371,30 @@ class VoicePackRepository(
                                 error("非法文件路径: $safeRel")
                             }
                             outFile.parentFile?.mkdirs()
+                            var fileBytes = 0L
+                            val copyBuf = ByteArray(64 * 1024)
                             context.contentResolver.openInputStream(child.uri)?.use { input ->
                                 FileOutputStream(outFile).use { output ->
-                                    input.copyTo(output, 64 * 1024)
+                                    while (true) {
+                                        val r = input.read(copyBuf)
+                                        if (r <= 0) break
+                                        fileBytes += r
+                                        if (fileBytes > PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
+                                            error(
+                                                "安全熔断：文件 $name 超过单文件大小上限 (${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_SINGLE_FILE_BYTES)})"
+                                            )
+                                        }
+                                        if (totalBytes + fileBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                            error(
+                                                "安全熔断：导入总大小超过上限 (${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)})"
+                                            )
+                                        }
+                                        output.write(copyBuf, 0, r)
+                                    }
                                 }
                             }
                             if (outFile.exists()) {
-                                totalBytes += outFile.length()
+                                totalBytes += fileBytes
                                 if (totalBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
                                     error("安全熔断：导入总大小超过 ${PathSafetyGuard.formatByteLimit(PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES)} 上限，已终止操作")
                                 }
@@ -442,7 +505,7 @@ class VoicePackRepository(
                 dismissedReAdaptVersion = dismissedReAdaptVersion
             )
 
-            File(packDir, "manifest.json").writeText(json.encodeToString(pack))
+            writeTextAtomically(File(packDir, "manifest.json"), json.encodeToString(pack))
             _packs.value = readPacksFromDisk()
             onProgress(1f, "导入完成")
             pack
@@ -574,12 +637,21 @@ class VoicePackRepository(
 
                     val oldFilesDir = File(packDir, "files")
                     val backupOldDir = File(packDir, "files_old_${System.nanoTime()}")
-                    if (oldFilesDir.exists() && !oldFilesDir.renameTo(backupOldDir)) {
-                        oldFilesDir.deleteRecursively()
+                    val movedOld = oldFilesDir.exists() && oldFilesDir.renameTo(backupOldDir)
+                    if (oldFilesDir.exists() && !movedOld) {
+                        error("无法备份旧语音包文件目录，已中止覆盖")
                     }
-                    if (!newFilesDir.renameTo(oldFilesDir)) {
-                        newFilesDir.copyRecursively(oldFilesDir, overwrite = true)
-                        newFilesDir.deleteRecursively()
+                    try {
+                        if (!newFilesDir.renameTo(oldFilesDir)) {
+                            newFilesDir.copyRecursively(oldFilesDir, overwrite = true)
+                            newFilesDir.deleteRecursively()
+                        }
+                    } catch (t: Throwable) {
+                        runCatching { oldFilesDir.deleteRecursively() }
+                        if (movedOld && backupOldDir.exists()) {
+                            runCatching { backupOldDir.renameTo(oldFilesDir) }
+                        }
+                        throw t
                     }
                     if (backupOldDir.exists()) backupOldDir.deleteRecursively()
 
@@ -588,7 +660,7 @@ class VoicePackRepository(
                         totalSize = totalSize,
                         files = updatedPackFiles.sortedBy { it.relativePath.lowercase() }
                     )
-                    File(packDir, "manifest.json").writeText(json.encodeToString(updatedPack))
+                    writeTextAtomically(File(packDir, "manifest.json"), json.encodeToString(updatedPack))
                     _packs.value = readPacksFromDisk()
                     onProgress(1f, "音量增强完成（已覆盖原语音包）")
                     updatedPack
@@ -630,7 +702,7 @@ class VoicePackRepository(
                 version = version.trim().ifEmpty { "1.0" },
                 description = description.trim()
             )
-            File(File(packsRoot, packId), "manifest.json").writeText(json.encodeToString(updated))
+            writeTextAtomically(File(File(packsRoot, packId), "manifest.json"), json.encodeToString(updated))
             _packs.value = readPacksFromDisk()
             updated
         }
@@ -643,7 +715,7 @@ class VoicePackRepository(
             val updated = pack.copy(
                 dismissedReAdaptVersion = maxOf(pack.dismissedReAdaptVersion, engineVersion)
             )
-            File(File(packsRoot, packId), "manifest.json").writeText(json.encodeToString(updated))
+            writeTextAtomically(File(File(packsRoot, packId), "manifest.json"), json.encodeToString(updated))
             _packs.value = readPacksFromDisk()
         }
     }
@@ -672,13 +744,13 @@ class VoicePackRepository(
         uri: Uri,
         referencePreloadedBankSizes: Map<String, Long> = emptyMap()
     ): PcPackHint = withContext(Dispatchers.IO) {
-        runCatching {
-            val displayName = queryDisplayName(uri) ?: "voice_pack.zip"
+        val displayName = queryDisplayName(uri) ?: "voice_pack.zip"
+        fun scanWithCharset(charset: java.nio.charset.Charset): PcPackHint {
             val acc = PcSignatureAccumulator(displayName, referencePreloadedBankSizes)
             val ins = context.contentResolver.openInputStream(uri)
-                ?: return@runCatching PcPackHint(displayName, isLikelyPcPack = false, reason = "")
+                ?: return PcPackHint(displayName, isLikelyPcPack = false, reason = "")
             ins.use { raw ->
-                ZipInputStream(BufferedInputStream(raw)).use { zis ->
+                ZipInputStream(BufferedInputStream(raw), charset).use { zis ->
                     val prefixBuf = ByteArray(256 * 1024)
                     val discardBuf = ByteArray(64 * 1024)
                     while (true) {
@@ -711,8 +783,17 @@ class VoicePackRepository(
                     }
                 }
             }
-            acc.buildHint()
-        }.getOrDefault(PcPackHint("voice_pack.zip", false, ""))
+            return acc.buildHint()
+        }
+
+        try {
+            scanWithCharset(Charsets.UTF_8)
+        } catch (_: IllegalArgumentException) {
+            runCatching { scanWithCharset(java.nio.charset.Charset.forName("GBK")) }
+                .getOrDefault(PcPackHint(displayName, isLikelyPcPack = false, reason = ""))
+        } catch (_: Throwable) {
+            PcPackHint(displayName, isLikelyPcPack = false, reason = "")
+        }
     }
 
     suspend fun detectPcPackSignatureFromFolder(
@@ -1134,19 +1215,43 @@ class VoicePackRepository(
         }
     }
 
+    private fun writeTextAtomically(targetFile: File, text: String) {
+        targetFile.parentFile?.mkdirs()
+        val tmp = File(targetFile.parentFile, "${targetFile.name}.tmp_${System.nanoTime()}")
+        try {
+            FileOutputStream(tmp).use { fos ->
+                fos.write(text.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!tmp.renameTo(targetFile)) {
+                tmp.copyTo(targetFile, overwrite = true)
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        }
+    }
+
     suspend fun scanGameSoundDir(): Result<List<GameSoundItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val provider = storageManager.requireActiveProvider().getOrThrow()
             val targetRoot = configStore.current.resolvedSoundDir.trimEnd('/')
             val entries = provider.listFiles(targetRoot, recursive = true).getOrThrow()
             val manifest = readBackupManifest()
+            val backupByLower = manifest.entries.keys.associateBy { it.lowercase() }
+            val addedLower = manifest.addedFiles.map { it.lowercase() }.toSet()
+            val installedLower = manifest.installedFileHashes.keys.map { it.lowercase() }.toSet()
 
             entries.filter { !it.isDirectory }.map { entry ->
                 val rel = entry.relativePath
-                val hasBackup = rel in manifest.entries && File(backupRoot, rel).exists()
+                val relLower = rel.lowercase()
+                val backupRel = backupByLower[relLower]
+                val hasBackup = backupRel != null && File(backupRoot, backupRel).exists()
                 val status = when {
-                    rel in manifest.addedFiles -> GameFileStatus.ADDED
-                    rel in manifest.installedFileHashes -> GameFileStatus.MODDED
+                    relLower in addedLower -> GameFileStatus.ADDED
+                    relLower in installedLower -> GameFileStatus.MODDED
                     hasBackup -> GameFileStatus.ORIGINAL
                     entry.name.endsWith(".bank", ignoreCase = true) -> GameFileStatus.ORIGINAL
                     else -> GameFileStatus.UNKNOWN

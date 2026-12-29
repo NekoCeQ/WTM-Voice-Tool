@@ -154,23 +154,45 @@ class StudioDraftStore(context: Context) {
         outputMode: Fsb5Mode,
         volumeBoost: VolumeBoostPreset
     ): File = synchronized(lock) {
-        if (currentDir.exists()) {
-            currentDir.deleteRecursively()
-        }
-        slotsDir.mkdirs()
-        sourceFile.copyTo(sourceBankCopy, overwrite = true)
+        val parent = currentDir.parentFile ?: currentDir
+        parent.mkdirs()
+        val stagingDir = File(parent, "current_staging_${System.nanoTime()}")
+        val backupDir = File(parent, "current_prev_${System.nanoTime()}")
+        try {
+            val stagedSlots = File(stagingDir, "slots").apply { mkdirs() }
+            val stagedSource = File(stagingDir, "source.bank")
+            sourceFile.copyTo(stagedSource, overwrite = true)
 
-        val obj = JSONObject()
-            .put("draftId", UUID.randomUUID().toString().take(12))
-            .put("sourceFileName", sourceFileName)
-            .put("targetBankRelativePath", targetBankRelativePath)
-            .put("selectedBlockIndex", selectedBlockIndex.coerceAtLeast(0))
-            .put("outputMode", outputMode.name)
-            .put("volumeBoost", volumeBoost.name)
-            .put("updatedAt", System.currentTimeMillis())
-            .put("blocks", JSONObject())
-        writeManifestJson(obj)
-        return sourceBankCopy
+            val obj = JSONObject()
+                .put("draftId", UUID.randomUUID().toString().take(12))
+                .put("sourceFileName", sourceFileName)
+                .put("targetBankRelativePath", targetBankRelativePath)
+                .put("selectedBlockIndex", selectedBlockIndex.coerceAtLeast(0))
+                .put("outputMode", outputMode.name)
+                .put("volumeBoost", volumeBoost.name)
+                .put("updatedAt", System.currentTimeMillis())
+                .put("blocks", JSONObject())
+            writeTextAtomically(File(stagingDir, "draft.json"), obj.toString())
+
+            val hadOld = currentDir.exists()
+            if (hadOld && !currentDir.renameTo(backupDir)) {
+                error("无法备份旧工坊草稿目录")
+            }
+            if (!stagingDir.renameTo(currentDir)) {
+                if (hadOld && backupDir.exists()) {
+                    backupDir.renameTo(currentDir)
+                }
+                error("无法切换到新工坊草稿目录")
+            }
+            if (backupDir.exists()) {
+                runCatching { backupDir.deleteRecursively() }
+            }
+            slotsDir.mkdirs()
+            sourceBankCopy
+        } catch (t: Throwable) {
+            runCatching { stagingDir.deleteRecursively() }
+            throw t
+        }
     }
 
     fun saveSlotReplacement(
@@ -266,7 +288,26 @@ class StudioDraftStore(context: Context) {
 
     private fun writeManifestJson(obj: JSONObject) {
         currentDir.mkdirs()
-        manifestFile.writeText(obj.toString(), Charsets.UTF_8)
+        writeTextAtomically(manifestFile, obj.toString())
+    }
+
+    private fun writeTextAtomically(targetFile: File, text: String) {
+        targetFile.parentFile?.mkdirs()
+        val tmp = File(targetFile.parentFile, "${targetFile.name}.tmp_${System.nanoTime()}")
+        try {
+            java.io.FileOutputStream(tmp).use { fos ->
+                fos.write(text.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!tmp.renameTo(targetFile)) {
+                tmp.copyTo(targetFile, overwrite = true)
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        }
     }
 
     private fun parseOutputMode(raw: String): Fsb5Mode {

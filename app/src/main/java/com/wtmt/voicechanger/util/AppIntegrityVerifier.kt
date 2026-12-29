@@ -33,6 +33,8 @@ object AppIntegrityVerifier {
 
     private const val EXPECTED_PACKAGE_NAME = "com.wtmt.voicechanger"
     private const val EXPECTED_APP_LABEL = "WTMVoiceTool"
+    private const val EXPECTED_BETA_PACKAGE_NAME = "com.wtmt.voicechanger.beta"
+    private const val EXPECTED_BETA_APP_LABEL = "WTMVoiceTool Beta"
 
     fun verify(context: Context): AppIntegrityReport {
         val pkgName = context.packageName
@@ -48,7 +50,8 @@ object AppIntegrityVerifier {
             expectedSigningSha256 = BuildConfig.OFFICIAL_SIGNING_SHA256,
             actualSigningSha256 = actualSha256,
             actualPackageName = pkgName,
-            actualAppLabel = label
+            actualAppLabel = label,
+            versionName = BuildConfig.VERSION_NAME
         ).copy(formattedSha256 = formatted)
     }
 
@@ -57,7 +60,8 @@ object AppIntegrityVerifier {
         expectedSigningSha256: String,
         actualSigningSha256: String,
         actualPackageName: String,
-        actualAppLabel: String
+        actualAppLabel: String,
+        versionName: String = ""
     ): AppIntegrityReport {
         val cleanExpected = expectedSigningSha256.trim().replace(":", "").uppercase()
         val cleanActual = actualSigningSha256.trim().replace(":", "").uppercase()
@@ -73,12 +77,18 @@ object AppIntegrityVerifier {
             )
         }
 
+        val isOfficialBetaVariant = versionName.endsWith("-beta", ignoreCase = true) &&
+            actualPackageName == EXPECTED_BETA_PACKAGE_NAME &&
+            actualAppLabel == EXPECTED_BETA_APP_LABEL
+
         val reasons = mutableListOf<String>()
-        if (actualPackageName != EXPECTED_PACKAGE_NAME) {
-            reasons.add("包名已被修改（当前：$actualPackageName）")
-        }
-        if (actualAppLabel != EXPECTED_APP_LABEL) {
-            reasons.add("应用名称已被修改（当前：$actualAppLabel）")
+        if (!isOfficialBetaVariant) {
+            if (actualPackageName != EXPECTED_PACKAGE_NAME) {
+                reasons.add("包名已被修改（当前：$actualPackageName）")
+            }
+            if (actualAppLabel != EXPECTED_APP_LABEL) {
+                reasons.add("应用名称已被修改（当前：$actualAppLabel）")
+            }
         }
         when {
             cleanExpected.isEmpty() ->

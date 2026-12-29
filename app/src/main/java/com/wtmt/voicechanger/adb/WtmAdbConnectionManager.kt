@@ -6,6 +6,7 @@ import com.wtmt.voicechanger.BuildConfig
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -50,17 +51,21 @@ class WtmAdbConnectionManager private constructor(
 
     override fun getCertificate(): Certificate = x509Certificate
 
+    private val adbMutex = kotlinx.coroutines.sync.Mutex()
+
     override fun getDeviceName(): String = "WTMVoiceTool"
 
     suspend fun pairWireless(host: String, port: Int, pairingCode: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val cleanHost = host.trim().ifEmpty { "127.0.0.1" }
-                val cleanCode = pairingCode.trim().filter { it.isDigit() }
-                require(port in 1..65535) { "配对端口号无效 ($port)" }
-                require(cleanCode.length == 6) { "请输入 6 位数字配对码" }
-                val ok = pair(cleanHost, port, cleanCode)
-                if (!ok) error("无线调试配对未通过，请核对端口与 6 位配对码")
+            adbMutex.withLock {
+                runCatching {
+                    val cleanHost = host.trim().ifEmpty { "127.0.0.1" }
+                    val cleanCode = pairingCode.trim().filter { it.isDigit() }
+                    require(port in 1..65535) { "配对端口号无效 ($port)" }
+                    require(cleanCode.length == 6) { "请输入 6 位数字配对码" }
+                    val ok = pair(cleanHost, port, cleanCode)
+                    if (!ok) error("无线调试配对未通过，请核对端口与 6 位配对码")
+                }
             }
         }
 
@@ -75,6 +80,7 @@ class WtmAdbConnectionManager private constructor(
         manualHost: String? = null,
         manualConnectPort: Int? = null
     ): Result<DaemonPingInfo> = withContext(Dispatchers.IO) {
+        adbMutex.withLock {
         runCatching {
             val client = AdbDaemonClient(
                 portProvider = { daemonPort },
@@ -169,11 +175,11 @@ class WtmAdbConnectionManager private constructor(
             // Wait briefly after ADB disconnect, then verify the detached daemon is genuinely alive
             delay(250L)
             var pingInfo: DaemonPingInfo? = null
-            repeat(20) {
+            for (i in 0 until 20) {
                 val p = client.ping(timeoutMs = 500)
                 if (p != null) {
                     pingInfo = p
-                    return@repeat
+                    break
                 }
                 delay(200L)
             }
@@ -183,6 +189,7 @@ class WtmAdbConnectionManager private constructor(
             }
 
             error("守护进程在断开无线调试后未能保活，请确认系统未限制后台进程并重试")
+        }
         }
     }
 

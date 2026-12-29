@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger
 
+import com.wtmt.voicechanger.fmod.AudioLoudnessProcessor
 import com.wtmt.voicechanger.fmod.DecodedAudio
 import com.wtmt.voicechanger.fmod.FmodBankParser
 import com.wtmt.voicechanger.fmod.FmodBankRepacker
@@ -1046,5 +1047,121 @@ class FmodTransplantTest {
             preserveFixedOffsets = true
         )
         assertTrue("Expected failure when editing a Vorbis block under preserveFixedOffsets", failRes.isFailure)
+    }
+
+    @Test
+    fun `parse detects corrupted first SNDH offset and rejects oversized FSB5 header`() {
+        val bnki = ByteArray(32) { (0x55 + it).toByte() }
+        val block0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample("voice_0", 44100, 1, 256, null, null, FsbAudioCodec.encodeFromPcm16(ShortArray(256) { 500 }, 1, Fsb5Mode.FADPCM))
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val validBank = buildMultiBlockFmod202Bank(
+            target = tempFolder.newFile("t34_sndh_corrupt.assets.bank"),
+            bnkiPayload = bnki,
+            blocks = listOf(block0)
+        )
+        val parsedValid = FmodBankParser.parse(validBank).getOrThrow()
+        assertFalse(parsedValid.hasCorruptedSndh)
+
+        // Corrupt the first SNDH entry offset so it points past EOF
+        val sndhChunk = parsedValid.sndhChunk!!
+        java.io.RandomAccessFile(validBank, "rw").use { raf ->
+            raf.seek(sndhChunk.dataOffset + 4L)
+            val badOff = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(0x3FFFFFFF).array()
+            raf.write(badOff)
+        }
+        val parsedCorrupt = FmodBankParser.parse(validBank).getOrThrow()
+        assertTrue("Corrupted first SNDH offset must be flagged", parsedCorrupt.hasCorruptedSndh)
+
+        // Verify oversized shdrSize (> 32 MB) in an FSB5 header is safely rejected without OOM
+        val fakeFsb = ByteArray(128)
+        fakeFsb[0] = 'F'.code.toByte()
+        fakeFsb[1] = 'S'.code.toByte()
+        fakeFsb[2] = 'B'.code.toByte()
+        fakeFsb[3] = '5'.code.toByte()
+        ByteBuffer.wrap(fakeFsb).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putInt(4, 1) // version
+            putInt(8, 1) // numSamples
+            putInt(12, 40 * 1024 * 1024) // shdrSize = 40 MB (> 32 MB cap)
+            putInt(16, 0)
+            putInt(20, 16)
+            putInt(24, Fsb5Mode.FADPCM.id)
+        }
+        val badFsbFile = tempFolder.newFile("t34_huge_shdr.fsb").apply { writeBytes(fakeFsb) }
+        val badInfo = FmodBankParser.parse(badFsbFile).getOrThrow()
+        assertTrue("Oversized shdrSize must be safely rejected", badInfo.fsb5Blocks.isEmpty())
+    }
+
+    @Test
+    fun `repackBank preserves Chunk 13 PEAKVOLUME and transplant applies single-pass volume boost`() {
+        val peakPayload = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(0.85f).array()
+        val chunk13 = listOf(Fsb5ExtraChunk(13, peakPayload))
+        val softSine = ShortArray(512) { i ->
+            (kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * i / 44100.0) * 3000.0).toInt().toShort()
+        }
+        val block0 = FmodBankRepacker.buildFsb5Bytes(
+            samples = listOf(
+                FmodBankRepacker.BuiltSample(
+                    name = "tank_fire_01",
+                    sampleRate = 44100,
+                    channels = 1,
+                    numFrames = 512,
+                    loopStart = null,
+                    loopEnd = null,
+                    encodedBytes = FsbAudioCodec.encodeFromPcm16(softSine, 1, Fsb5Mode.FADPCM),
+                    rawExtraChunks = chunk13
+                )
+            ),
+            mode = Fsb5Mode.FADPCM,
+            version = 1
+        )
+        val srcBank = buildMultiBlockFmod202Bank(
+            target = tempFolder.newFile("t35_chunk13_src.assets.bank"),
+            bnkiPayload = ByteArray(32) { 0x42 },
+            blocks = listOf(block0)
+        )
+        val srcInfo = FmodBankParser.parse(srcBank).getOrThrow()
+        val boostedOut = tempFolder.newFile("t35_chunk13_boosted.assets.bank")
+        FmodBankRepacker.repackBank(
+            sourceBankFile = srcBank,
+            bankInfo = srcInfo,
+            targetBlockIndex = 0,
+            replacements = emptyMap(),
+            outputMode = Fsb5Mode.FADPCM,
+            outputFile = boostedOut,
+            volumeBoost = VolumeBoostPreset.BOOST_6DB,
+            suppressNoise = true
+        ).getOrThrow()
+
+        val boostedInfo = FmodBankParser.parse(boostedOut).getOrThrow()
+        val sampleAfterBoost = boostedInfo.fsb5Blocks.single().samples.single()
+        assertTrue(
+            "repackBank re-encode must preserve Chunk 13 (PEAKVOLUME)",
+            sampleAfterBoost.rawExtraChunks.any { it.type == 13 }
+        )
+
+        // Single-pass volume boost during non-preloaded FADPCM transplant
+        val transplantOut = tempFolder.newFile("t35_single_pass_transplant.assets.bank")
+        val tr = FmodBankRepacker.transplantMatchingSamplesFromPool(
+            mobileTemplateFile = srcBank,
+            pcSourceFiles = listOf(srcBank),
+            outputFile = transplantOut,
+            preserveFixedOffsets = false,
+            volumeBoost = VolumeBoostPreset.BOOST_6DB,
+            suppressNoise = true
+        ).getOrThrow()
+        assertTrue("Expected appliedVolumeBoost=true for FADPCM single-pass transplant", tr.appliedVolumeBoost)
+        val trInfo = FmodBankParser.parse(transplantOut).getOrThrow()
+        val trSample = trInfo.fsb5Blocks.single().samples.single()
+        val trRaw = FmodBankParser.extractSampleRawBytes(transplantOut, trInfo.fsb5Blocks.single(), trSample).getOrThrow()
+        val trPcm = FsbAudioCodec.decodeToPcm16(trRaw, Fsb5Mode.FADPCM, 1, trSample.numSamples.toInt()).getOrThrow()
+        assertTrue(
+            "Single-pass boosted transplant RMS should exceed original soft sine",
+            AudioLoudnessProcessor.measureRmsDbfs(trPcm) > AudioLoudnessProcessor.measureRmsDbfs(softSine) + 3.0f
+        )
     }
 }

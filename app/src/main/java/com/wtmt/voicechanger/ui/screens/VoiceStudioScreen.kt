@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -511,6 +512,7 @@ fun VoiceStudioScreen(
                             canExportWav = block.mode.canExportWav,
                             replacement = studioState.replacements[sample.index],
                             isPlaying = studioState.playingSlotIndex == sample.index,
+                            isDecoding = studioState.decodingSlotIndex == sample.index,
                             onPlayToggle = { onPlayOrStopSlot(sample) },
                             onReplace = { onReplaceSlotRequest(sample.index) },
                             onUndo = { onRemoveSlotReplacement(sample.index) },
@@ -844,6 +846,7 @@ private fun StudioSampleRow(
     canExportWav: Boolean,
     replacement: ReplacedSlotAudio?,
     isPlaying: Boolean,
+    isDecoding: Boolean = false,
     onPlayToggle: () -> Unit,
     onReplace: () -> Unit,
     onUndo: () -> Unit,
@@ -869,18 +872,26 @@ private fun StudioSampleRow(
         ) {
             IconButton(
                 onClick = onPlayToggle,
-                enabled = isReplaced || canDecodeOriginal,
+                enabled = isDecoding || isReplaced || canDecodeOriginal,
                 modifier = Modifier.size(36.dp)
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "停止" else "试听",
-                    tint = when {
-                        isPlaying -> WtmColors.AlertCrimson
-                        isReplaced || canDecodeOriginal -> WtmColors.TechYellow
-                        else -> WtmColors.TextMuted
-                    }
-                )
+                if (isDecoding) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = WtmColors.TechYellow
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "停止" else "试听",
+                        tint = when {
+                            isPlaying -> WtmColors.AlertCrimson
+                            isReplaced || canDecodeOriginal -> WtmColors.TechYellow
+                            else -> WtmColors.TextMuted
+                        }
+                    )
+                }
             }
 
             Spacer(Modifier.width(4.dp))
@@ -909,7 +920,9 @@ private fun StudioSampleRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (isPlaying) {
+                    if (isDecoding) {
+                        StatusPill(text = "解码中", color = WtmColors.TechYellow)
+                    } else if (isPlaying) {
                         AnimatedAudioWave(color = WtmColors.TechYellow, isActive = true)
                     } else if (isReplaced) {
                         StatusPill(text = "已替换", color = WtmColors.SignalGreen)

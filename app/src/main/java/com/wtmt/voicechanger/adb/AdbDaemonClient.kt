@@ -154,7 +154,7 @@ class AdbDaemonClient(
                 while (remaining > 0L) {
                     val toRead = minOf(buf.size.toLong(), remaining).toInt()
                     val r = fis.read(buf, 0, toRead)
-                    if (r <= 0) break
+                    if (r <= 0) error("本地源文件读取中断（剩余 $remaining 字节）")
                     out.write(buf, 0, r)
                     remaining -= r
                 }
@@ -190,7 +190,6 @@ class AdbDaemonClient(
                     fos.flush()
                 }
             }
-            if (localDest.exists()) localDest.delete()
             if (!tmp.renameTo(localDest)) {
                 tmp.copyTo(localDest, overwrite = true)
                 tmp.delete()

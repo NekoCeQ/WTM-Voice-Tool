@@ -57,4 +57,38 @@ class AppIntegrityVerifierTest {
     fun formatsColonSeparatedSha256Fingerprint() {
         assertEquals("AA:BB:CC:DD", AppIntegrityVerifier.formatColonHex("aabbccdd"))
     }
+
+    @Test
+    fun officialBetaBuildPassesVerificationWithMatchingOfficialSignature() {
+        val ok = AppIntegrityVerifier.evaluate(
+            isDebugBuild = false,
+            expectedSigningSha256 = sampleOfficialSha,
+            actualSigningSha256 = sampleOfficialSha,
+            actualPackageName = "com.wtmt.voicechanger.beta",
+            actualAppLabel = "WTMVoiceTool Beta",
+            versionName = "2.12.5.6-beta"
+        )
+        assertEquals(IntegrityStatus.OFFICIAL_VERIFIED, ok.status)
+        assertTrue(ok.isOfficial)
+
+        val badSig = AppIntegrityVerifier.evaluate(
+            isDebugBuild = false,
+            expectedSigningSha256 = sampleOfficialSha,
+            actualSigningSha256 = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+            actualPackageName = "com.wtmt.voicechanger.beta",
+            actualAppLabel = "WTMVoiceTool Beta",
+            versionName = "2.12.5.6-beta"
+        )
+        assertEquals(IntegrityStatus.UNOFFICIAL_REPACKAGED, badSig.status)
+
+        val emptyExpected = AppIntegrityVerifier.evaluate(
+            isDebugBuild = false,
+            expectedSigningSha256 = "",
+            actualSigningSha256 = sampleOfficialSha,
+            actualPackageName = "com.wtmt.voicechanger.beta",
+            actualAppLabel = "WTMVoiceTool Beta",
+            versionName = "2.12.5.6-beta"
+        )
+        assertEquals(IntegrityStatus.UNOFFICIAL_REPACKAGED, emptyExpected.status)
+    }
 }

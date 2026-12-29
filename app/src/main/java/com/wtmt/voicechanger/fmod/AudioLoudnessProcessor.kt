@@ -131,20 +131,9 @@ object AudioLoudnessProcessor {
 
         val out = ShortArray(pcm.size)
         if (suppressNoise && linearGain > 1.25f) {
-            val hpBuf = FloatArray(pcm.size)
             val hpAlpha = (1.0 / (1.0 + (2.0 * PI * 75.0) / sr.toDouble())).toFloat()
             val prevX = FloatArray(ch)
             val prevY = FloatArray(ch)
-            for (f in 0 until totalFrames) {
-                val base = f * ch
-                for (c in 0 until ch) {
-                    val x = pcm[base + c].toFloat() / 32768f
-                    val y = hpAlpha * (prevY[c] + x - prevX[c])
-                    prevX[c] = x
-                    prevY[c] = y
-                    hpBuf[base + c] = y
-                }
-            }
 
             val frameLen = (sr / 100).coerceIn(64, 512)
             val numBlocks = (totalFrames + frameLen - 1) / frameLen
@@ -152,6 +141,7 @@ object AudioLoudnessProcessor {
             val nzRms = FloatArray(numBlocks)
             var nzCount = 0
 
+            // Pass 1: streaming 75 Hz high-pass filter + per-frame RMS (zero full-track hpBuf allocation)
             for (blk in 0 until numBlocks) {
                 val fStart = blk * frameLen
                 val fEnd = minOf(totalFrames, fStart + frameLen)
@@ -160,7 +150,11 @@ object AudioLoudnessProcessor {
                 for (f in fStart until fEnd) {
                     val base = f * ch
                     for (c in 0 until ch) {
-                        val s = hpBuf[base + c].toDouble()
+                        val x = pcm[base + c].toFloat() / 32768f
+                        val y = hpAlpha * (prevY[c] + x - prevX[c])
+                        prevX[c] = x
+                        prevY[c] = y
+                        val s = y.toDouble()
                         sumSq += s * s
                         cnt++
                     }
@@ -192,6 +186,9 @@ object AudioLoudnessProcessor {
                 }
             }
 
+            // Pass 2: reset HPF state to 0, re-run inline HPF + envelope smoothing + soft limiter
+            prevX.fill(0f)
+            prevY.fill(0f)
             val atkCoeff = exp(-1.0 / (sr.toDouble() * 0.005)).toFloat()
             val relCoeff = exp(-1.0 / (sr.toDouble() * 0.060)).toFloat()
             var envGain = targetGains[0]
@@ -205,7 +202,11 @@ object AudioLoudnessProcessor {
                 val effGain = linearGain * envGain
                 val base = f * ch
                 for (c in 0 until ch) {
-                    val limited = softLimit(hpBuf[base + c] * effGain)
+                    val x = pcm[base + c].toFloat() / 32768f
+                    val y = hpAlpha * (prevY[c] + x - prevX[c])
+                    prevX[c] = x
+                    prevY[c] = y
+                    val limited = softLimit(y * effGain)
                     out[base + c] = (limited * 32767f).roundToInt().coerceIn(-32768, 32767).toShort()
                 }
             }

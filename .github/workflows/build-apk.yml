@@ -17,9 +17,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   pr-check:
-    name: PR Test & Debug Build (Read-Only, No Secrets)
+    name: PR Test, Debug & Release Build (Read-Only, No Secrets)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -43,41 +47,69 @@ jobs:
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Build Debug & Release APKs (R8 validation)
+        run: gradle assembleDebug assembleRelease --stacktrace
 
-      - name: Verify 16 KB ELF Alignment
+      - name: Verify 16 KB ELF Alignment & APK Page Alignment
         shell: bash
         run: |
           set -euo pipefail
           TMP_DIR=$(mktemp -d)
           trap 'rm -rf "$TMP_DIR"' EXIT
-          unzip -q -o app/build/outputs/apk/debug/app-debug.apk 'lib/arm64-v8a/*.so' -d "$TMP_DIR"
-          SO_COUNT=0
-          FAILED=0
-          for so in "$TMP_DIR"/lib/arm64-v8a/*.so; do
-            [ -f "$so" ] || continue
-            SO_COUNT=$((SO_COUNT + 1))
-            NAME=$(basename "$so")
-            BAD_ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | while read -r align; do
-              dec=$((align))
-              if [ "$dec" -lt 16384 ]; then
-                echo "$align($dec)"
-              fi
-            done)
-            if [ -n "$BAD_ALIGNS" ]; then
-              echo "FAIL  $NAME -> unaligned LOAD segments: $BAD_ALIGNS"
-              FAILED=1
-            else
-              ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | paste -sd ',' -)
-              echo "PASS  $NAME -> LOAD align: $ALIGNS"
-            fi
-          done
-          if [ "$SO_COUNT" -eq 0 ]; then
-            echo "FAIL  No arm64-v8a .so files found in app-debug.apk"
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_SDK"/build-tools/*/ 2>/dev/null | sed 's:/$::' | grep -E '/[0-9]+(\.[0-9]+)+$' | sort -V | tail -n 1 || true)
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          if [ ! -x "$ZIPALIGN" ]; then
+            echo "::error::zipalign not found under ${ANDROID_SDK}/build-tools"
             exit 1
           fi
-          echo "Checked $SO_COUNT arm64-v8a native libraries."
+          ZIPALIGN_HELP=$("$ZIPALIGN" 2>&1 || true)
+          if ! printf '%s\n' "$ZIPALIGN_HELP" | grep -q -- '-P'; then
+            echo "::error::zipalign at ${ZIPALIGN} does not support -P (build-tools 35+ required)"
+            exit 1
+          fi
+          echo "Using zipalign: ${ZIPALIGN}"
+          FAILED=0
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk; do
+            if [ ! -f "$apk" ]; then
+              echo "FAIL  Expected APK missing: $apk"
+              FAILED=1
+              continue
+            fi
+            echo "=== Checking 16 KB ELF alignment: $apk ==="
+            for abi in arm64-v8a x86_64; do
+              rm -rf "$TMP_DIR/lib"
+              unzip -q -o "$apk" "lib/$abi/*.so" -d "$TMP_DIR" || true
+              SO_COUNT=0
+              for so in "$TMP_DIR"/lib/"$abi"/*.so; do
+                [ -f "$so" ] || continue
+                SO_COUNT=$((SO_COUNT + 1))
+                NAME=$(basename "$so")
+                BAD_ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | while read -r align; do
+                  dec=$((align))
+                  if [ "$dec" -lt 16384 ]; then
+                    echo "$align($dec)"
+                  fi
+                done)
+                if [ -n "$BAD_ALIGNS" ]; then
+                  echo "FAIL  $abi/$NAME -> unaligned LOAD segments: $BAD_ALIGNS"
+                  FAILED=1
+                fi
+              done
+              if [ "$SO_COUNT" -eq 0 ]; then
+                echo "FAIL  No $abi .so files found in $apk"
+                FAILED=1
+              else
+                echo "Checked $SO_COUNT $abi native libraries in $apk."
+              fi
+            done
+            if "$ZIPALIGN" -c -P 16 4 "$apk"; then
+              echo "PASS  $apk -> zipalign -c -P 16 4"
+            else
+              echo "FAIL  $apk -> zipalign -c -P 16 4"
+              FAILED=1
+            fi
+          done
           exit "$FAILED"
 
   build:
@@ -97,10 +129,23 @@ jobs:
         id: meta
         shell: bash
         run: |
-          APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          APP_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
-          if [ -z "$APP_VERSION" ]; then
-            echo "Failed to extract versionName from app/build.gradle.kts" >&2
+          read -r APP_VERSION APP_CODE <<< "$(python3 - <<'PY'
+          import pathlib
+          import re
+          text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          match = re.search(r"defaultConfig\s*\{(.*?)\n\s*\}", text, re.S)
+          if not match:
+              raise SystemExit("defaultConfig block not found in app/build.gradle.kts")
+          block = match.group(1)
+          version_name = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', block, re.M)
+          version_code = re.search(r'^\s*versionCode\s*=\s*(\d+)', block, re.M)
+          if not version_name or not version_code:
+              raise SystemExit("Failed to extract versionName/versionCode from defaultConfig")
+          print(f"{version_name.group(1)} {version_code.group(1)}")
+          PY
+          )"
+          if [ -z "$APP_VERSION" ] || [ -z "$APP_CODE" ]; then
+            echo "Failed to extract versionName/versionCode from defaultConfig in app/build.gradle.kts" >&2
             exit 1
           fi
 
@@ -173,6 +218,7 @@ jobs:
             RAW_KS="${{ runner.temp }}/raw.p12"
             FINAL_KS="${{ runner.temp }}/release.p12"
             PEM_TMP="${{ runner.temp }}/bundle.pem"
+            trap 'rm -f "$RAW_KS" "$PEM_TMP"' EXIT
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RAW_KS"
 
             if openssl pkcs12 -in "$RAW_KS" -nodes -passin "pass:$KS_PASS" -out "$PEM_TMP" 2>/dev/null; then
@@ -221,41 +267,73 @@ jobs:
             gradle assembleDebug assembleRelease assembleBeta --stacktrace
           fi
 
-      - name: Verify 16 KB ELF Alignment
+      - name: Verify 16 KB ELF Alignment & APK Page Alignment
         shell: bash
+        env:
+          SHOULD_RELEASE: ${{ steps.meta.outputs.should_release }}
         run: |
           set -euo pipefail
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_SDK"/build-tools/*/ 2>/dev/null | sed 's:/$::' | grep -E '/[0-9]+(\.[0-9]+)+$' | sort -V | tail -n 1 || true)
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          if [ ! -x "$ZIPALIGN" ]; then
+            echo "::error::zipalign not found under ${ANDROID_SDK}/build-tools"
+            exit 1
+          fi
+          ZIPALIGN_HELP=$("$ZIPALIGN" 2>&1 || true)
+          if ! printf '%s\n' "$ZIPALIGN_HELP" | grep -q -- '-P'; then
+            echo "::error::zipalign at ${ZIPALIGN} does not support -P (build-tools 35+ required)"
+            exit 1
+          fi
+          echo "Using zipalign: ${ZIPALIGN}"
           FAILED=0
-          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/beta/app-beta.apk; do
-            [ -f "$apk" ] || continue
+          EXPECTED_APKS=(
+            "app/build/outputs/apk/debug/app-debug.apk"
+            "app/build/outputs/apk/release/app-release.apk"
+          )
+          if [ "$SHOULD_RELEASE" != "true" ]; then
+            EXPECTED_APKS+=("app/build/outputs/apk/beta/app-beta.apk")
+          fi
+          for apk in "${EXPECTED_APKS[@]}"; do
+            if [ ! -f "$apk" ]; then
+              echo "FAIL  Expected APK missing: $apk"
+              FAILED=1
+              continue
+            fi
             echo "=== Checking 16 KB ELF alignment: $apk ==="
-            TMP_DIR=$(mktemp -d)
-            unzip -q -o "$apk" 'lib/arm64-v8a/*.so' -d "$TMP_DIR"
-            SO_COUNT=0
-            for so in "$TMP_DIR"/lib/arm64-v8a/*.so; do
-              [ -f "$so" ] || continue
-              SO_COUNT=$((SO_COUNT + 1))
-              NAME=$(basename "$so")
-              BAD_ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | while read -r align; do
-                dec=$((align))
-                if [ "$dec" -lt 16384 ]; then
-                  echo "$align($dec)"
+            for abi in arm64-v8a x86_64; do
+              rm -rf "$TMP_DIR/lib"
+              unzip -q -o "$apk" "lib/$abi/*.so" -d "$TMP_DIR" || true
+              SO_COUNT=0
+              for so in "$TMP_DIR"/lib/"$abi"/*.so; do
+                [ -f "$so" ] || continue
+                SO_COUNT=$((SO_COUNT + 1))
+                NAME=$(basename "$so")
+                BAD_ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | while read -r align; do
+                  dec=$((align))
+                  if [ "$dec" -lt 16384 ]; then
+                    echo "$align($dec)"
+                  fi
+                done)
+                if [ -n "$BAD_ALIGNS" ]; then
+                  echo "FAIL  $abi/$NAME -> unaligned LOAD segments: $BAD_ALIGNS"
+                  FAILED=1
                 fi
-              done)
-              if [ -n "$BAD_ALIGNS" ]; then
-                echo "FAIL  $NAME -> unaligned LOAD segments: $BAD_ALIGNS"
+              done
+              if [ "$SO_COUNT" -eq 0 ]; then
+                echo "FAIL  No $abi .so files found in $apk"
                 FAILED=1
               else
-                ALIGNS=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | paste -sd ',' -)
-                echo "PASS  $NAME -> LOAD align: $ALIGNS"
+                echo "Checked $SO_COUNT $abi native libraries in $apk."
               fi
             done
-            rm -rf "$TMP_DIR"
-            if [ "$SO_COUNT" -eq 0 ]; then
-              echo "FAIL  No arm64-v8a .so files found in $apk"
-              FAILED=1
+            if "$ZIPALIGN" -c -P 16 4 "$apk"; then
+              echo "PASS  $apk -> zipalign -c -P 16 4"
             else
-              echo "Checked $SO_COUNT arm64-v8a native libraries in $apk."
+              echo "FAIL  $apk -> zipalign -c -P 16 4"
+              FAILED=1
             fi
           done
           exit "$FAILED"
@@ -384,6 +462,7 @@ jobs:
           path: |
             dist/*.apk
             dist/SHA256SUMS.txt
+            app/build/outputs/mapping/**/mapping.txt
           retention-days: 30
 
       - name: Publish GitHub Release with Changelog & SHA-256

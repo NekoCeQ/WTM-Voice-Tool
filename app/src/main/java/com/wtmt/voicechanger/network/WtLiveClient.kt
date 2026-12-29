@@ -5,13 +5,20 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -311,7 +318,7 @@ object WtLiveClient {
         sort: WtLiveSort,
         rawQuery: String = ""
     ): Result<WtLiveFeedPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val bodyBytes = buildFormBody(page, sort, rawQuery).toByteArray(StandardCharsets.UTF_8)
             val conn = (URL(GET_REGULAR_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -326,6 +333,9 @@ object WtLiveClient {
                 setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01")
                 setFixedLengthStreamingMode(bodyBytes.size)
             }
+            val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) runCatching { conn.disconnect() }
+            }
             try {
                 conn.outputStream.use { it.write(bodyBytes) }
                 val code = conn.responseCode
@@ -334,10 +344,16 @@ object WtLiveClient {
                 if (code !in 200..299) {
                     error("请求 WT Live 失败 (HTTP $code)")
                 }
-                parseFeedResponse(text, page)
+                Result.success(parseFeedResponse(text, page))
             } finally {
+                cancelHandle?.dispose()
                 conn.disconnect()
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
+            Result.failure(t)
         }
     }
 
@@ -408,6 +424,7 @@ object WtLiveClient {
             throw ce
         } catch (t: Throwable) {
             runCatching { if (partFile.exists()) partFile.delete() }
+            currentCoroutineContext().ensureActive()
             Result.failure(t)
         }
     }
@@ -435,6 +452,9 @@ object WtLiveClient {
                 setRequestProperty("Accept", "*/*")
                 setRequestProperty("Range", "bytes=0-0")
             }
+            val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) runCatching { conn.disconnect() }
+            }
             try {
                 val code = conn.responseCode
                 if (code in listOf(301, 302, 303, 307, 308)) {
@@ -461,6 +481,7 @@ object WtLiveClient {
                     totalBytes = totalBytes
                 )
             } finally {
+                cancelHandle?.dispose()
                 conn.disconnect()
             }
         }
@@ -478,8 +499,10 @@ object WtLiveClient {
         }
         val ranges = splitDownloadRanges(totalBytes, MULTI_THREAD_COUNT)
         val downloaded = AtomicLong(0L)
-        val lastEmitBytes = AtomicLong(0L)
-        val lastEmitTime = AtomicLong(0L)
+        val progressLock = Any()
+        var lastEmitBytes = 0L
+        var lastEmitTime = 0L
+        var highWaterBytes = 0L
 
         coroutineScope {
             val jobs = ranges.map { range ->
@@ -499,6 +522,9 @@ object WtLiveClient {
                             setRequestProperty("Referer", FEED_SOUNDS_URL)
                             setRequestProperty("Accept", "*/*")
                             setRequestProperty("Range", "bytes=$cursor-${range.last}")
+                        }
+                        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                            if (cause != null) runCatching { conn.disconnect() }
                         }
                         try {
                             val code = conn.responseCode
@@ -521,15 +547,21 @@ object WtLiveClient {
                                         raf.write(buffer, 0, read)
                                         cursor += read
                                         val totalDone = downloaded.addAndGet(read.toLong())
-                                        val now = System.currentTimeMillis()
-                                        val prevBytes = lastEmitBytes.get()
-                                        val prevTime = lastEmitTime.get()
-                                        if (totalDone - prevBytes >= PROGRESS_BYTE_INTERVAL ||
-                                            now - prevTime >= PROGRESS_TIME_INTERVAL_MS
-                                        ) {
-                                            lastEmitBytes.set(totalDone)
-                                            lastEmitTime.set(now)
-                                            onProgress(totalDone, totalBytes)
+                                        val activeNow = currentCoroutineContext().isActive
+                                        if (activeNow) {
+                                            val now = System.currentTimeMillis()
+                                            synchronized(progressLock) {
+                                                if (totalDone > highWaterBytes) {
+                                                    highWaterBytes = totalDone
+                                                }
+                                                if (highWaterBytes - lastEmitBytes >= PROGRESS_BYTE_INTERVAL ||
+                                                    now - lastEmitTime >= PROGRESS_TIME_INTERVAL_MS
+                                                ) {
+                                                    lastEmitBytes = highWaterBytes
+                                                    lastEmitTime = now
+                                                    onProgress(highWaterBytes, totalBytes)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -550,6 +582,7 @@ object WtLiveClient {
                             }
                             delay(CHUNK_RETRY_DELAY_MS)
                         } finally {
+                            cancelHandle?.dispose()
                             conn.disconnect()
                         }
                     }
@@ -561,7 +594,15 @@ object WtLiveClient {
         if (downloaded.get() != totalBytes || partFile.length() != totalBytes) {
             error("分片下载字节校验不一致")
         }
-        onProgress(totalBytes, totalBytes)
+        if (currentCoroutineContext().isActive) {
+            synchronized(progressLock) {
+                if (totalBytes >= highWaterBytes) {
+                    highWaterBytes = totalBytes
+                    lastEmitBytes = totalBytes
+                    onProgress(totalBytes, totalBytes)
+                }
+            }
+        }
     }
 
     private suspend fun downloadSingleThread(
@@ -578,6 +619,9 @@ object WtLiveClient {
             setRequestProperty("User-Agent", MOBILE_USER_AGENT)
             setRequestProperty("Referer", FEED_SOUNDS_URL)
             setRequestProperty("Accept", "*/*")
+        }
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) runCatching { conn.disconnect() }
         }
         try {
             val code = conn.responseCode
@@ -611,7 +655,9 @@ object WtLiveClient {
                         ) {
                             lastEmitBytes = downloaded
                             lastEmitTime = now
-                            onProgress(downloaded, totalBytes)
+                            if (currentCoroutineContext().isActive) {
+                                onProgress(downloaded, totalBytes)
+                            }
                         }
                     }
                     output.flush()
@@ -620,8 +666,11 @@ object WtLiveClient {
             if (downloaded <= 0L || partFile.length() <= 0L) {
                 error("下载到的文件为空")
             }
-            onProgress(downloaded, totalBytes.takeIf { it > 0L } ?: downloaded)
+            if (currentCoroutineContext().isActive) {
+                onProgress(downloaded, totalBytes.takeIf { it > 0L } ?: downloaded)
+            }
         } finally {
+            cancelHandle?.dispose()
             conn.disconnect()
         }
     }
@@ -667,6 +716,10 @@ object WtLiveImageLoader {
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 12_000
 
+    private val loaderScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val concurrencySemaphore = Semaphore(4)
+    private val inFlight = java.util.concurrent.ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+
     private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             return (value.width.toLong() * value.height.toLong() * 4L)
@@ -677,47 +730,70 @@ object WtLiveImageLoader {
 
     fun getCached(url: String): ImageBitmap? = cache.get(url)
 
-    suspend fun load(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
-        if (!url.startsWith("https://", ignoreCase = true)) return@withContext null
-        cache.get(url)?.let { return@withContext it }
-        runCatching {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                instanceFollowRedirects = true
-                setRequestProperty("Referer", WtLiveClient.FEED_SOUNDS_URL)
-            }
-            val bytes = try {
-                if (conn.responseCode !in 200..299) return@withContext null
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
-                var total = 0
-                conn.inputStream.use { input ->
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > MAX_DOWNLOAD_BYTES) return@withContext null
-                        out.write(buf, 0, n)
+    suspend fun load(url: String): ImageBitmap? {
+        if (!url.startsWith("https://", ignoreCase = true)) return null
+        cache.get(url)?.let { return it }
+        val deferred = inFlight.computeIfAbsent(url) {
+            loaderScope.async {
+                try {
+                    concurrencySemaphore.withPermit {
+                        cache.get(url)?.let { return@withPermit it }
+                        fetchAndDecode(url)?.also { cache.put(url, it) }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    inFlight.remove(url)
                 }
-                out.toByteArray()
-            } finally {
-                conn.disconnect()
             }
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            var sampleSize = 1
-            while (bounds.outWidth / sampleSize > TARGET_MAX_WIDTH * 2) {
-                sampleSize *= 2
+        }
+        return deferred.await()
+    }
+
+    private suspend fun fetchAndDecode(url: String): ImageBitmap? {
+        currentCoroutineContext().ensureActive()
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            instanceFollowRedirects = true
+            setRequestProperty("Referer", WtLiveClient.FEED_SOUNDS_URL)
+        }
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) runCatching { conn.disconnect() }
+        }
+        val bytes = try {
+            if (conn.responseCode !in 200..299) return null
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            conn.inputStream.use { input ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > MAX_DOWNLOAD_BYTES) return null
+                    out.write(buf, 0, n)
+                }
             }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
-                ?: return@withContext null
-            val imageBitmap = bmp.asImageBitmap()
-            cache.put(url, imageBitmap)
-            imageBitmap
-        }.getOrNull()
+            out.toByteArray()
+        } finally {
+            cancelHandle?.dispose()
+            conn.disconnect()
+        }
+        currentCoroutineContext().ensureActive()
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        var sampleSize = 1
+        while (maxDim / sampleSize > TARGET_MAX_WIDTH * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        return bmp.asImageBitmap()
     }
 }

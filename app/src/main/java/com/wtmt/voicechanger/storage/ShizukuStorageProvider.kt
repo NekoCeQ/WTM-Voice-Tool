@@ -373,6 +373,9 @@ class ShizukuStorageProvider(
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
                     val jsonStr = svc.listFilesJson(safeDir, recursive)
+                    if (jsonStr.startsWith("__ERR__")) {
+                        error(jsonStr.removePrefix("__ERR__"))
+                    }
                     val arr = JSONArray(jsonStr)
                     val list = ArrayList<GameFileEntry>(arr.length())
                     for (i in 0 until arr.length()) {
@@ -456,30 +459,32 @@ class ShizukuStorageProvider(
                 val writeCmd = "mkdir -p ${quote(destParent)} && cat > ${quote(tmpPath)}"
                 val proc = startRemoteShell(writeCmd)
                 val (writeCode, writeErr) = try {
-                    coroutineScope {
-                        val errJob = async(Dispatchers.IO) {
-                            proc.errorStream.bufferedReader().use { it.readText() }
-                        }
-                        val outJob = async(Dispatchers.IO) {
-                            proc.inputStream.bufferedReader().use { it.readText() }
-                        }
-                        FileInputStream(localSource).use { input ->
-                            proc.outputStream.use { output ->
-                                val buf = ByteArray(64 * 1024)
-                                while (true) {
-                                    val r = input.read(buf)
-                                    if (r <= 0) break
-                                    output.write(buf, 0, r)
-                                }
-                                output.flush()
+                    withTimeout(180_000L) {
+                        coroutineScope {
+                            val errJob = async(Dispatchers.IO) {
+                                proc.errorStream.bufferedReader().use { it.readText() }
                             }
+                            val outJob = async(Dispatchers.IO) {
+                                proc.inputStream.bufferedReader().use { it.readText() }
+                            }
+                            FileInputStream(localSource).use { input ->
+                                proc.outputStream.use { output ->
+                                    val buf = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val r = input.read(buf)
+                                        if (r <= 0) break
+                                        output.write(buf, 0, r)
+                                    }
+                                    output.flush()
+                                }
+                            }
+                            val code = proc.waitFor()
+                            outJob.await()
+                            code to errJob.await()
                         }
-                        val code = proc.waitFor()
-                        outJob.await()
-                        code to errJob.await()
                     }
                 } finally {
-                    runCatching { proc.destroy() }
+                    runCatching { proc.destroyForcibly() }
                 }
 
                 if (writeCode != 0) {
@@ -506,12 +511,22 @@ class ShizukuStorageProvider(
                 localDest.parentFile?.mkdirs()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
-                    val modeFlags = ParcelFileDescriptor.MODE_CREATE or
-                        ParcelFileDescriptor.MODE_WRITE_ONLY or
-                        ParcelFileDescriptor.MODE_TRUNCATE
-                    ParcelFileDescriptor.open(localDest, modeFlags).use { pfd ->
-                        val ok = svc.copyToFd(safeSrc, pfd)
-                        if (!ok) error("Shizuku 读取游戏文件失败: $safeSrc")
+                    val tmpLocal = File(localDest.parentFile, ".tmp_read_${System.nanoTime()}_${localDest.name}")
+                    try {
+                        val modeFlags = ParcelFileDescriptor.MODE_CREATE or
+                            ParcelFileDescriptor.MODE_WRITE_ONLY or
+                            ParcelFileDescriptor.MODE_TRUNCATE
+                        ParcelFileDescriptor.open(tmpLocal, modeFlags).use { pfd ->
+                            val ok = svc.copyToFd(safeSrc, pfd)
+                            if (!ok) error("Shizuku 读取游戏文件失败: $safeSrc")
+                        }
+                        if (!tmpLocal.renameTo(localDest)) {
+                            tmpLocal.copyTo(localDest, overwrite = true)
+                            tmpLocal.delete()
+                        }
+                    } catch (t: Throwable) {
+                        runCatching { tmpLocal.delete() }
+                        throw t
                     }
                     return@runCatching
                 }
@@ -522,33 +537,37 @@ class ShizukuStorageProvider(
                 val tmpLocal = File(localDest.parentFile, ".tmp_read_${System.nanoTime()}_${localDest.name}")
                 val proc = startRemoteShell("cat ${quote(safeSrc)}")
                 val (code, errText) = try {
-                    coroutineScope {
-                        val errJob = async(Dispatchers.IO) {
-                            proc.errorStream.bufferedReader().use { it.readText() }
-                        }
-                        FileOutputStream(tmpLocal).use { out ->
-                            proc.inputStream.use { input ->
-                                val buf = ByteArray(64 * 1024)
-                                while (true) {
-                                    val r = input.read(buf)
-                                    if (r <= 0) break
-                                    out.write(buf, 0, r)
-                                }
-                                out.flush()
+                    withTimeout(180_000L) {
+                        coroutineScope {
+                            val errJob = async(Dispatchers.IO) {
+                                proc.errorStream.bufferedReader().use { it.readText() }
                             }
+                            FileOutputStream(tmpLocal).use { out ->
+                                proc.inputStream.use { input ->
+                                    val buf = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val r = input.read(buf)
+                                        if (r <= 0) break
+                                        out.write(buf, 0, r)
+                                    }
+                                    out.flush()
+                                }
+                            }
+                            val exit = proc.waitFor()
+                            exit to errJob.await()
                         }
-                        val exit = proc.waitFor()
-                        exit to errJob.await()
                     }
+                } catch (t: Throwable) {
+                    runCatching { tmpLocal.delete() }
+                    throw t
                 } finally {
-                    runCatching { proc.destroy() }
+                    runCatching { proc.destroyForcibly() }
                 }
 
                 if (code != 0 || !tmpLocal.exists()) {
                     tmpLocal.delete()
                     error("Shizuku 读取游戏文件失败 (code=$code): ${errText.trim()}")
                 }
-                if (localDest.exists()) localDest.delete()
                 if (!tmpLocal.renameTo(localDest)) {
                     tmpLocal.copyTo(localDest, overwrite = true)
                     tmpLocal.delete()

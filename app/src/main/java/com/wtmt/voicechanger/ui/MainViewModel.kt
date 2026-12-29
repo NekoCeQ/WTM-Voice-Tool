@@ -62,116 +62,23 @@ import com.wtmt.voicechanger.util.AppLogger
 import com.wtmt.voicechanger.util.DiagnosticLogStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
-
-enum class ToastLevel {
-    INFO,
-    SUCCESS,
-    WARNING,
-    ERROR
-}
-
-data class UiToastEvent(
-    val message: String,
-    val level: ToastLevel
-)
-
-enum class AppTab(val label: String) {
-    HOME("首页"),
-    WORKSHOP("工坊"),
-    FILES("文件"),
-    SETTINGS("设置")
-}
-
-enum class WorkshopSubTab(val label: String) {
-    PC_ADAPTER("PC 适配"),
-    STUDIO("自制工坊"),
-    WT_LIVE("资源浏览")
-}
-
-data class WtLiveUiState(
-    val items: List<WtLiveSoundItem> = emptyList(),
-    val isLoading: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val error: String? = null,
-    val page: Int = 0,
-    val hasMore: Boolean = false,
-    val sort: WtLiveSort = WtLiveSort.DOWNLOADS,
-    val query: String = "",
-    val selectedCategory: WtLiveCategory? = null,
-    val hasLoadedOnce: Boolean = false,
-    val downloadingItemId: Long? = null,
-    val downloadProgress: Float = -1f,
-    val downloadStatusText: String = "",
-    val downloadSpeedBytesPerSec: Long = 0L
-)
-
-data class SmartZipPrompt(
-    val uri: Uri? = null,
-    val folderUri: Uri? = null,
-    val bankUris: List<Uri> = emptyList(),
-    val packName: String = "",
-    val hint: PcPackHint
-)
-
-data class BusyTask(
-    val title: String,
-    val message: String,
-    val progress: Float = -1f,
-    val cancellable: Boolean = false
-)
-
-data class UpdateUiState(
-    val isChecking: Boolean = false,
-    val availableRelease: AppReleaseInfo? = null,
-    val showReleaseSheet: Boolean = false,
-    val statusText: String = "点击检查 GitHub Releases 最新版本",
-    val isError: Boolean = false
-)
-
-data class StudioState(
-    val sourceFile: File? = null,
-    val sourceFileName: String = "",
-    val targetBankRelativePath: String = "",
-    val bankInfo: FmodBankInfo? = null,
-    val selectedBlockIndex: Int = 0,
-    val replacementsByBlock: Map<Int, Map<Int, ReplacedSlotAudio>> = emptyMap(),
-    val outputMode: Fsb5Mode = Fsb5Mode.FADPCM,
-    val volumeBoost: VolumeBoostPreset = VolumeBoostPreset.ORIGINAL,
-    val playingSlotIndex: Int? = null,
-    val searchQuery: String = "",
-    val draftSummary: StudioDraftSummary? = null
-) {
-    val activeBlock: Fsb5ContainerInfo?
-        get() = bankInfo?.fsb5Blocks?.getOrNull(selectedBlockIndex)
-
-    val replacements: Map<Int, ReplacedSlotAudio>
-        get() = replacementsByBlock[selectedBlockIndex].orEmpty()
-
-    val totalReplacedAcrossBlocks: Int
-        get() = replacementsByBlock.values.sumOf { it.size }
-
-    val isPreloadedBank: Boolean
-        get() {
-            val targetName = targetBankRelativePath.replace('\\', '/').substringAfterLast('/').lowercase()
-            val srcName = sourceFileName.ifBlank { sourceFile?.name.orEmpty() }
-                .replace('\\', '/').substringAfterLast('/').lowercase()
-            return targetName in PreloadedBankGuard.PRELOADED_BANK_NAMES ||
-                srcName in PreloadedBankGuard.PRELOADED_BANK_NAMES
-        }
-}
+import java.util.concurrent.atomic.AtomicLong
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -182,6 +89,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val pcAdapter = app.pcVoicePackAdapter
     private val previewPlayer = AudioPreviewPlayer()
     private val studioDraftStore = StudioDraftStore(app)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val draftWriteDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     val config: StateFlow<AppConfig> = configStore.config
     val storageOverview: StateFlow<StorageOverview> = storageManager.overview
@@ -219,6 +128,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var wtLiveFetchJob: Job? = null
     private var wtLiveDownloadJob: Job? = null
+    private val wtLiveDownloadGeneration = AtomicLong(0L)
+
+    private val scanGameDirLock = Any()
+    private var scanGameDirJob: Job? = null
+    private var scanGameDirGeneration = 0L
+
+    private val refreshStorageLock = Any()
+    private var refreshStorageJob: Job? = null
+    private var refreshStorageGeneration = 0L
+
+    private var previewDecodeJob: Job? = null
+    private val previewGeneration = AtomicLong(0L)
 
     private val _studioState = MutableStateFlow(StudioState())
     val studioState: StateFlow<StudioState> = _studioState.asStateFlow()
@@ -226,45 +147,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _busyTask = MutableStateFlow<BusyTask?>(null)
     val busyTask: StateFlow<BusyTask?> = _busyTask.asStateFlow()
 
-    @Volatile
-    private var activeCancelFlag: AtomicBoolean? = null
-    private var activeCancellableJob: Job? = null
-    private val exclusiveTaskRunning = AtomicBoolean(false)
+    private val exclusiveTaskRunner = ExclusiveTaskRunner(
+        scope = viewModelScope,
+        busyTask = _busyTask,
+        onRejected = { toast("已有任务正在进行，请等待完成或先取消") },
+        onCancelStarted = { toast("正在终止当前任务") }
+    )
 
-    private fun tryAcquireExclusiveTask(): Boolean {
-        if (_busyTask.value != null || !exclusiveTaskRunning.compareAndSet(false, true)) {
-            toast("已有任务正在进行，请等待完成或先取消")
-            return false
-        }
-        return true
-    }
+    private fun tryAcquireExclusiveTask(notifyOnReject: Boolean = true): ExclusiveTaskToken? =
+        exclusiveTaskRunner.tryAcquire(notifyOnReject)
 
-    private fun releaseExclusiveTask() {
-        _busyTask.value = null
-        exclusiveTaskRunning.set(false)
-    }
+    private fun releaseExclusiveTask(token: ExclusiveTaskToken) = exclusiveTaskRunner.release(token)
 
-    fun cancelCurrentTask() {
-        val flag = activeCancelFlag
-        val job = activeCancellableJob
-        if (flag == null && job == null) {
-            releaseExclusiveTask()
-            return
-        }
-        flag?.set(true)
-        job?.cancel()
-        _busyTask.value = _busyTask.value?.copy(message = "正在等待后台任务安全收尾...", cancellable = false)
-        // Safety timeout: if a blocking native/IO call ignores cancellation, unlock UI after 2.5s
-        viewModelScope.launch {
-            delay(2500L)
-            if (activeCancelFlag === flag && activeCancellableJob === job) {
-                activeCancelFlag = null
-                activeCancellableJob = null
-                releaseExclusiveTask()
-            }
-        }
-        toast("正在终止当前任务")
-    }
+    private fun setBusyTask(token: ExclusiveTaskToken, task: BusyTask) = exclusiveTaskRunner.setBusy(token, task)
+
+    private fun clearBusyTask(token: ExclusiveTaskToken) = exclusiveTaskRunner.clearBusy(token)
+
+    private fun runExclusiveTask(
+        cancellable: Boolean = false,
+        block: suspend (ExclusiveTaskToken) -> Unit
+    ): Boolean = exclusiveTaskRunner.run(cancellable, block)
+
+    fun cancelCurrentTask() = exclusiveTaskRunner.cancelCurrent()
 
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
@@ -275,7 +179,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _logPreviewText = MutableStateFlow<String?>(null)
     val logPreviewText: StateFlow<String?> = _logPreviewText.asStateFlow()
 
-    private val _snackbarEvents = MutableSharedFlow<UiToastEvent>(extraBufferCapacity = 8)
+    private val _snackbarEvents = MutableSharedFlow<UiToastEvent>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val snackbarEvents: SharedFlow<UiToastEvent> = _snackbarEvents.asSharedFlow()
 
     private val _shareFileEvent = MutableSharedFlow<Pair<File, String>>(extraBufferCapacity = 4)
@@ -404,18 +311,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
             }
-            if (!tryAcquireExclusiveTask()) return@launch
-            try {
-                _busyTask.value = BusyTask("检测压缩包结构", "正在识别语音包格式...")
+            runExclusiveTask { token ->
+                setBusyTask(token, BusyTask("检测压缩包结构", "正在识别语音包格式..."))
                 val hint = repository.detectPcPackSignature(uri, currentPreloadedReferenceSizes())
-                releaseExclusiveTask()
                 if (hint.isLikelyPcPack) {
                     _pendingSmartZip.value = SmartZipPrompt(uri = uri, hint = hint)
                 } else {
-                    importZipPack(uri)
+                    // Detection and import share the same exclusive token to avoid re-entering the lock.
+                    performImportZipPack(uri, token)
                 }
-            } finally {
-                if (exclusiveTaskRunning.get()) releaseExclusiveTask()
             }
         }
     }
@@ -435,10 +339,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun acceptSmartZipAsMobilePack() {
         val prompt = _pendingSmartZip.value ?: return
         _pendingSmartZip.value = null
+        val folderUri = prompt.folderUri
+        val bankUris = prompt.bankUris
         when {
             prompt.uri != null -> importZipPack(prompt.uri)
-            prompt.folderUri != null -> performImportFolderPack(prompt.folderUri)
-            prompt.bankUris.isNotEmpty() -> performImportBankFiles(prompt.bankUris, prompt.packName)
+            folderUri != null -> runExclusiveTask { token ->
+                performImportFolderPack(folderUri, token)
+            }
+            bankUris.isNotEmpty() -> runExclusiveTask { token ->
+                performImportBankFiles(bankUris, prompt.packName, token)
+            }
         }
     }
 
@@ -488,27 +398,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshStorageAndGameDir() {
-        viewModelScope.launch {
-            val overview = storageManager.refreshStatuses()
-            val selectedStatus = overview.statuses[overview.selectedMode]
-            AppLogger.i(
-                "Storage",
-                "refreshStatuses: selected=${overview.selectedMode.name}, ready=${overview.isReady}, " +
-                    "state=${selectedStatus?.state}, msg=${selectedStatus?.message}"
-            )
-            if (overview.isReady) {
-                scanGameSoundDir(silent = true)
-            } else {
-                _gameFiles.value = emptyList()
+        val generation = synchronized(refreshStorageLock) {
+            refreshStorageGeneration += 1
+            refreshStorageJob?.cancel()
+            refreshStorageGeneration
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val overview = storageManager.refreshStatuses()
+                val isLatest = synchronized(refreshStorageLock) { refreshStorageGeneration == generation }
+                if (!isLatest) return@launch
+                val selectedStatus = overview.statuses[overview.selectedMode]
+                AppLogger.i(
+                    "Storage",
+                    "refreshStatuses: selected=${overview.selectedMode.name}, ready=${overview.isReady}, " +
+                        "state=${selectedStatus?.state}, msg=${selectedStatus?.message}"
+                )
+                if (overview.isReady) {
+                    scanGameSoundDir(silent = true)
+                } else {
+                    _gameFiles.value = emptyList()
+                }
+            } finally {
+                synchronized(refreshStorageLock) {
+                    if (refreshStorageGeneration == generation) {
+                        refreshStorageJob = null
+                    }
+                }
             }
         }
+        val shouldStart = synchronized(refreshStorageLock) {
+            if (refreshStorageGeneration == generation) {
+                refreshStorageJob = job
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldStart) job.start() else job.cancel()
     }
 
     fun requestRootAccess() {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("检测 Root 权限", "正在请求 su 授权，请在弹窗中允许...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("检测 Root 权限", "正在请求 su 授权，请在弹窗中允许..."))
             val overview = storageManager.requestRootAndRefresh()
-            _busyTask.value = null
+            clearBusyTask(token)
             if (overview.statuses[AccessMode.ROOT]?.isReady == true) {
                 toast("Root 权限已获取")
                 scanGameSoundDir(silent = true)
@@ -538,17 +472,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pairAndActivateWirelessAdbManual(host: String, pairingPort: Int, pairingCode: String) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("无线调试配对", "正在与本机 adbd 建立 TLS 配对...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("无线调试配对", "正在与本机 adbd 建立 TLS 配对..."))
             val pairRes = storageManager.pairWirelessAdb(host, pairingPort, pairingCode)
             if (pairRes.isFailure) {
-                _busyTask.value = null
+                clearBusyTask(token)
                 toast("配对失败: ${pairRes.exceptionOrNull()?.message ?: "未知错误"}")
-                return@launch
+                return@runExclusiveTask
             }
-            _busyTask.value = BusyTask("激活离线保活", "配对成功，正在启动独立离线守护进程...")
+            setBusyTask(token, BusyTask("激活离线保活", "配对成功，正在启动独立离线守护进程..."))
             val actRes = storageManager.activateWirelessAdbDaemon()
-            _busyTask.value = null
+            clearBusyTask(token)
             actRes.onSuccess { msg ->
                 toast(msg)
                 scanGameSoundDir(silent = true)
@@ -559,10 +493,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun activateWirelessAdbDaemon(manualHost: String? = null, manualPort: Int? = null) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("激活无线 ADB 保活", "正在连接本机无线调试并启动独立守护进程...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("激活无线 ADB 保活", "正在连接本机无线调试并启动独立守护进程..."))
             val res = storageManager.activateWirelessAdbDaemon(manualHost, manualPort)
-            _busyTask.value = null
+            clearBusyTask(token)
             res.onSuccess { msg ->
                 toast(msg)
                 scanGameSoundDir(silent = true)
@@ -573,17 +507,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopWirelessAdbDaemon() {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("停止保活守护进程", "正在优雅关闭本机 ADB 守护进程...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("停止保活守护进程", "正在优雅关闭本机 ADB 守护进程..."))
             storageManager.stopWirelessAdbDaemon()
-            _busyTask.value = null
+            clearBusyTask(token)
             toast("已停止离线保活守护进程")
         }
     }
 
     fun onSafTreeGranted(uri: Uri) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("校验 SAF 目录", "正在检查所选目录是否为游戏语音目录...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("校验 SAF 目录", "正在检查所选目录是否为游戏语音目录..."))
             val checkRes = withContext(Dispatchers.IO) {
                 runCatching {
                     val doc = DocumentFile.fromTreeUri(app, uri)
@@ -598,11 +532,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ).getOrThrow()
                 }
             }
-            _busyTask.value = null
+            clearBusyTask(token)
 
             checkRes.onFailure { e ->
                 toast(e.message ?: "所选 SAF 目录未通过安全校验，请重新选择游戏 files/sound 目录")
-                return@launch
+                return@runExclusiveTask
             }
 
             runCatching {
@@ -626,20 +560,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("已切换为「${mode.shortLabel}」权限引擎")
     }
 
-    fun updateGamePathConfig(packageName: String, soundSubPath: String, customOverride: String) {
+    fun updateGamePathConfig(packageName: String, soundSubPath: String, customOverride: String): Boolean {
+        val newPackageName = packageName.trim().ifEmpty { AppConfig.DEFAULT_PACKAGE_NAME }
+        val newSoundSubPath = soundSubPath.trim().trim('/')
+        val newCustomOverride = customOverride.trim().ifEmpty { null }
         val candidate = configStore.current.copy(
-            packageName = packageName.trim().ifEmpty { AppConfig.DEFAULT_PACKAGE_NAME },
-            soundSubPath = soundSubPath.trim().trim('/'),
-            customSoundRootOverride = customOverride.trim().ifEmpty { null }
+            packageName = newPackageName,
+            soundSubPath = newSoundSubPath,
+            customSoundRootOverride = newCustomOverride
         )
         val validation = PathSafetyGuard.validateGameSoundPath(candidate.resolvedSoundDir)
         if (validation.isFailure) {
             toast(validation.exceptionOrNull()?.message ?: "目标游戏路径未通过安全校验")
-            return
+            return false
         }
-        configStore.update { candidate }
+        configStore.update {
+            it.copy(
+                packageName = newPackageName,
+                soundSubPath = newSoundSubPath,
+                customSoundRootOverride = newCustomOverride
+            )
+        }
         refreshStorageAndGameDir()
         toast("目标路径已通过校验并更新")
+        return true
     }
 
     fun resetGamePathToDefault() {
@@ -889,39 +833,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scanGameSoundDir(silent: Boolean = false) {
-        viewModelScope.launch {
-            _isScanningGameDir.value = true
-            val res = repository.scanGameSoundDir()
-            _isScanningGameDir.value = false
-            res.onSuccess { items ->
-                _gameFiles.value = items
-                AppLogger.i("Storage", "scanGameSoundDir ok: ${items.size} files in ${configStore.current.resolvedSoundDir}")
-                if (!silent) toast("扫描完成：共 ${items.size} 个文件")
-            }.onFailure { err ->
-                AppLogger.e("Storage", "scanGameSoundDir failed", err)
-                if (!silent) toast("扫描目录失败: ${err.message}")
+        val generation = synchronized(scanGameDirLock) {
+            scanGameDirGeneration += 1
+            scanGameDirJob?.cancel()
+            scanGameDirGeneration
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                _isScanningGameDir.value = true
+                val res = repository.scanGameSoundDir()
+                val isLatest = synchronized(scanGameDirLock) { scanGameDirGeneration == generation }
+                if (!isLatest) return@launch
+                res.onSuccess { items ->
+                    _gameFiles.value = items
+                    AppLogger.i("Storage", "scanGameSoundDir ok: ${items.size} files in ${configStore.current.resolvedSoundDir}")
+                    if (!silent) toast("扫描完成：共 ${items.size} 个文件")
+                }.onFailure { err ->
+                    AppLogger.e("Storage", "scanGameSoundDir failed", err)
+                    if (!silent) toast("扫描目录失败: ${err.message}")
+                }
+            } finally {
+                synchronized(scanGameDirLock) {
+                    if (scanGameDirGeneration == generation) {
+                        scanGameDirJob = null
+                        _isScanningGameDir.value = false
+                    }
+                }
             }
         }
+        val shouldStart = synchronized(scanGameDirLock) {
+            if (scanGameDirGeneration == generation) {
+                scanGameDirJob = job
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldStart) job.start() else job.cancel()
     }
 
     // ==================== Voice Packs ====================
 
     fun importZipPack(uri: Uri) {
-        if (!tryAcquireExclusiveTask()) return
-        viewModelScope.launch {
-            try {
-                _busyTask.value = BusyTask("导入语音包", "正在解析 ZIP 文件...", 0f)
-                val res = repository.importFromZipUri(uri) { p, msg ->
-                    _busyTask.value = BusyTask("导入语音包", msg, p)
-                }
-                res.onSuccess { pack ->
-                    handleImportedPackSuccess(pack)
-                }.onFailure { e ->
-                    toast("导入失败: ${e.message}")
-                }
-            } finally {
-                releaseExclusiveTask()
-            }
+        runExclusiveTask { token ->
+            performImportZipPack(uri, token)
+        }
+    }
+
+    private suspend fun performImportZipPack(uri: Uri, token: ExclusiveTaskToken) {
+        setBusyTask(token, BusyTask("导入语音包", "正在解析 ZIP 文件...", 0f))
+        val res = repository.importFromZipUri(uri) { p, msg ->
+            setBusyTask(token, BusyTask("导入语音包", msg, p))
+        }
+        res.onSuccess { pack ->
+            handleImportedPackSuccess(pack)
+        }.onFailure { e ->
+            toast("导入失败: ${e.message}")
         }
     }
 
@@ -976,104 +943,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (skippedCount > 0) {
                 toast("已自动过滤 $skippedCount 个非 .bank/.fsb 文件")
             }
-            if (!tryAcquireExclusiveTask()) return@launch
-            val hint = try {
-                _busyTask.value = BusyTask("检测音频文件", "正在识别语音包格式...")
-                repository.detectPcPackSignatureFromUris(validUris, packName, currentPreloadedReferenceSizes())
-            } finally {
-                releaseExclusiveTask()
-            }
-            if (hint.isLikelyPcPack) {
-                _pendingSmartZip.value = SmartZipPrompt(bankUris = validUris, packName = packName, hint = hint)
-            } else {
-                performImportBankFiles(validUris, packName)
+            runExclusiveTask { token ->
+                setBusyTask(token, BusyTask("检测音频文件", "正在识别语音包格式..."))
+                val hint = repository.detectPcPackSignatureFromUris(validUris, packName, currentPreloadedReferenceSizes())
+                if (hint.isLikelyPcPack) {
+                    _pendingSmartZip.value = SmartZipPrompt(bankUris = validUris, packName = packName, hint = hint)
+                } else {
+                    performImportBankFiles(validUris, packName, token)
+                }
             }
         }
     }
 
-    private fun performImportBankFiles(uris: List<Uri>, packName: String) {
+    private suspend fun performImportBankFiles(uris: List<Uri>, packName: String, token: ExclusiveTaskToken) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("导入 Bank 文件", "正在复制并校验...", 0f)
-            val res = repository.importFromBankUris(uris, packName) { p, msg ->
-                _busyTask.value = BusyTask("导入 Bank 文件", msg, p)
-            }
-            _busyTask.value = null
-            res.onSuccess(::handleImportedPackSuccess).onFailure { e ->
-                toast("导入失败: ${e.message}")
-            }
+        setBusyTask(token, BusyTask("导入 Bank 文件", "正在复制并校验...", 0f))
+        val res = repository.importFromBankUris(uris, packName) { p, msg ->
+            setBusyTask(token, BusyTask("导入 Bank 文件", msg, p))
+        }
+        clearBusyTask(token)
+        res.onSuccess(::handleImportedPackSuccess).onFailure { e ->
+            toast("导入失败: ${e.message}")
         }
     }
 
     fun importFolderPack(treeUri: Uri) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("检测文件夹结构", "正在识别语音包格式...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("检测文件夹结构", "正在识别语音包格式..."))
             val hint = repository.detectPcPackSignatureFromFolder(treeUri, currentPreloadedReferenceSizes())
-            _busyTask.value = null
             if (hint.isLikelyPcPack) {
                 _pendingSmartZip.value = SmartZipPrompt(folderUri = treeUri, hint = hint)
             } else {
-                performImportFolderPack(treeUri)
+                performImportFolderPack(treeUri, token)
             }
         }
     }
 
-    private fun performImportFolderPack(treeUri: Uri) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("导入文件夹语音包", "正在扫描文件夹...", 0f)
-            val res = repository.importFromFolderUri(treeUri) { p, msg ->
-                _busyTask.value = BusyTask("导入文件夹语音包", msg, p)
-            }
-            _busyTask.value = null
-            res.onSuccess(::handleImportedPackSuccess).onFailure { e ->
-                toast("导入失败: ${e.message}")
-            }
+    private suspend fun performImportFolderPack(treeUri: Uri, token: ExclusiveTaskToken) {
+        setBusyTask(token, BusyTask("导入文件夹语音包", "正在扫描文件夹...", 0f))
+        val res = repository.importFromFolderUri(treeUri) { p, msg ->
+            setBusyTask(token, BusyTask("导入文件夹语音包", msg, p))
+        }
+        clearBusyTask(token)
+        res.onSuccess(::handleImportedPackSuccess).onFailure { e ->
+            toast("导入失败: ${e.message}")
         }
     }
 
     fun applyVoicePack(packId: String) {
-        if (!tryAcquireExclusiveTask()) return
-        viewModelScope.launch {
-            try {
-                _busyTask.value = BusyTask("应用语音包", "正在准备文件...", 0f)
-                val res = repository.applyPack(packId) { p, msg ->
-                    _busyTask.value = BusyTask("应用语音包", msg, p)
-                }
-                res.onSuccess { r ->
-                    AppLogger.i("Pack", "applyPack ok: ${r.packName}, replaced=${r.replacedCount}, backedUp=${r.backedUpCount}")
-                    toast("已应用「${r.packName}」：替换 ${r.replacedCount} 个，新备份 ${r.backedUpCount} 个原版文件")
-                    scanGameSoundDir(silent = true)
-                }.onFailure { e ->
-                    AppLogger.e("Pack", "applyPack failed: packId=$packId", e)
-                    toast("应用失败: ${e.message}")
-                }
-            } finally {
-                releaseExclusiveTask()
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("应用语音包", "正在准备文件...", 0f))
+            val res = repository.applyPack(packId) { p, msg ->
+                setBusyTask(token, BusyTask("应用语音包", msg, p))
+            }
+            res.onSuccess { r ->
+                AppLogger.i("Pack", "applyPack ok: ${r.packName}, replaced=${r.replacedCount}, backedUp=${r.backedUpCount}")
+                toast("已应用「${r.packName}」：替换 ${r.replacedCount} 个，新备份 ${r.backedUpCount} 个原版文件")
+                clearBusyTask(token)
+                scanGameSoundDir(silent = true)
+            }.onFailure { e ->
+                AppLogger.e("Pack", "applyPack failed: packId=$packId", e)
+                toast("应用失败: ${e.message}")
             }
         }
     }
 
     fun restoreOriginalVoice() {
-        if (!tryAcquireExclusiveTask()) return
-        viewModelScope.launch {
-            try {
-                _busyTask.value = BusyTask("还原原版语音", "正在恢复备份文件...", 0f)
-                val res = repository.restoreOriginal { p, msg ->
-                    _busyTask.value = BusyTask("还原原版语音", msg, p)
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("还原原版语音", "正在恢复备份文件...", 0f))
+            val res = repository.restoreOriginal { p, msg ->
+                setBusyTask(token, BusyTask("还原原版语音", msg, p))
+            }
+            res.onSuccess { r ->
+                AppLogger.i("Pack", "restoreOriginal ok: restored=${r.restoredCount}, deletedAdded=${r.deletedAddedCount}")
+                if (HotSwapService.status.value.isRunning) {
+                    HotSwapService.stopHotSwap(app)
                 }
-                res.onSuccess { r ->
-                    AppLogger.i("Pack", "restoreOriginal ok: restored=${r.restoredCount}, deletedAdded=${r.deletedAddedCount}")
-                    if (HotSwapService.status.value.isRunning) {
-                        HotSwapService.stopHotSwap(app)
-                    }
-                    toast("还原完成：恢复 ${r.restoredCount} 个原版文件，清理 ${r.deletedAddedCount} 个新增文件")
-                    scanGameSoundDir(silent = true)
-                }.onFailure { e ->
-                    AppLogger.e("Pack", "restoreOriginal failed", e)
-                    toast("还原失败: ${e.message}")
-                }
-            } finally {
-                releaseExclusiveTask()
+                toast("还原完成：恢复 ${r.restoredCount} 个原版文件，清理 ${r.deletedAddedCount} 个新增文件")
+                clearBusyTask(token)
+                scanGameSoundDir(silent = true)
+            }.onFailure { e ->
+                AppLogger.e("Pack", "restoreOriginal failed", e)
+                toast("还原失败: ${e.message}")
             }
         }
     }
@@ -1114,10 +1065,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportPackZip(packId: String) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("导出语音包", "正在打包 ZIP...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("导出语音包", "正在打包 ZIP..."))
             val res = repository.exportPackToZip(packId)
-            _busyTask.value = null
+            clearBusyTask(token)
             res.onSuccess { file ->
                 _shareFileEvent.tryEmit(file to "application/zip")
             }.onFailure { e ->
@@ -1133,75 +1084,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         newPackName: String? = null,
         selectedRelativePaths: Set<String>? = null,
         suppressNoise: Boolean = true
-    ) {
+    ): Boolean {
         if (!preset.isActive) {
             toast("请选择需要增强的音量档位")
-            return
+            return false
         }
-        if (!tryAcquireExclusiveTask()) return
-        val cancelFlag = AtomicBoolean(false)
-        activeCancelFlag = cancelFlag
-        activeCancellableJob = viewModelScope.launch {
+        return runExclusiveTask(cancellable = true) { token ->
+            val cancelFlag = token.cancelFlag
             val startMs = System.currentTimeMillis()
-            try {
-                AppLogger.i(
-                    "Boost",
-                    "start: packId=$packId, preset=${preset.name}, overwrite=$overwriteExisting, " +
-                        "suppressNoise=$suppressNoise, selected=${selectedRelativePaths?.size ?: -1}, native=${NativeAudioBridge.isAvailable}"
-                )
-                _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f, cancellable = true)
-                val res = withContext(Dispatchers.IO) {
-                    FsbVorbisRebuilder.ensureLoaded(app)
-                    repository.boostVoicePackVolume(
-                        packId = packId,
-                        preset = preset,
-                        overwriteExisting = overwriteExisting,
-                        newPackName = newPackName,
-                        selectedRelativePaths = selectedRelativePaths,
-                        suppressNoise = suppressNoise,
-                        externalSampleDecoderFactory = { FsbVorbisBatchDecoder() },
-                        isCancelled = { cancelFlag.get() },
-                        onProgress = { p, msg ->
-                            if (!cancelFlag.get()) {
-                                _busyTask.value = BusyTask("音量增强 (${preset.shortLabel})", msg, p, cancellable = true)
-                            }
+            AppLogger.i(
+                "Boost",
+                "start: packId=$packId, preset=${preset.name}, overwrite=$overwriteExisting, " +
+                    "suppressNoise=$suppressNoise, selected=${selectedRelativePaths?.size ?: -1}, native=${NativeAudioBridge.isAvailable}"
+            )
+            setBusyTask(token, BusyTask("音量增强 (${preset.shortLabel})", "正在加载音频码本与准备解码...", 0f, cancellable = true))
+            val res = withContext(Dispatchers.IO) {
+                FsbVorbisRebuilder.ensureLoaded(app)
+                repository.boostVoicePackVolume(
+                    packId = packId,
+                    preset = preset,
+                    overwriteExisting = overwriteExisting,
+                    newPackName = newPackName,
+                    selectedRelativePaths = selectedRelativePaths,
+                    suppressNoise = suppressNoise,
+                    externalSampleDecoderFactory = { FsbVorbisBatchDecoder() },
+                    isCancelled = { cancelFlag.get() },
+                    onProgress = { p, msg ->
+                        if (!cancelFlag.get()) {
+                            setBusyTask(token, BusyTask("音量增强 (${preset.shortLabel})", msg, p, cancellable = true))
                         }
-                    )
-                }
-                if (cancelFlag.get()) return@launch
-                res.onSuccess { boostedPack ->
-                    val elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0
-                    AppLogger.i("Boost", "done: pack=${boostedPack.name}, elapsed=${"%.1f".format(elapsedSec)}s")
-                    selectPackAutoSlot(boostedPack)
-                    val modeTip = when {
-                        overwriteExisting -> "已覆盖原语音包"
-                        packs.value.none { it.id != boostedPack.id } -> "已另存为新语音包并设为当前选中"
-                        else -> "已另存为新语音包"
                     }
-                    toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
-                }.onFailure { e ->
-                    if (e !is CancellationException) {
-                        AppLogger.e("Boost", "failed: packId=$packId", e)
-                        toast("音量增强失败: ${e.message ?: "未知错误"}")
-                    }
+                )
+            }
+            if (cancelFlag.get()) return@runExclusiveTask
+            res.onSuccess { boostedPack ->
+                val elapsedSec = (System.currentTimeMillis() - startMs) / 1000.0
+                AppLogger.i("Boost", "done: pack=${boostedPack.name}, elapsed=${"%.1f".format(elapsedSec)}s")
+                selectPackAutoSlot(boostedPack)
+                val modeTip = when {
+                    overwriteExisting -> "已覆盖原语音包"
+                    packs.value.none { it.id != boostedPack.id } -> "已另存为新语音包并设为当前选中"
+                    else -> "已另存为新语音包"
                 }
-            } finally {
-                if (activeCancelFlag === cancelFlag) {
-                    activeCancelFlag = null
-                    activeCancellableJob = null
-                    releaseExclusiveTask()
+                toast("「${boostedPack.name}」音量增强完成（${preset.shortLabel}），$modeTip")
+            }.onFailure { e ->
+                if (e !is CancellationException) {
+                    AppLogger.e("Boost", "failed: packId=$packId", e)
+                    toast("音量增强失败: ${e.message ?: "未知错误"}")
                 }
             }
         }
     }
 
     fun exportGameFile(entry: GameFileEntry) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("提取游戏音频", "正在提取 ${entry.name}...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("提取游戏音频", "正在提取 ${entry.name}..."))
             val outDir = File(app.filesDir, "exports").apply { mkdirs() }
             val dest = File(outDir, entry.name)
             val res = repository.extractGameFileToLocal(entry, dest)
-            _busyTask.value = null
+            clearBusyTask(token)
             res.onSuccess { file ->
                 _shareFileEvent.tryEmit(file to "application/octet-stream")
             }.onFailure { e ->
@@ -1226,14 +1167,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
             }
-            if (!tryAcquireExclusiveTask()) return@launch
-            try {
-                _busyTask.value = BusyTask("分析 PC 语音包", "正在解压并解析 FMOD Bank 结构...")
-                pcAdapter.disposeSession(_pcSession.value)
-                _pcSuggestedAuthor.value = null
+            runExclusiveTask { token ->
+                setBusyTask(token, BusyTask("分析 PC 语音包", "正在解压并解析 FMOD Bank 结构..."))
                 val res = pcAdapter.inspectZip(uri, LanguageTarget.AUTO_MATCH)
                 res.onSuccess { session ->
-                    _pcSession.value = session
+                    replacePcSession(session, suggestedAuthor = null)
                     val enabledCount = session.items.count { it.enabled }
                     AppLogger.i(
                         "PcAdapter",
@@ -1245,21 +1183,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     AppLogger.e("PcAdapter", "inspectZip failed", e)
                     toast("解析 PC 语音包失败: ${e.message}")
                 }
-            } finally {
-                releaseExclusiveTask()
             }
         }
     }
 
+    private fun replacePcSession(session: PcAdaptSession, suggestedAuthor: String?) {
+        val oldSession = _pcSession.value
+        _pcSession.value = session
+        _pcSuggestedAuthor.value = suggestedAuthor
+        if (oldSession != null && oldSession !== session) {
+            pcAdapter.disposeSession(oldSession)
+        }
+    }
+
     fun inspectPcFolder(treeUri: Uri) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("分析 PC 语音包", "正在扫描目录与解析 FMOD Bank...")
-            pcAdapter.disposeSession(_pcSession.value)
-            _pcSuggestedAuthor.value = null
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("分析 PC 语音包", "正在扫描目录与解析 FMOD Bank..."))
             val res = pcAdapter.inspectFolder(treeUri, LanguageTarget.AUTO_MATCH)
-            _busyTask.value = null
             res.onSuccess { session ->
-                _pcSession.value = session
+                replacePcSession(session, suggestedAuthor = null)
                 toast("已识别 ${session.items.size} 个 .bank 文件")
             }.onFailure { e ->
                 toast("解析文件夹失败: ${e.message}")
@@ -1268,14 +1210,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun inspectPcBankUris(uris: List<Uri>, packName: String) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("分析 PC 语音包", "正在读取音频文件并解析 FMOD Bank...")
-            pcAdapter.disposeSession(_pcSession.value)
-            _pcSuggestedAuthor.value = null
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("分析 PC 语音包", "正在读取音频文件并解析 FMOD Bank..."))
             val res = pcAdapter.inspectBankUris(uris, packName, LanguageTarget.AUTO_MATCH)
-            _busyTask.value = null
             res.onSuccess { session ->
-                _pcSession.value = session
+                replacePcSession(session, suggestedAuthor = null)
                 toast("已识别 ${session.items.size} 个 .bank 文件")
             }.onFailure { e ->
                 toast("解析音频文件失败: ${e.message}")
@@ -1305,10 +1244,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun updatePcMappingTarget(itemId: String, newTargetRelativePath: String) {
-        val current = _pcSession.value ?: return
+    fun updatePcMappingTarget(itemId: String, newTargetRelativePath: String): Boolean {
+        val current = _pcSession.value ?: return false
+        if (current.items.none { it.id == itemId }) return false
         val cleaned = newTargetRelativePath.trim()
-        if (cleaned.isEmpty() || cleaned.contains(" / ")) return
+        if (cleaned.isEmpty() || cleaned.contains(" / ")) {
+            toast("目标路径无效，请输入位于 files/sound/ 下的相对路径")
+            return false
+        }
         val matchedExisting = current.detectedGameBanks.any { it.equals(cleaned, ignoreCase = true) }
         val updatedItems = current.items.map { item ->
             if (item.id == itemId) {
@@ -1333,6 +1276,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 sfxPoolTargetPaths = current.sfxPoolTargetPaths
             )
         )
+        return true
     }
 
     fun clearPcSession() {
@@ -1343,43 +1287,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun buildAdaptedMobilePack(packName: String, author: String) {
         val session = _pcSession.value ?: return
-        if (!tryAcquireExclusiveTask()) return
-        val cancelFlag = AtomicBoolean(false)
-        activeCancelFlag = cancelFlag
-        activeCancellableJob = viewModelScope.launch {
-            try {
-                _busyTask.value = BusyTask("生成手游语音包", "正在转换并写入语音包库...", 0f, cancellable = true)
-                val res = pcAdapter.buildMobilePack(
-                    session = session,
-                    packName = packName,
-                    author = author,
-                    isCancelled = { cancelFlag.get() }
-                ) { p, msg ->
-                    if (!cancelFlag.get()) {
-                        _busyTask.value = BusyTask("生成手游语音包", msg, p, cancellable = true)
-                    }
+        runExclusiveTask(cancellable = true) { token ->
+            val cancelFlag = token.cancelFlag
+            setBusyTask(token, BusyTask("生成手游语音包", "正在转换并写入语音包库...", 0f, cancellable = true))
+            val res = pcAdapter.buildMobilePack(
+                session = session,
+                packName = packName,
+                author = author,
+                isCancelled = { cancelFlag.get() }
+            ) { p, msg ->
+                if (!cancelFlag.get()) {
+                    setBusyTask(token, BusyTask("生成手游语音包", msg, p, cancellable = true))
                 }
-                if (cancelFlag.get()) return@launch
-                res.onSuccess { pack ->
-                    AppLogger.i("PcAdapter", "buildMobilePack ok: name=${pack.name}, files=${pack.files.size}, desc=${pack.description}")
-                    pcAdapter.disposeSession(session)
-                    _pcSession.value = null
-                    _pcSuggestedAuthor.value = null
-                    selectPackAutoSlot(pack)
-                    _selectedTab.value = AppTab.HOME
-                    val summary = pack.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-                    toast("已生成「${pack.name}」$summary")
-                }.onFailure { e ->
-                    if (e !is CancellationException) {
-                        AppLogger.e("PcAdapter", "buildMobilePack failed", e)
-                        toast("生成失败: ${e.message}")
-                    }
-                }
-            } finally {
-                if (activeCancelFlag === cancelFlag) {
-                    activeCancelFlag = null
-                    activeCancellableJob = null
-                    releaseExclusiveTask()
+            }
+            if (cancelFlag.get()) return@runExclusiveTask
+            res.onSuccess { pack ->
+                AppLogger.i("PcAdapter", "buildMobilePack ok: name=${pack.name}, files=${pack.files.size}, desc=${pack.description}")
+                pcAdapter.disposeSession(session)
+                _pcSession.value = null
+                _pcSuggestedAuthor.value = null
+                selectPackAutoSlot(pack)
+                _selectedTab.value = AppTab.HOME
+                val summary = pack.description.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                toast("已生成「${pack.name}」$summary")
+            }.onFailure { e ->
+                if (e !is CancellationException) {
+                    AppLogger.e("PcAdapter", "buildMobilePack failed", e)
+                    toast("生成失败: ${e.message}")
                 }
             }
         }
@@ -1387,15 +1321,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importPcSessionDirectlyAsMobilePack() {
         val session = _pcSession.value ?: return
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("直接导入手游语音包", "正在写入语音包库...", 0f)
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("直接导入手游语音包", "正在写入语音包库...", 0f))
             val res = pcAdapter.importSessionDirectlyAsMobilePack(
                 session = session,
                 packName = session.sourceName
             ) { p, msg ->
-                _busyTask.value = BusyTask("直接导入手游语音包", msg, p)
+                setBusyTask(token, BusyTask("直接导入手游语音包", msg, p))
             }
-            _busyTask.value = null
+            clearBusyTask(token)
             res.onSuccess { pack ->
                 AppLogger.i("PcAdapter", "directImport ok: name=${pack.name}, files=${pack.files.size}")
                 pcAdapter.disposeSession(session)
@@ -1426,53 +1360,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setWtLiveSort(sort: WtLiveSort) {
         if (_wtLiveState.value.sort == sort && _wtLiveState.value.hasLoadedOnce) return
-        _wtLiveState.value = _wtLiveState.value.copy(sort = sort)
+        _wtLiveState.update { it.copy(sort = sort) }
         if (configStore.current.wtLiveDisclaimerAccepted) {
             refreshWtLiveFeed()
         }
     }
 
     fun setWtLiveQuery(query: String) {
-        _wtLiveState.value = _wtLiveState.value.copy(query = query)
+        _wtLiveState.update { it.copy(query = query) }
         if (configStore.current.wtLiveDisclaimerAccepted) {
             refreshWtLiveFeed()
         }
     }
 
     fun setWtLiveCategory(category: WtLiveCategory?) {
-        _wtLiveState.value = _wtLiveState.value.copy(selectedCategory = category)
+        _wtLiveState.update { it.copy(selectedCategory = category) }
     }
 
     fun refreshWtLiveFeed() {
         wtLiveFetchJob?.cancel()
         val sort = _wtLiveState.value.sort
         val query = _wtLiveState.value.query
-        _wtLiveState.value = _wtLiveState.value.copy(
-            isLoading = true,
-            isLoadingMore = false,
-            error = null
-        )
+        _wtLiveState.update {
+            it.copy(
+                isLoading = true,
+                isLoadingMore = false,
+                error = null
+            )
+        }
         wtLiveFetchJob = viewModelScope.launch {
             val res = WtLiveClient.fetchSoundFeed(page = 0, sort = sort, rawQuery = query)
             res.onSuccess { feedPage ->
-                _wtLiveState.value = _wtLiveState.value.copy(
-                    items = feedPage.items,
-                    page = feedPage.page,
-                    hasMore = feedPage.hasMore,
-                    isLoading = false,
-                    isLoadingMore = false,
-                    error = null,
-                    hasLoadedOnce = true
-                )
+                _wtLiveState.update {
+                    it.copy(
+                        items = feedPage.items,
+                        page = feedPage.page,
+                        hasMore = feedPage.hasMore,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        error = null,
+                        hasLoadedOnce = true
+                    )
+                }
             }.onFailure { e ->
                 if (e is CancellationException) return@onFailure
                 AppLogger.e("WtLive", "refresh failed", e)
-                _wtLiveState.value = _wtLiveState.value.copy(
-                    isLoading = false,
-                    isLoadingMore = false,
-                    error = e.message ?: "网络请求失败，请检查网络连接",
-                    hasLoadedOnce = true
-                )
+                _wtLiveState.update {
+                    it.copy(
+                        isLoading = false,
+                        isLoadingMore = false,
+                        error = e.message ?: "网络请求失败，请检查网络连接",
+                        hasLoadedOnce = true
+                    )
+                }
             }
         }
     }
@@ -1481,37 +1421,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cur = _wtLiveState.value
         if (cur.isLoading || cur.isLoadingMore || !cur.hasMore) return
         val nextPage = cur.page + 1
-        _wtLiveState.value = cur.copy(isLoadingMore = true, error = null)
+        _wtLiveState.update { it.copy(isLoadingMore = true, error = null) }
         wtLiveFetchJob = viewModelScope.launch {
             val res = WtLiveClient.fetchSoundFeed(page = nextPage, sort = cur.sort, rawQuery = cur.query)
             res.onSuccess { feedPage ->
-                val existingIds = _wtLiveState.value.items.mapTo(HashSet()) { it.id }
-                val merged = _wtLiveState.value.items + feedPage.items.filter { it.id !in existingIds }
-                _wtLiveState.value = _wtLiveState.value.copy(
-                    items = merged,
-                    page = feedPage.page,
-                    hasMore = feedPage.hasMore,
-                    isLoadingMore = false,
-                    error = null
-                )
+                _wtLiveState.update { state ->
+                    val existingIds = state.items.mapTo(HashSet()) { it.id }
+                    val merged = state.items + feedPage.items.filter { it.id !in existingIds }
+                    state.copy(
+                        items = merged,
+                        page = feedPage.page,
+                        hasMore = feedPage.hasMore,
+                        isLoadingMore = false,
+                        error = null
+                    )
+                }
             }.onFailure { e ->
                 if (e is CancellationException) return@onFailure
                 AppLogger.e("WtLive", "loadMore failed: page=$nextPage", e)
-                _wtLiveState.value = _wtLiveState.value.copy(isLoadingMore = false)
+                _wtLiveState.update { it.copy(isLoadingMore = false) }
                 toast("加载更多失败: ${e.message}")
             }
         }
     }
 
     fun cancelWtLiveDownload() {
-        wtLiveDownloadJob?.cancel()
+        wtLiveDownloadGeneration.incrementAndGet()
+        val job = wtLiveDownloadJob
         wtLiveDownloadJob = null
-        _wtLiveState.value = _wtLiveState.value.copy(
-            downloadingItemId = null,
-            downloadProgress = -1f,
-            downloadStatusText = "",
-            downloadSpeedBytesPerSec = 0L
-        )
+        job?.cancel()
+        _wtLiveState.update { state ->
+            state.copy(
+                downloadingItemId = null,
+                downloadProgress = -1f,
+                downloadStatusText = "",
+                downloadSpeedBytesPerSec = 0L
+            )
+        }
     }
 
     fun downloadAndAdaptWtLiveItem(item: WtLiveSoundItem) {
@@ -1536,14 +1482,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val safeName = WtLiveClient.sanitizeFileName(item.fileName, item.id)
         val destFile = File(dlDir, "${item.id}_$safeName")
 
-        _wtLiveState.value = _wtLiveState.value.copy(
-            downloadingItemId = item.id,
-            downloadProgress = if (item.fileSizeBytes > 0L) 0f else -1f,
-            downloadStatusText = "正在连接 WT Live...",
-            downloadSpeedBytesPerSec = 0L
-        )
+        val generation = wtLiveDownloadGeneration.incrementAndGet()
+        _wtLiveState.update { state ->
+            state.copy(
+                downloadingItemId = item.id,
+                downloadProgress = if (item.fileSizeBytes > 0L) 0f else -1f,
+                downloadStatusText = "正在连接 WT Live...",
+                downloadSpeedBytesPerSec = 0L
+            )
+        }
 
-        wtLiveDownloadJob = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             var lastSpeedSampleMs = System.currentTimeMillis()
             var lastSpeedSampleBytes = 0L
             var smoothedSpeedBytesPerSec = 0L
@@ -1553,42 +1503,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     destFile = destFile,
                     expectedSize = item.fileSizeBytes
                 ) { downloaded, total ->
-                    val now = System.currentTimeMillis()
-                    val deltaMs = now - lastSpeedSampleMs
-                    if (deltaMs >= 400L) {
-                        val deltaBytes = (downloaded - lastSpeedSampleBytes).coerceAtLeast(0L)
-                        val instant = (deltaBytes * 1000L) / deltaMs
-                        smoothedSpeedBytesPerSec = if (smoothedSpeedBytesPerSec <= 0L) {
-                            instant
-                        } else {
-                            (smoothedSpeedBytesPerSec * 3L + instant * 7L) / 10L
+                    if (wtLiveDownloadGeneration.get() == generation) {
+                        val now = System.currentTimeMillis()
+                        val deltaMs = now - lastSpeedSampleMs
+                        if (deltaMs >= 400L) {
+                            val deltaBytes = (downloaded - lastSpeedSampleBytes).coerceAtLeast(0L)
+                            val instant = (deltaBytes * 1000L) / deltaMs
+                            smoothedSpeedBytesPerSec = if (smoothedSpeedBytesPerSec <= 0L) {
+                                instant
+                            } else {
+                                (smoothedSpeedBytesPerSec * 3L + instant * 7L) / 10L
+                            }
+                            lastSpeedSampleMs = now
+                            lastSpeedSampleBytes = downloaded
                         }
-                        lastSpeedSampleMs = now
-                        lastSpeedSampleBytes = downloaded
+                        val progress = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
+                        val dlMb = String.format(java.util.Locale.US, "%.1f", downloaded / (1024f * 1024f))
+                        val speedSuffix = if (smoothedSpeedBytesPerSec > 0L) {
+                            " · ${formatTransferSpeed(smoothedSpeedBytesPerSec)}"
+                        } else {
+                            ""
+                        }
+                        val text = if (total > 0L) {
+                            val totalMb = String.format(java.util.Locale.US, "%.1f", total / (1024f * 1024f))
+                            val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                            "$dlMb / $totalMb MB$speedSuffix ($pct%)"
+                        } else {
+                            "下载中 $dlMb MB$speedSuffix"
+                        }
+                        _wtLiveState.update { state ->
+                            if (state.downloadingItemId == item.id) {
+                                state.copy(
+                                    downloadProgress = progress,
+                                    downloadStatusText = text,
+                                    downloadSpeedBytesPerSec = smoothedSpeedBytesPerSec
+                                )
+                            } else {
+                                state
+                            }
+                        }
                     }
-                    val progress = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
-                    val dlMb = String.format(java.util.Locale.US, "%.1f", downloaded / (1024f * 1024f))
-                    val speedSuffix = if (smoothedSpeedBytesPerSec > 0L) {
-                        " · ${formatTransferSpeed(smoothedSpeedBytesPerSec)}"
-                    } else {
-                        ""
-                    }
-                    val text = if (total > 0L) {
-                        val totalMb = String.format(java.util.Locale.US, "%.1f", total / (1024f * 1024f))
-                        val pct = (progress * 100f).toInt().coerceIn(0, 100)
-                        "$dlMb / $totalMb MB$speedSuffix ($pct%)"
-                    } else {
-                        "下载中 $dlMb MB$speedSuffix"
-                    }
-                    _wtLiveState.value = _wtLiveState.value.copy(
-                        downloadProgress = progress,
-                        downloadStatusText = text,
-                        downloadSpeedBytesPerSec = smoothedSpeedBytesPerSec
-                    )
                 }
 
                 val downloadedFile = dlRes.getOrElse { e ->
-                    if (e is CancellationException) return@launch
+                    if (e is CancellationException || wtLiveDownloadGeneration.get() != generation) return@launch
                     AppLogger.e("WtLive", "download failed: id=${item.id}", e)
                     toast("下载失败: ${e.message}")
                     return@launch
@@ -1596,20 +1554,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (saveOnly) {
                     try {
-                        _wtLiveState.value = _wtLiveState.value.copy(
-                            downloadStatusText = "正在写入系统下载目录..."
-                        )
+                        if (wtLiveDownloadGeneration.get() == generation) {
+                            _wtLiveState.update { state ->
+                                if (state.downloadingItemId == item.id) {
+                                    state.copy(downloadStatusText = "正在写入系统下载目录...")
+                                } else {
+                                    state
+                                }
+                            }
+                        }
                         val exportRes = com.wtmt.voicechanger.util.DownloadExportHelper.saveFileToPublicDownloads(
                             context = app,
                             sourceFile = downloadedFile,
                             displayName = safeName
                         )
                         exportRes.onSuccess { savedPath ->
-                            AppLogger.i("WtLive", "save to downloads ok: id=${item.id}, path=$savedPath")
-                            toast("已保存到 $savedPath")
+                            if (wtLiveDownloadGeneration.get() == generation) {
+                                AppLogger.i("WtLive", "save to downloads ok: id=${item.id}, path=$savedPath")
+                                toast("已保存到 $savedPath")
+                            }
                         }.onFailure { e ->
-                            AppLogger.e("WtLive", "save to downloads failed: id=${item.id}", e)
-                            toast("保存失败: ${e.message}")
+                            if (wtLiveDownloadGeneration.get() == generation) {
+                                AppLogger.e("WtLive", "save to downloads failed: id=${item.id}", e)
+                                toast("保存失败: ${e.message}")
+                            }
                         }
                     } finally {
                         runCatching { downloadedFile.delete() }
@@ -1617,46 +1585,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                if (!tryAcquireExclusiveTask()) {
+                val token = tryAcquireExclusiveTask(notifyOnReject = false)
+                if (token == null) {
                     runCatching { downloadedFile.delete() }
                     toast("已下载完成，但当前有其他任务进行中，请稍后再试")
                     return@launch
                 }
                 try {
-                    _busyTask.value = BusyTask("分析 WT Live 语音包", "正在解压并解析 FMOD Bank 结构...")
-                    pcAdapter.disposeSession(_pcSession.value)
+                    setBusyTask(token, BusyTask("分析 WT Live 语音包", "正在解压并解析 FMOD Bank 结构..."))
+                    // Two-phase swap: parse the new package first, keep the old session on failure.
                     val adaptRes = pcAdapter.inspectLocalZipFile(
                         zipFile = downloadedFile,
                         displayName = item.fileName.substringBeforeLast('.').ifBlank { item.fileName },
                         target = LanguageTarget.AUTO_MATCH
                     )
                     adaptRes.onSuccess { session ->
-                        _pcSession.value = session
-                        _pcSuggestedAuthor.value = "${item.authorName} · WT Live"
-                        _workshopSubTab.value = WorkshopSubTab.PC_ADAPTER
-                        AppLogger.i(
-                            "WtLive",
-                            "download+adapt ok: id=${item.id}, banks=${session.items.size}, author=${item.authorName}"
-                        )
-                        toast("已导入 PC 适配：识别到 ${session.items.size} 个 .bank 文件")
+                        if (wtLiveDownloadGeneration.get() == generation) {
+                            replacePcSession(session, suggestedAuthor = "${item.authorName} · WT Live")
+                            _workshopSubTab.value = WorkshopSubTab.PC_ADAPTER
+                            AppLogger.i(
+                                "WtLive",
+                                "download+adapt ok: id=${item.id}, banks=${session.items.size}, author=${item.authorName}"
+                            )
+                            toast("已导入 PC 适配：识别到 ${session.items.size} 个 .bank 文件")
+                        } else {
+                            pcAdapter.disposeSession(session)
+                        }
                     }.onFailure { e ->
-                        AppLogger.e("WtLive", "adapt failed: id=${item.id}", e)
-                        toast("解析失败: ${e.message}")
+                        if (e !is CancellationException) {
+                            AppLogger.e("WtLive", "adapt failed: id=${item.id}", e)
+                            toast("解析失败: ${e.message}")
+                        }
                     }
                 } finally {
-                    releaseExclusiveTask()
+                    releaseExclusiveTask(token)
                     runCatching { downloadedFile.delete() }
                 }
             } finally {
-                _wtLiveState.value = _wtLiveState.value.copy(
-                    downloadingItemId = null,
-                    downloadProgress = -1f,
-                    downloadStatusText = "",
-                    downloadSpeedBytesPerSec = 0L
-                )
-                wtLiveDownloadJob = null
+                if (wtLiveDownloadGeneration.get() == generation) {
+                    _wtLiveState.update { state ->
+                        if (state.downloadingItemId == item.id) {
+                            state.copy(
+                                downloadingItemId = null,
+                                downloadProgress = -1f,
+                                downloadStatusText = "",
+                                downloadSpeedBytesPerSec = 0L
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                    if (wtLiveDownloadJob === selfJob) {
+                        wtLiveDownloadJob = null
+                    }
+                }
             }
         }
+        wtLiveDownloadJob = job
+        job.start()
     }
 
     private fun formatTransferSpeed(bytesPerSec: Long): String {
@@ -1678,14 +1664,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ==================== Voice Studio ====================
 
     fun openGameFileInStudio(entry: GameFileEntry) {
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("加载至自制工坊", "正在从游戏目录提取 ${entry.name}...")
+        runExclusiveTask { token ->
+            stopStudioPreview()
+            setBusyTask(token, BusyTask("加载至自制工坊", "正在从游戏目录提取 ${entry.name}..."))
             val studioDir = File(app.cacheDir, "studio_workspace").apply { mkdirs() }
             val localFile = File(studioDir, entry.name)
             val res = repository.extractGameFileToLocal(entry, localFile)
-            _busyTask.value = null
             res.onSuccess { file ->
-                loadBankIntoStudio(file, entry.relativePath)
+                loadBankIntoStudio(file, entry.relativePath, token)
                 _selectedTab.value = AppTab.WORKSHOP
                 _workshopSubTab.value = WorkshopSubTab.STUDIO
             }.onFailure { e ->
@@ -1700,9 +1686,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("本地文件不存在")
             return
         }
-        loadBankIntoStudio(file, relativePath)
-        _selectedTab.value = AppTab.WORKSHOP
-        _workshopSubTab.value = WorkshopSubTab.STUDIO
+        runExclusiveTask { token ->
+            stopStudioPreview()
+            loadBankIntoStudio(file, relativePath, token)
+            _selectedTab.value = AppTab.WORKSHOP
+            _workshopSubTab.value = WorkshopSubTab.STUDIO
+        }
     }
 
     fun openLocalBankUriInStudio(uri: Uri) {
@@ -1717,10 +1706,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return@launch
             }
-            if (!tryAcquireExclusiveTask()) return@launch
-            val copyRes = try {
-                _busyTask.value = BusyTask("解析本地 Bank", "正在复制并读取 FMOD 结构...")
-                withContext(Dispatchers.IO) {
+            runExclusiveTask { token ->
+                stopStudioPreview()
+                setBusyTask(token, BusyTask("解析本地 Bank", "正在复制并读取 FMOD 结构..."))
+                val copyRes = withContext(Dispatchers.IO) {
                     runCatching {
                         val fileName = previewName.ifBlank { "custom.bank" }
                         val studioDir = File(app.cacheDir, "studio_workspace").apply { mkdirs() }
@@ -1734,20 +1723,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         localFile to fileName
                     }
                 }
-            } finally {
-                releaseExclusiveTask()
+                copyRes.onSuccess { (file, name) ->
+                    loadBankIntoStudio(file, name, token)
+                }.onFailure { e ->
+                    toast("打开失败: ${e.message}")
+                }
             }
-            copyRes.onSuccess { (file, name) ->
-                loadBankIntoStudio(file, name)
-            }.onFailure { e ->
-                toast("打开失败: ${e.message}")
-            }
+        }
+    }
+
+    private fun beginStudioPreviewRequest(): Long {
+        val gen = previewGeneration.incrementAndGet()
+        previewDecodeJob?.cancel()
+        previewDecodeJob = null
+        previewPlayer.stop()
+        return gen
+    }
+
+    private fun stopStudioPreview() {
+        beginStudioPreviewRequest()
+        _studioState.value = _studioState.value.copy(
+            playingSlotIndex = null,
+            decodingSlotIndex = null
+        )
+    }
+
+    private fun clearPlayingSlotIfCurrent(generation: Long, slotIndex: Int) {
+        if (previewGeneration.get() != generation) return
+        val cur = _studioState.value
+        if (cur.playingSlotIndex == slotIndex) {
+            _studioState.value = cur.copy(
+                playingSlotIndex = null,
+                decodingSlotIndex = null
+            )
         }
     }
 
     private fun refreshStudioDraftSummary() {
         viewModelScope.launch {
-            val summary = withContext(Dispatchers.IO) { studioDraftStore.loadSummary() }
+            val summary = withContext(draftWriteDispatcher) { studioDraftStore.loadSummary() }
             _studioState.value = _studioState.value.copy(draftSummary = summary)
         }
     }
@@ -1759,67 +1773,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             srcName in PreloadedBankGuard.PRELOADED_BANK_NAMES
     }
 
-    private fun loadBankIntoStudio(file: File, targetRelPath: String) {
-        previewPlayer.stop()
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("解析 FMOD Bank", "正在解析 ${file.name}...")
-            val loadRes = withContext(Dispatchers.IO) {
-                runCatching {
-                    FsbVorbisRebuilder.ensureLoaded(app)
-                    val info = FmodBankParser.parse(file).getOrThrow()
-                    if (!info.isValidFmodFile || info.fsb5Blocks.isEmpty()) {
-                        return@runCatching Triple(info, null as File?, null as Pair<Fsb5Mode, StudioDraftSummary?>?)
-                    }
-                    val preloaded = isPreloadedBankName(targetRelPath, file.name)
-                    val defaultOutMode = if (preloaded) {
-                        Fsb5Mode.FADPCM
-                    } else if (info.primaryMode == Fsb5Mode.PCM16) {
-                        Fsb5Mode.PCM16
-                    } else {
-                        Fsb5Mode.FADPCM
-                    }
-                    val draftFile = studioDraftStore.startNewDraft(
-                        sourceFile = file,
-                        sourceFileName = file.name,
-                        targetBankRelativePath = targetRelPath,
-                        selectedBlockIndex = 0,
-                        outputMode = defaultOutMode,
-                        volumeBoost = VolumeBoostPreset.ORIGINAL
-                    )
-                    val summary = studioDraftStore.loadSummary()
-                    Triple(info, draftFile, defaultOutMode to summary)
+    private suspend fun loadBankIntoStudio(file: File, targetRelPath: String, token: ExclusiveTaskToken) {
+        setBusyTask(token, BusyTask("解析 FMOD Bank", "正在解析 ${file.name}..."))
+        val loadRes = withContext(draftWriteDispatcher) {
+            runCatching {
+                FsbVorbisRebuilder.ensureLoaded(app)
+                val info = FmodBankParser.parse(file).getOrThrow()
+                if (!info.isValidFmodFile || info.fsb5Blocks.isEmpty()) {
+                    return@runCatching Triple(info, null as File?, null as Pair<Fsb5Mode, StudioDraftSummary?>?)
                 }
-            }
-            _busyTask.value = null
-            loadRes.onSuccess { (info, draftFile, modeAndSummary) ->
-                if (draftFile == null || modeAndSummary == null) {
-                    toast("「${file.name}」不包含可编辑的 FSB5 音频数据（可能是纯事件路由 Bank）")
-                    return@onSuccess
+                val preloaded = isPreloadedBankName(targetRelPath, file.name)
+                val defaultOutMode = if (preloaded) {
+                    Fsb5Mode.FADPCM
+                } else if (info.primaryMode == Fsb5Mode.PCM16) {
+                    Fsb5Mode.PCM16
+                } else {
+                    Fsb5Mode.FADPCM
                 }
-                val (defaultOutMode, summary) = modeAndSummary
-                _studioState.value = StudioState(
-                    sourceFile = draftFile,
+                val draftFile = studioDraftStore.startNewDraft(
+                    sourceFile = file,
                     sourceFileName = file.name,
                     targetBankRelativePath = targetRelPath,
-                    bankInfo = info,
                     selectedBlockIndex = 0,
-                    replacementsByBlock = emptyMap(),
                     outputMode = defaultOutMode,
-                    playingSlotIndex = null,
-                    searchQuery = "",
-                    draftSummary = summary
+                    volumeBoost = VolumeBoostPreset.ORIGINAL
                 )
-            }.onFailure { e ->
+                val summary = studioDraftStore.loadSummary()
+                Triple(info, draftFile, defaultOutMode to summary)
+            }
+        }
+        loadRes.onSuccess { (info, draftFile, modeAndSummary) ->
+            if (draftFile == null || modeAndSummary == null) {
+                toast("「${file.name}」不包含可编辑的 FSB5 音频数据（可能是纯事件路由 Bank）")
+                return@onSuccess
+            }
+            val (defaultOutMode, summary) = modeAndSummary
+            _studioState.value = StudioState(
+                sourceFile = draftFile,
+                sourceFileName = file.name,
+                targetBankRelativePath = targetRelPath,
+                bankInfo = info,
+                selectedBlockIndex = 0,
+                replacementsByBlock = emptyMap(),
+                outputMode = defaultOutMode,
+                playingSlotIndex = null,
+                decodingSlotIndex = null,
+                searchQuery = "",
+                draftSummary = summary
+            )
+        }.onFailure { e ->
+            if (e !is CancellationException) {
                 toast("解析失败: ${e.message}")
             }
         }
     }
 
     fun resumeStudioDraft() {
-        previewPlayer.stop()
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("恢复工坊草稿", "正在读取本地草稿与 Bank 结构...")
-            val res = withContext(Dispatchers.IO) {
+        stopStudioPreview()
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("恢复工坊草稿", "正在读取本地草稿与 Bank 结构..."))
+            val res = withContext(draftWriteDispatcher) {
                 runCatching {
                     val draft = studioDraftStore.loadDraft() ?: error("未找到可恢复的草稿")
                     FsbVorbisRebuilder.ensureLoaded(app)
@@ -1828,7 +1841,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     Triple(draft, info, summary)
                 }
             }
-            _busyTask.value = null
             res.onSuccess { (draft, info, summary) ->
                 val safeBlockIdx = draft.selectedBlockIndex.coerceIn(0, (info.fsb5Blocks.size - 1).coerceAtLeast(0))
                 val preloaded = isPreloadedBankName(draft.targetBankRelativePath, draft.sourceFileName)
@@ -1843,33 +1855,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     outputMode = safeMode,
                     volumeBoost = draft.volumeBoost,
                     playingSlotIndex = null,
+                    decodingSlotIndex = null,
                     searchQuery = "",
                     draftSummary = summary
                 )
                 toast("已恢复草稿「${draft.sourceFileName}」（共 ${draft.replacementsByBlock.values.sumOf { it.size }} 条替换记录）")
             }.onFailure { e ->
-                toast("恢复草稿失败: ${e.message}")
+                if (e !is CancellationException) {
+                    toast("恢复草稿失败: ${e.message}")
+                }
             }
         }
     }
 
     fun discardStudioDraft() {
-        previewPlayer.stop()
+        stopStudioPreview()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { studioDraftStore.deleteDraft() }
+            withContext(draftWriteDispatcher) { studioDraftStore.deleteDraft() }
             _studioState.value = StudioState()
             toast("已丢弃工坊草稿")
         }
     }
 
     fun selectStudioBlock(index: Int) {
-        previewPlayer.stop()
+        beginStudioPreviewRequest()
         _studioState.value = _studioState.value.copy(
             selectedBlockIndex = index,
-            playingSlotIndex = null
+            playingSlotIndex = null,
+            decodingSlotIndex = null
         )
-        viewModelScope.launch(Dispatchers.IO) {
-            studioDraftStore.updateMeta(selectedBlockIndex = index)
+        viewModelScope.launch {
+            withContext(draftWriteDispatcher) {
+                studioDraftStore.updateMeta(selectedBlockIndex = index)
+            }
         }
     }
 
@@ -1880,15 +1898,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         _studioState.value = curr.copy(outputMode = mode)
-        viewModelScope.launch(Dispatchers.IO) {
-            studioDraftStore.updateMeta(outputMode = mode)
+        viewModelScope.launch {
+            withContext(draftWriteDispatcher) {
+                studioDraftStore.updateMeta(outputMode = mode)
+            }
         }
     }
 
     fun setStudioVolumeBoost(preset: VolumeBoostPreset) {
         _studioState.value = _studioState.value.copy(volumeBoost = preset)
-        viewModelScope.launch(Dispatchers.IO) {
-            studioDraftStore.updateMeta(volumeBoost = preset)
+        viewModelScope.launch {
+            withContext(draftWriteDispatcher) {
+                studioDraftStore.updateMeta(volumeBoost = preset)
+            }
         }
     }
 
@@ -1897,13 +1919,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearStudioReplacements() {
-        previewPlayer.stop()
+        beginStudioPreviewRequest()
         val curr = _studioState.value
         val blockIdx = curr.selectedBlockIndex
         val updatedByBlock = curr.replacementsByBlock - blockIdx
-        _studioState.value = curr.copy(replacementsByBlock = updatedByBlock, playingSlotIndex = null)
+        _studioState.value = curr.copy(
+            replacementsByBlock = updatedByBlock,
+            playingSlotIndex = null,
+            decodingSlotIndex = null
+        )
         viewModelScope.launch {
-            val summary = withContext(Dispatchers.IO) {
+            val summary = withContext(draftWriteDispatcher) {
                 studioDraftStore.clearBlockReplacements(blockIdx)
                 studioDraftStore.loadSummary()
             }
@@ -1912,7 +1938,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeStudioBank() {
-        previewPlayer.stop()
+        stopStudioPreview()
         val hadChanges = _studioState.value.totalReplacedAcrossBlocks > 0 || _studioState.value.volumeBoost.isActive
         _studioState.value = StudioState(draftSummary = _studioState.value.draftSummary)
         refreshStudioDraftSummary()
@@ -1932,11 +1958,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
             }
-            if (!tryAcquireExclusiveTask()) return@launch
-            val name = previewName.ifBlank { "custom_audio" }
-            val saveRes = try {
-                _busyTask.value = BusyTask("解码音频", "正在将自定义音频解码并保存草稿...")
-                withContext(Dispatchers.IO) {
+            runExclusiveTask { token ->
+                stopStudioPreview()
+                val name = previewName.ifBlank { "custom_audio" }
+                setBusyTask(token, BusyTask("解码音频", "正在将自定义音频解码并保存草稿..."))
+                val saveRes = withContext(draftWriteDispatcher) {
                     runCatching {
                         val audio = AudioDecoder.decodeUri(app, audioUri).getOrThrow()
                         val record = studioDraftStore.saveSlotReplacement(blockIdx, slotIndex, name, audio)
@@ -1944,19 +1970,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         record to summary
                     }
                 }
-            } finally {
-                releaseExclusiveTask()
-            }
-            saveRes.onSuccess { (record, summary) ->
-                val curr = _studioState.value
-                val blockMap = curr.replacementsByBlock[blockIdx].orEmpty() + (slotIndex to record)
-                _studioState.value = curr.copy(
-                    replacementsByBlock = curr.replacementsByBlock + (blockIdx to blockMap),
-                    draftSummary = summary
-                )
-                toast("已替换槽位 #${slotIndex + 1}（${name}，${"%.1f".format(record.durationSec)}s）")
-            }.onFailure { e ->
-                toast("音频解码失败: ${e.message}")
+                saveRes.onSuccess { (record, summary) ->
+                    val curr = _studioState.value
+                    val blockMap = curr.replacementsByBlock[blockIdx].orEmpty() + (slotIndex to record)
+                    _studioState.value = curr.copy(
+                        replacementsByBlock = curr.replacementsByBlock + (blockIdx to blockMap),
+                        draftSummary = summary
+                    )
+                    toast("已替换槽位 #${slotIndex + 1}（${name}，${"%.1f".format(record.durationSec)}s）")
+                }.onFailure { e ->
+                    if (e !is CancellationException) {
+                        toast("音频解码失败: ${e.message}")
+                    }
+                }
             }
         }
     }
@@ -1965,9 +1991,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currState = _studioState.value
         val block = currState.activeBlock ?: return
         val blockIdx = currState.selectedBlockIndex
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("批量匹配音频", "正在扫描文件夹...", 0f)
-            val res = withContext(Dispatchers.IO) {
+        runExclusiveTask { token ->
+            stopStudioPreview()
+            setBusyTask(token, BusyTask("批量匹配音频", "正在扫描文件夹...", 0f))
+            val res = withContext(draftWriteDispatcher) {
                 runCatching {
                     val rootDoc = DocumentFile.fromTreeUri(app, treeUri) ?: error("无法访问文件夹")
                     val allChildren = rootDoc.listFiles()
@@ -2000,10 +2027,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             ?: byStem[sample.index.toString()]
 
                         if (doc != null) {
-                            _busyTask.value = BusyTask(
-                                "批量匹配音频",
-                                "解码 ${doc.name} -> ${sample.name}",
-                                idx.toFloat() / maxOf(1, block.samples.size)
+                            setBusyTask(
+                                token,
+                                BusyTask(
+                                    "批量匹配音频",
+                                    "解码 ${doc.name} -> ${sample.name}",
+                                    idx.toFloat() / maxOf(1, block.samples.size)
+                                )
                             )
                             val decoded = AudioDecoder.decodeUri(app, doc.uri).getOrNull()
                             if (decoded != null) {
@@ -2021,7 +2051,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     Triple(newReplacements, matchedCount, studioDraftStore.loadSummary())
                 }
             }
-            _busyTask.value = null
             res.onSuccess { (updatedMap, count, summary) ->
                 val curr = _studioState.value
                 _studioState.value = curr.copy(
@@ -2030,12 +2059,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 toast("批量匹配完成：成功替换 $count / ${block.samples.size} 条语音槽位")
             }.onFailure { e ->
-                toast("批量匹配失败: ${e.message}")
+                if (e !is CancellationException) {
+                    toast("批量匹配失败: ${e.message}")
+                }
             }
         }
     }
 
     fun removeStudioSlotReplacement(slotIndex: Int) {
+        stopStudioPreview()
         val curr = _studioState.value
         val blockIdx = curr.selectedBlockIndex
         val updatedBlockMap = curr.replacements - slotIndex
@@ -2046,7 +2078,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _studioState.value = curr.copy(replacementsByBlock = updatedByBlock)
         viewModelScope.launch {
-            val summary = withContext(Dispatchers.IO) {
+            val summary = withContext(draftWriteDispatcher) {
                 studioDraftStore.removeSlotReplacement(blockIdx, slotIndex)
                 studioDraftStore.loadSummary()
             }
@@ -2056,28 +2088,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePlayStudioSlot(sample: Fsb5SampleInfo) {
         val state = _studioState.value
-        if (state.playingSlotIndex == sample.index) {
-            previewPlayer.stop()
-            _studioState.value = state.copy(playingSlotIndex = null)
+        if (state.playingSlotIndex == sample.index || state.decodingSlotIndex == sample.index) {
+            stopStudioPreview()
             return
         }
 
         val replaced = state.replacements[sample.index]
         if (replaced != null) {
-            _studioState.value = state.copy(playingSlotIndex = sample.index)
+            val gen = beginStudioPreviewRequest()
+            _studioState.value = _studioState.value.copy(
+                playingSlotIndex = sample.index,
+                decodingSlotIndex = null
+            )
             runCatching {
                 previewPlayer.playFile(replaced.draftWavFile) {
-                    viewModelScope.launch {
-                        if (_studioState.value.playingSlotIndex == sample.index) {
-                            _studioState.value = _studioState.value.copy(playingSlotIndex = null)
-                        }
-                    }
+                    viewModelScope.launch { clearPlayingSlotIfCurrent(gen, sample.index) }
                 }
             }.onFailure { e ->
-                if (_studioState.value.playingSlotIndex == sample.index) {
-                    _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                if (previewGeneration.get() == gen) {
+                    if (_studioState.value.playingSlotIndex == sample.index) {
+                        _studioState.value = _studioState.value.copy(
+                            playingSlotIndex = null,
+                            decodingSlotIndex = null
+                        )
+                    }
+                    toast("试听失败: ${e.message ?: e.javaClass.simpleName}")
                 }
-                toast("试听失败: ${e.message ?: e.javaClass.simpleName}")
             }
             return
         }
@@ -2085,7 +2121,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val srcFile = state.sourceFile ?: return
         val block = state.activeBlock ?: return
 
-        viewModelScope.launch {
+        val gen = beginStudioPreviewRequest()
+        // Visual feedback while decoding: the UI shows "decoding" until playback really starts.
+        _studioState.value = _studioState.value.copy(
+            decodingSlotIndex = sample.index,
+            playingSlotIndex = null
+        )
+        val decodeJob = viewModelScope.launch {
             val decodeRes = withContext(Dispatchers.IO) {
                 runCatching {
                     val raw = FmodBankParser.extractSampleRawBytes(srcFile, block, sample).getOrThrow()
@@ -2121,37 +2163,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            if (previewGeneration.get() != gen) {
+                decodeRes.getOrNull()?.second?.let { file -> runCatching { file.delete() } }
+                return@launch
+            }
             decodeRes.onSuccess { (audio, file) ->
                 val playRes = runCatching {
-                    _studioState.value = _studioState.value.copy(playingSlotIndex = sample.index)
+                    _studioState.value = _studioState.value.copy(
+                        playingSlotIndex = sample.index,
+                        decodingSlotIndex = null
+                    )
                     if (audio != null) {
                         previewPlayer.playPcm(audio) {
-                            viewModelScope.launch {
-                                if (_studioState.value.playingSlotIndex == sample.index) {
-                                    _studioState.value = _studioState.value.copy(playingSlotIndex = null)
-                                }
-                            }
+                            viewModelScope.launch { clearPlayingSlotIfCurrent(gen, sample.index) }
                         }
                     } else if (file != null) {
                         previewPlayer.playFile(file) {
-                            viewModelScope.launch {
-                                if (_studioState.value.playingSlotIndex == sample.index) {
-                                    _studioState.value = _studioState.value.copy(playingSlotIndex = null)
-                                }
-                            }
+                            viewModelScope.launch { clearPlayingSlotIfCurrent(gen, sample.index) }
                         }
                     }
                 }
                 playRes.onFailure { e ->
-                    if (_studioState.value.playingSlotIndex == sample.index) {
-                        _studioState.value = _studioState.value.copy(playingSlotIndex = null)
+                    if (previewGeneration.get() == gen) {
+                        if (_studioState.value.playingSlotIndex == sample.index) {
+                            _studioState.value = _studioState.value.copy(
+                                playingSlotIndex = null,
+                                decodingSlotIndex = null
+                            )
+                        }
+                        toast("试听失败: ${e.message ?: e.javaClass.simpleName}")
                     }
-                    toast("试听失败: ${e.message ?: e.javaClass.simpleName}")
                 }
             }.onFailure { e ->
+                if (previewGeneration.get() != gen) return@onFailure
+                if (e is CancellationException) return@onFailure
+                if (_studioState.value.playingSlotIndex == sample.index ||
+                    _studioState.value.decodingSlotIndex == sample.index
+                ) {
+                    _studioState.value = _studioState.value.copy(
+                        playingSlotIndex = null,
+                        decodingSlotIndex = null
+                    )
+                }
                 toast(e.message ?: "无法试听")
             }
         }
+        previewDecodeJob = decodeJob
     }
 
     fun exportStudioSlotWav(sample: Fsb5SampleInfo) {
@@ -2159,8 +2216,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val srcFile = state.sourceFile ?: return
         val block = state.activeBlock ?: return
 
-        viewModelScope.launch {
-            _busyTask.value = BusyTask("导出 WAV", "正在解码 ${sample.name}...")
+        runExclusiveTask { token ->
+            setBusyTask(token, BusyTask("导出 WAV", "正在解码 ${sample.name}..."))
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val replaced = state.replacements[sample.index]
@@ -2197,7 +2254,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     outFile
                 }
             }
-            _busyTask.value = null
+            clearBusyTask(token)
             res.onSuccess { wavFile ->
                 _shareFileEvent.tryEmit(wavFile to "audio/wav")
             }.onFailure { e ->
@@ -2214,13 +2271,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("请至少替换 1 条语音或选择音量增强后再打包")
             return
         }
-        if (!tryAcquireExclusiveTask()) return
-
-        previewPlayer.stop()
-        _studioState.value = state.copy(playingSlotIndex = null)
-
-        val cancelFlag = AtomicBoolean(false)
-        activeCancelFlag = cancelFlag
         val cleanTargetPreview = targetRelPath.trim().ifEmpty { state.sourceFileName.ifBlank { srcFile.name } }
         val useFixedOffset = state.isPreloadedBank || isPreloadedBankName(cleanTargetPreview, state.sourceFileName)
         val effectiveOutputMode = if (useFixedOffset) Fsb5Mode.FADPCM else state.outputMode
@@ -2237,10 +2287,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             draftByBlockSnapshot.keys.sorted()
         }
         val editedBlockCount = draftByBlockSnapshot.size
-        activeCancellableJob = viewModelScope.launch {
-            try {
-                _busyTask.value = BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f, cancellable = true)
-                val repackRes = withContext(Dispatchers.IO) {
+        runExclusiveTask(cancellable = true) { token ->
+            val cancelFlag = token.cancelFlag
+            stopStudioPreview()
+            _studioState.value = _studioState.value.copy(
+                playingSlotIndex = null,
+                decodingSlotIndex = null
+            )
+            setBusyTask(token, BusyTask("重打包 FMOD Bank", "正在准备音频编码...", 0f, cancellable = true))
+            val repackRes = withContext(Dispatchers.IO) {
                     val outTmp = File(app.cacheDir, "repacked_${System.nanoTime()}.bank")
                     val needsVorbisDecoder = !useFixedOffset && targetBlockIndices.any { blkIdx ->
                         bankInfo.fsb5Blocks.getOrNull(blkIdx)?.mode == Fsb5Mode.VORBIS
@@ -2277,7 +2332,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isCancelled = { cancelFlag.get() },
                         onProgress = { p, msg ->
                             if (!cancelFlag.get()) {
-                                _busyTask.value = BusyTask("重打包 FMOD Bank", msg, p * 0.85f, cancellable = true)
+                                setBusyTask(token, BusyTask("重打包 FMOD Bank", msg, p * 0.85f, cancellable = true))
                             }
                         }
                     ).also { r ->
@@ -2285,10 +2340,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                if (cancelFlag.get()) {
-                    repackRes.getOrNull()?.outputFile?.delete()
-                    return@launch
-                }
+            if (cancelFlag.get()) {
+                repackRes.getOrNull()?.outputFile?.delete()
+                return@runExclusiveTask
+            }
 
                 repackRes.onSuccess { result ->
                     val cleanTarget = cleanTargetPreview
@@ -2304,7 +2359,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         stagedMap = mapOf(cleanTarget to result.outputFile),
                         onProgress = { p, msg ->
                             if (!cancelFlag.get()) {
-                                _busyTask.value = BusyTask("保存到语音包库", msg, 0.85f + p * 0.15f, cancellable = false)
+                                setBusyTask(token, BusyTask("保存到语音包库", msg, 0.85f + p * 0.15f, cancellable = false))
                             }
                         }
                     )
@@ -2325,13 +2380,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         toast("重打包失败: ${e.message}")
                     }
                 }
-            } finally {
-                if (activeCancelFlag === cancelFlag) {
-                    activeCancelFlag = null
-                    activeCancellableJob = null
-                    releaseExclusiveTask()
-                }
-            }
         }
     }
 
@@ -2345,6 +2393,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        previewGeneration.incrementAndGet()
+        previewDecodeJob?.cancel()
+        previewDecodeJob = null
         previewPlayer.stop()
         pcAdapter.disposeSession(_pcSession.value)
     }

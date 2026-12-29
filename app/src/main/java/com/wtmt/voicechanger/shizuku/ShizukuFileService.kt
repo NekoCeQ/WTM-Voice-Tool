@@ -11,10 +11,16 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 @Keep
 class ShizukuFileService : IFileService.Stub {
+
+    companion object {
+        private const val MAX_SCAN_DEPTH = 8
+        private const val MAX_SCAN_ENTRIES = 20_000
+    }
 
     @Keep
     constructor() : super()
@@ -62,9 +68,10 @@ class ShizukuFileService : IFileService.Stub {
                 ?: return array.toString()
             if (!root.exists() || !root.isDirectory) return array.toString()
             val rootPrefix = root.absolutePath.trimEnd('/') + "/"
+            var entryCount = 0
 
-            fun walk(dir: File) {
-                val children = dir.listFiles() ?: return
+            fun walk(dir: File, depth: Int): String? {
+                val children = dir.listFiles() ?: return null
                 for (child in children) {
                     val abs = child.absolutePath
                     val rel = if (abs.startsWith(rootPrefix)) {
@@ -72,38 +79,50 @@ class ShizukuFileService : IFileService.Stub {
                     } else {
                         child.name
                     }
+                    if (++entryCount > MAX_SCAN_ENTRIES) {
+                        return "__ERR__安全熔断：目录扫描条目超过上限 ($MAX_SCAN_ENTRIES)"
+                    }
+                    val isSymlink = runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)
                     val obj = JSONObject()
                     obj.put("relativePath", rel)
                     obj.put("absolutePath", abs)
                     obj.put("name", child.name)
-                    obj.put("size", if (child.isFile) child.length() else 0L)
+                    obj.put("size", if (child.isFile && !isSymlink) child.length() else 0L)
                     obj.put("lastModified", child.lastModified())
-                    obj.put("isDirectory", child.isDirectory)
+                    obj.put("isDirectory", child.isDirectory && !isSymlink)
                     array.put(obj)
-                    if (recursive && child.isDirectory) {
-                        walk(child)
+                    if (recursive && child.isDirectory && !isSymlink) {
+                        if (depth >= MAX_SCAN_DEPTH) {
+                            return "__ERR__安全熔断：目录扫描深度超过上限 ($MAX_SCAN_DEPTH)"
+                        }
+                        val subErr = walk(child, depth + 1)
+                        if (subErr != null) return subErr
                     }
                 }
+                return null
             }
-            walk(root)
-        } catch (_: Throwable) {
-            // Return whatever was collected
+            val walkErr = walk(root, 0)
+            if (walkErr != null) return walkErr
+        } catch (t: Throwable) {
+            return "__ERR__目录扫描失败: ${t.message ?: t.javaClass.simpleName}"
         }
         return array.toString()
     }
 
     override fun copyFromFd(srcFd: ParcelFileDescriptor?, destPath: String): Boolean {
         if (srcFd == null) return false
+        var tmpFile: File? = null
         return try {
             val dest = PathSafetyGuard.resolveSafePrivilegedFile(destPath, rejectSymlinkTarget = true).getOrNull()
                 ?: return false
             dest.parentFile?.let { parent ->
                 if (!parent.exists()) parent.mkdirs()
             }
-            val tmpFile = File(dest.parentFile, ".tmp_wtmt_${System.nanoTime()}_${dest.name}")
+            val tmp = File(dest.parentFile, ".tmp_wtmt_${System.nanoTime()}_${dest.name}")
+            tmpFile = tmp
             srcFd.use { pfd ->
                 FileInputStream(pfd.fileDescriptor).use { input ->
-                    FileOutputStream(tmpFile).use { output ->
+                    FileOutputStream(tmp).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
                             val read = input.read(buffer)
@@ -114,23 +133,22 @@ class ShizukuFileService : IFileService.Stub {
                     }
                 }
             }
-            tmpFile.setReadable(true, false)
-            if (dest.exists()) {
-                dest.delete()
-            }
-            if (!tmpFile.renameTo(dest)) {
+            tmp.setReadable(true, false)
+            if (!tmp.renameTo(dest)) {
                 // Fallback direct copy if rename across mount boundary fails
-                FileInputStream(tmpFile).use { input ->
+                FileInputStream(tmp).use { input ->
                     FileOutputStream(dest).use { output ->
                         input.copyTo(output, 64 * 1024)
                         output.fd.sync()
                     }
                 }
-                tmpFile.delete()
+                tmp.delete()
             }
+            tmpFile = null
             dest.setReadable(true, false)
             true
         } catch (_: Throwable) {
+            runCatching { tmpFile?.delete() }
             false
         }
     }
@@ -200,18 +218,38 @@ class ShizukuFileService : IFileService.Stub {
         }
     }
 
+    private fun runProcessBounded(vararg cmd: String): Pair<Int, String>? {
+        var proc: Process? = null
+        return try {
+            proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            runCatching { proc.outputStream.close() }
+            val out = proc.inputStream.bufferedReader().use { it.readText() }
+            val finished = proc.waitFor(3, TimeUnit.SECONDS)
+            if (finished) proc.exitValue() to out else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            proc?.let { p ->
+                runCatching { p.inputStream.close() }
+                runCatching { p.outputStream.close() }
+                runCatching { p.errorStream.close() }
+                if (p.isAlive) {
+                    runCatching { p.destroyForcibly() }
+                }
+            }
+        }
+    }
+
     override fun isProcessRunning(packageName: String): Boolean {
         if (packageName.isBlank()) return false
         return try {
-            val proc = ProcessBuilder("pidof", packageName).redirectErrorStream(true).start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            val code = proc.waitFor()
-            if (code == 0 && out.isNotBlank()) return true
+            val pidofRes = runProcessBounded("pidof", packageName)
+            if (pidofRes != null && pidofRes.first == 0 && pidofRes.second.trim().isNotEmpty()) {
+                return true
+            }
 
-            val psProc = ProcessBuilder("ps", "-A").redirectErrorStream(true).start()
-            val psOut = psProc.inputStream.bufferedReader().readText()
-            psProc.waitFor()
-            psOut.lineSequence().any { line ->
+            val psRes = runProcessBounded("ps", "-A") ?: return false
+            psRes.second.lineSequence().any { line ->
                 line.trim().endsWith(" $packageName") || line.contains("\t$packageName")
             }
         } catch (_: Throwable) {

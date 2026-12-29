@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -102,7 +103,7 @@ fun PcAdapterScreen(
     onChangeLanguageTarget: (LanguageTarget) -> Unit,
     onChangeVolumeBoost: (VolumeBoostPreset) -> Unit,
     onToggleEnabled: (String, Boolean) -> Unit,
-    onUpdateTargetPath: (String, String) -> Unit,
+    onUpdateTargetPath: (String, String) -> Boolean,
     onClearSession: () -> Unit,
     onDirectImportAsMobile: () -> Unit,
     onBuildPack: (String, String) -> Unit,
@@ -115,7 +116,7 @@ fun PcAdapterScreen(
     var editingMappingItem by remember { mutableStateOf<BankMappingItem?>(null) }
     var showBuildSheet by remember { mutableStateOf(false) }
     var showHowItWorks by remember { mutableStateOf(false) }
-    var dismissedMobileHintSessionKey by remember { mutableStateOf<String?>(null) }
+    var dismissedMobileHintSessionKey by rememberSaveable { mutableStateOf<String?>(null) }
     var mappingFilter by remember(session?.stagingDir?.absolutePath) { mutableStateOf(0) } // 0=全部 1=已启用 2=未匹配
 
     if (session == null) {
@@ -883,8 +884,9 @@ fun PcAdapterScreen(
                 ObsidianGradientButton(
                     text = "确认修改",
                     onClick = {
-                        editingMappingItem = null
-                        onUpdateTargetPath(item.id, targetText)
+                        if (onUpdateTargetPath(item.id, targetText)) {
+                            editingMappingItem = null
+                        }
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1040,7 +1042,7 @@ private fun BankMappingCard(
                         )
                     }
                     StatusPill(
-                        text = "${formatFileSize(item.sourceFile.length())} · ${item.bankInfo?.summaryLine() ?: "未知"}",
+                        text = "${formatFileSize(item.sourceFileSizeBytes)} · ${item.bankInfo?.summaryLine() ?: "未知"}",
                         color = WtmColors.TextSecondary
                     )
                 }

@@ -115,12 +115,6 @@ object UpdateChecker {
                     throw e
                 } catch (_: Exception) {
                     lastError = UpdateCheckOutcome.Error("网络连接失败，请检查网络或代理设置")
-                    if (index == attempts.lastIndex) {
-                        val fallbackBody = cachedBody
-                        if (!fallbackBody.isNullOrBlank()) {
-                            return@withContext parseAndCompare(fallbackBody, currentVersion)
-                        }
-                    }
                 } finally {
                     connection?.disconnect()
                 }

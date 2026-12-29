@@ -95,8 +95,11 @@ class StorageManager(
             targetDir = targetDir,
             targetDirExists = dirExists
         )
-        _overview.value = result
-        return@withLock result
+        // Guard against mode switch racing while we probed; only commit if user still wants selectedMode
+        if (resolveExplicitMode(configStore.current.preferredAccessMode) == selectedMode) {
+            _overview.value = result
+        }
+        return@withLock _overview.value
     }
 
     suspend fun requireActiveProvider(): Result<StorageProvider> {
@@ -115,13 +118,18 @@ class StorageManager(
         }
     }
 
-    suspend fun isActiveProviderStillAlive(): Boolean {
-        val activeMode = _overview.value.activeProviderMode ?: return false
-        val targetDir = _overview.value.targetDir
-        val provider = providers[activeMode] ?: return false
-        val status = runCatching { provider.checkAvailability(targetDir) }.getOrNull()
+    suspend fun isActiveProviderStillAlive(): Boolean = refreshMutex.withLock {
+        val current = _overview.value
+        val activeMode = current.activeProviderMode ?: return@withLock false
+        val targetDir = current.targetDir
+        val provider = providers[activeMode] ?: return@withLock false
+        val status = runCatching {
+            kotlinx.coroutines.withTimeout(5_000L) {
+                provider.checkAvailability(targetDir)
+            }
+        }.getOrNull()
         val alive = status?.isReady == true
-        if (!alive) {
+        if (!alive && _overview.value.activeProviderMode == activeMode) {
             _overview.value = _overview.value.copy(
                 activeProviderMode = null,
                 statuses = if (status != null) {
@@ -131,7 +139,7 @@ class StorageManager(
                 }
             )
         }
-        return alive
+        alive
     }
 
     fun selectExplicitMode(mode: AccessMode) {

@@ -90,6 +90,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -111,11 +112,13 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.storage.ShizukuStorageProvider
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.AppTab
@@ -125,6 +128,9 @@ import com.wtmt.voicechanger.ui.components.BusyOverlayDialog
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.LeveledSnackbarVisuals
 import com.wtmt.voicechanger.ui.components.LocalLiquidGlassEnabled
+import com.wtmt.voicechanger.ui.components.UpdateAvailableBottomSheet
+import com.wtmt.voicechanger.ui.components.SharedScrollAwayTopBar
+import com.wtmt.voicechanger.ui.components.LiquidBottomNavigation
 import com.wtmt.voicechanger.ui.components.LocalSpotlightRegistry
 import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
 import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
@@ -156,6 +162,7 @@ import com.wtmt.voicechanger.ui.theme.WtmTheme
 import com.wtmt.voicechanger.ui.theme.resolveIsLightTheme
 import com.wtmt.voicechanger.update.AppReleaseInfo
 import com.wtmt.voicechanger.update.UpdateChecker
+import com.wtmt.voicechanger.util.AppIntegrityReport
 import com.wtmt.voicechanger.util.AppIntegrityVerifier
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -163,10 +170,15 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import rikka.shizuku.Shizuku
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+
+    private companion object {
+        const val KEY_PENDING_STUDIO_SLOT = "pendingStudioSlotIndex"
+    }
 
     private val viewModel: MainViewModel by viewModels()
 
@@ -239,6 +251,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingStudioSlotIndex = savedInstanceState?.getInt(KEY_PENDING_STUDIO_SLOT, -1) ?: -1
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -268,8 +281,8 @@ class MainActivity : ComponentActivity() {
 
             WtmTheme(accent = config.themeAccent, themeMode = config.themeMode) {
                 val integrityReport = remember { AppIntegrityVerifier.verify(this@MainActivity) }
-                var spotlightStepIndex by remember { mutableStateOf<Int?>(null) }
-                var pendingStartSpotlight by remember { mutableStateOf(false) }
+                var spotlightStepIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+                var pendingStartSpotlight by rememberSaveable { mutableStateOf(false) }
                 val spotlightRegistry = remember { SpotlightRegistry() }
 
                 LaunchedEffect(config.disclaimerAccepted, pendingStartSpotlight) {
@@ -326,25 +339,7 @@ class MainActivity : ComponentActivity() {
                         }
                     } else {
 
-                val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
-                val packs by viewModel.packs.collectAsStateWithLifecycle()
-                val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
-                val hotSwapStatus by viewModel.hotSwapStatus.collectAsStateWithLifecycle()
-                val adbPairingState by viewModel.adbPairingState.collectAsStateWithLifecycle()
                 val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
-                val workshopSubTab by viewModel.workshopSubTab.collectAsStateWithLifecycle()
-                val pendingSmartZip by viewModel.pendingSmartZip.collectAsStateWithLifecycle()
-                val corruptedImportPack by viewModel.corruptedImportPack.collectAsStateWithLifecycle()
-                val gameFiles by viewModel.gameFiles.collectAsStateWithLifecycle()
-                val isScanning by viewModel.isScanningGameDir.collectAsStateWithLifecycle()
-                val pcSession by viewModel.pcSession.collectAsStateWithLifecycle()
-                val pcSuggestedAuthor by viewModel.pcSuggestedAuthor.collectAsStateWithLifecycle()
-                val wtLiveState by viewModel.wtLiveState.collectAsStateWithLifecycle()
-                val studioState by viewModel.studioState.collectAsStateWithLifecycle()
-                val busyTask by viewModel.busyTask.collectAsStateWithLifecycle()
-                val updateState by viewModel.updateState.collectAsStateWithLifecycle()
-                val logStats by viewModel.logStats.collectAsStateWithLifecycle()
-                val logPreviewText by viewModel.logPreviewText.collectAsStateWithLifecycle()
 
                 LaunchedEffect(selectedTab) {
                     if (selectedTab == AppTab.SETTINGS) {
@@ -355,15 +350,15 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val hazeState = remember { HazeState() }
                 val haptic = LocalHapticFeedback.current
-                var showGuideSheet by remember { mutableStateOf(false) }
-                var showAboutScreen by remember { mutableStateOf(false) }
+                var showGuideSheet by rememberSaveable { mutableStateOf(false) }
+                var showAboutScreen by rememberSaveable { mutableStateOf(false) }
 
                 BackHandler(enabled = !showAboutScreen && selectedTab != AppTab.HOME) {
                     viewModel.selectTab(AppTab.HOME)
                 }
 
                 LaunchedEffect(Unit) {
-                    viewModel.snackbarEvents.collect { event ->
+                    viewModel.snackbarEvents.collectLatest { event ->
                         snackbarHostState.showSnackbar(
                             LeveledSnackbarVisuals(
                                 message = event.message,
@@ -390,9 +385,9 @@ class MainActivity : ComponentActivity() {
                     topBarOffsetPxState.floatValue = 0f
                 }
 
-                var showReplayWelcome by remember { mutableStateOf(false) }
-                var showConfigWizard by remember { mutableStateOf(false) }
-                var homeScrollToTopTick by remember { mutableIntStateOf(0) }
+                var showReplayWelcome by rememberSaveable { mutableStateOf(false) }
+                var showConfigWizard by rememberSaveable { mutableStateOf(false) }
+                var homeScrollToTopTick by rememberSaveable { mutableIntStateOf(0) }
                 val spotlightSteps = remember(config.preferredAccessMode) {
                     buildSpotlightSteps(config.preferredAccessMode)
                 }
@@ -435,14 +430,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(
-                    selectedTab,
-                    workshopSubTab,
-                    packs.size,
-                    pcSession?.stagingDir?.absolutePath,
-                    studioState.sourceFile?.absolutePath,
-                    studioState.searchQuery
-                ) {
+                LaunchedEffect(selectedTab) {
                     expandTopBar()
                 }
 
@@ -457,7 +445,6 @@ class MainActivity : ComponentActivity() {
                 val topContentInset = statusBarTop + topBarHeightDp + 4.dp
                 val bottomContentInset = navBarBottom + if (config.enableFloatingBottomBar) 96.dp else 72.dp
                 val screenInsets = PaddingValues(top = topContentInset, bottom = bottomContentInset)
-                val gameFileEntries = remember(gameFiles) { gameFiles.map { it.entry } }
                 val tabStateHolder = rememberSaveableStateHolder()
 
                 CompositionLocalProvider(
@@ -482,291 +469,77 @@ class MainActivity : ComponentActivity() {
                             ) { currentTab ->
                                 tabStateHolder.SaveableStateProvider(currentTab) {
                                 when (currentTab) {
-                                    AppTab.HOME -> PacksScreen(
+                                    AppTab.HOME -> HomeTabHost(
+                                        viewModel = viewModel,
                                         config = config,
-                                        storageOverview = storageOverview,
-                                        packs = packs,
-                                        gameFiles = gameFileEntries,
-                                        backupManifest = backupManifest,
-                                        hotSwapStatus = hotSwapStatus,
                                         hasOverlayPermission = hasOverlayPermission,
-                                        pendingSmartZip = pendingSmartZip,
-                                        corruptedImportPack = corruptedImportPack,
                                         integrityReport = integrityReport,
                                         contentPadding = screenInsets,
-                                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                        spotlightTarget = activeSpotlightStep?.target,
+                                        scrollToTopTick = homeScrollToTopTick,
+                                        topBarCollapsePx = topBarHeightPx,
+                                        onExpandTopBar = expandTopBar,
+                                        onTopScrollOffsetChanged = reportTopScrollOffset,
                                         onOpenGuide = { showGuideSheet = true },
-                                        onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
-                                        onMarkLaunchGuideShown = { viewModel.markLaunchGuideShown() },
-                                        onDismissHeroFlowTipPermanently = { viewModel.dismissHeroFlowTipPermanently() },
-                                        onDismissIntegrityBannerPermanently = { viewModel.dismissIntegrityBannerPermanently() },
-                                        onOpenOfficialRepo = { openExternalUrl(UpdateChecker.REPO_URL) },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                                        onSelectPack = { viewModel.selectVoicePack(it) },
-                                        onClearSelectedVoiceSlot = { viewModel.clearSelectedVoiceSlot() },
-                                        onClearSelectedCannonSlot = { viewModel.clearSelectedCannonSlot() },
+                                        onOpenOfficialRepo = { openExternalUrl(UpdateChecker.REPO_URL) },
                                         onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
                                         onImportBanks = { importBanksLauncher.launch(arrayOf("*/*")) },
                                         onImportFolder = { importFolderLauncher.launch(null) },
-                                        onAcceptSmartZipAsPc = { viewModel.acceptSmartZipAsPcAdapter() },
-                                        onAcceptSmartZipAsMobile = { viewModel.acceptSmartZipAsMobilePack() },
-                                        onDismissSmartZip = { viewModel.dismissSmartZipPrompt() },
-                                        onDismissCorruptedImport = { viewModel.dismissCorruptedImportPrompt() },
-                                        onApplyPack = { viewModel.applyVoicePack(it) },
                                         onStartHotSwap = { packIds, launchGame ->
                                             ensureNotificationPermission()
                                             viewModel.startSafeLaunchHotSwap(packIds, launchGame)
-                                        },
-                                        onTriggerHotSwapReplace = { viewModel.triggerHotSwapReplaceNow() },
-                                        onTriggerHotSwapRestore = { viewModel.triggerHotSwapRestoreNow() },
-                                        onStopHotSwap = { viewModel.stopHotSwapSession() },
-                                        onRestoreOriginal = { viewModel.restoreOriginalVoice() },
-                                        onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
-                                        onDismissPackReAdapt = { viewModel.dismissPackReAdaptNotice(it) },
-                                        onDeletePack = { viewModel.deletePack(it) },
-                                        onExportPack = { viewModel.exportPackZip(it) },
-                                        onBoostPackVolume = { id, preset, overwrite, newName, selectedFiles, suppressNoise ->
-                                            viewModel.boostVoicePackVolume(id, preset, overwrite, newName, selectedFiles, suppressNoise)
-                                        },
-                                        onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) },
-                                        onOpenPcAdapter = {
-                                            viewModel.selectTab(AppTab.WORKSHOP)
-                                            viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
-                                        },
-                                        onExpandTopBar = expandTopBar,
-                                        scrollToTopTick = homeScrollToTopTick,
-                                        topBarCollapsePx = topBarHeightPx,
-                                        onTopScrollOffsetChanged = reportTopScrollOffset,
-                                        spotlightTarget = activeSpotlightStep?.target
+                                        }
                                     )
 
-                                    AppTab.WORKSHOP -> {
-                                        val pagerState = rememberPagerState(
-                                            initialPage = workshopSubTab.ordinal,
-                                            pageCount = { WorkshopSubTab.entries.size }
-                                        )
-                                        var pendingTargetPage by remember { mutableStateOf<Int?>(null) }
-                                        var workshopTabTapTick by remember { mutableIntStateOf(0) }
-                                        val latestWorkshopSubTab by rememberUpdatedState(workshopSubTab)
-
-                                        LaunchedEffect(workshopSubTab, workshopTabTapTick) {
-                                            val target = workshopSubTab.ordinal
-                                            pendingTargetPage = target
-                                            try {
-                                                if (pagerState.currentPage != target || pagerState.currentPageOffsetFraction != 0f) {
-                                                    pagerState.animateScrollToPage(
-                                                        page = target,
-                                                        animationSpec = spring(
-                                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                                            stiffness = Spring.StiffnessMedium
-                                                        )
-                                                    )
-                                                }
-                                            } finally {
-                                                if (pendingTargetPage == target) {
-                                                    pendingTargetPage = null
-                                                }
-                                            }
-                                        }
-
-                                        LaunchedEffect(pagerState) {
-                                            snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
-                                                .collect { (settled, scrolling) ->
-                                                    if (!scrolling && pendingTargetPage == null) {
-                                                        val settledTab = WorkshopSubTab.entries[settled]
-                                                        if (settledTab != latestWorkshopSubTab) {
-                                                            viewModel.selectWorkshopSubTab(settledTab)
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                        val workshopBarBackdrop = remember(WtmColors.BgDark) {
-                                            Brush.verticalGradient(
-                                                colorStops = arrayOf(
-                                                    0.0f to WtmColors.BgDark.copy(alpha = 0.96f),
-                                                    0.80f to WtmColors.BgDark.copy(alpha = 0.90f),
-                                                    1.0f to Color.Transparent
-                                                )
-                                            )
-                                        }
-                                        val workshopInnerTopPadding = topContentInset + 64.dp
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(bottom = bottomContentInset)
-                                        ) {
-                                            HorizontalPager(
-                                                state = pagerState,
-                                                beyondViewportPageCount = 1,
-                                                modifier = Modifier.fillMaxSize()
-                                            ) { page ->
-                                                when (WorkshopSubTab.entries[page]) {
-                                                    WorkshopSubTab.PC_ADAPTER -> PcAdapterScreen(
-                                                        session = pcSession,
-                                                        isStorageReady = storageOverview.isReady,
-                                                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                                        onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
-                                                        onPickPcFolder = { pcFolderLauncher.launch(null) },
-                                                        onChangeLanguageTarget = { viewModel.changePcLanguageTarget(it) },
-                                                        onChangeVolumeBoost = { viewModel.setPcVolumeBoost(it) },
-                                                        onToggleEnabled = { id, en -> viewModel.togglePcMappingEnabled(id, en) },
-                                                        onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
-                                                        onClearSession = { viewModel.clearPcSession() },
-                                                        onDirectImportAsMobile = { viewModel.importPcSessionDirectlyAsMobilePack() },
-                                                        onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) },
-                                                        suggestedAuthor = pcSuggestedAuthor,
-                                                        topContentPadding = workshopInnerTopPadding,
-                                                        isPageActive = pagerState.currentPage == 0,
-                                                        topBarCollapsePx = topBarHeightPx,
-                                                        onTopScrollOffsetChanged = reportTopScrollOffset
-                                                    )
-
-                                                    WorkshopSubTab.STUDIO -> VoiceStudioScreen(
-                                                        studioState = studioState,
-                                                        gameFiles = gameFiles,
-                                                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                                        onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
-                                                        onOpenGameBank = { viewModel.openGameFileInStudio(it) },
-                                                        onSelectBlock = { viewModel.selectStudioBlock(it) },
-                                                        onSetOutputMode = { viewModel.setStudioOutputMode(it) },
-                                                        onSetVolumeBoost = { viewModel.setStudioVolumeBoost(it) },
-                                                        onSearchChange = { viewModel.setStudioSearchQuery(it) },
-                                                        onPlayOrStopSlot = { viewModel.togglePlayStudioSlot(it) },
-                                                        onReplaceSlotRequest = { slotIdx ->
-                                                            pendingStudioSlotIndex = slotIdx
-                                                            studioSlotAudioLauncher.launch(arrayOf("audio/*", "*/*"))
-                                                        },
-                                                        onRemoveSlotReplacement = { viewModel.removeStudioSlotReplacement(it) },
-                                                        onExportSlotWav = { viewModel.exportStudioSlotWav(it) },
-                                                        onBatchReplaceFolder = { studioBatchFolderLauncher.launch(null) },
-                                                        onClearReplacements = { viewModel.clearStudioReplacements() },
-                                                        onCloseBank = { viewModel.closeStudioBank() },
-                                                        onResumeDraft = { viewModel.resumeStudioDraft() },
-                                                        onDiscardDraft = { viewModel.discardStudioDraft() },
-                                                        onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) },
-                                                        topContentPadding = workshopInnerTopPadding,
-                                                        isPageActive = pagerState.currentPage == 1,
-                                                        topBarCollapsePx = topBarHeightPx,
-                                                        onTopScrollOffsetChanged = reportTopScrollOffset
-                                                    )
-
-                                                    WorkshopSubTab.WT_LIVE -> WtLiveScreen(
-                                                        state = wtLiveState,
-                                                        disclaimerAccepted = config.wtLiveDisclaimerAccepted,
-                                                        onAcceptDisclaimer = { viewModel.acceptWtLiveDisclaimer() },
-                                                        onRefresh = { viewModel.refreshWtLiveFeed() },
-                                                        onLoadMore = { viewModel.loadMoreWtLiveFeed() },
-                                                        onSelectSort = { viewModel.setWtLiveSort(it) },
-                                                        onSubmitQuery = { viewModel.setWtLiveQuery(it) },
-                                                        onSelectCategory = { viewModel.setWtLiveCategory(it) },
-                                                        onDownloadAndAdapt = { viewModel.downloadAndAdaptWtLiveItem(it) },
-                                                        onSaveToDownloads = { viewModel.downloadWtLiveItemToDownloads(it) },
-                                                        onCancelDownload = { viewModel.cancelWtLiveDownload() },
-                                                        onOpenPost = { openExternalUrl(it) },
-                                                        topContentPadding = workshopInnerTopPadding,
-                                                        isPageActive = pagerState.currentPage == 2,
-                                                        topBarCollapsePx = topBarHeightPx,
-                                                        onTopScrollOffsetChanged = reportTopScrollOffset
-                                                    )
-                                                }
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopCenter)
-                                                    .fillMaxWidth()
-                                                    .padding(top = statusBarTop + 4.dp)
-                                                    .graphicsLayer {
-                                                        translationY = (topBarHeightPx + topBarOffsetPxState.floatValue)
-                                                            .coerceIn(0f, topBarHeightPx)
-                                                    }
-                                                    .background(workshopBarBackdrop)
-                                            ) {
-                                                ObsidianSegmentedBar(
-                                                    items = WorkshopSubTab.entries,
-                                                    selected = workshopSubTab,
-                                                    labelOf = { it.label },
-                                                    onSelect = {
-                                                        viewModel.selectWorkshopSubTab(it)
-                                                        workshopTabTapTick++
-                                                    },
-                                                    modifier = Modifier
-                                                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                                                        .spotlightTarget(SpotlightTarget.WORKSHOP_SEGMENT_BAR),
-                                                    pageFractionProvider = {
-                                                        (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                                            .coerceIn(0f, (WorkshopSubTab.entries.size - 1).toFloat())
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    AppTab.FILES -> GameFilesScreen(
+                                    AppTab.WORKSHOP -> WorkshopTabHost(
+                                        viewModel = viewModel,
                                         config = config,
-                                        storageOverview = storageOverview,
-                                        gameFiles = gameFiles,
-                                        isScanning = isScanning,
-                                        contentPadding = screenInsets,
-                                        onRefresh = { viewModel.refreshStorageAndGameDir() },
-                                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                        onOpenInStudio = { viewModel.openGameFileInStudio(it) },
-                                        onExportFile = { viewModel.exportGameFile(it) },
+                                        topContentInset = topContentInset,
+                                        bottomContentInset = bottomContentInset,
+                                        statusBarTop = statusBarTop,
+                                        topBarHeightPx = topBarHeightPx,
+                                        topBarOffsetProvider = { topBarOffsetPxState.floatValue },
                                         onExpandTopBar = expandTopBar,
+                                        onTopScrollOffsetChanged = reportTopScrollOffset,
+                                        onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                                        onPickPcFolder = { pcFolderLauncher.launch(null) },
+                                        onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
+                                        onPickStudioSlotAudio = { slotIdx ->
+                                            pendingStudioSlotIndex = slotIdx
+                                            studioSlotAudioLauncher.launch(arrayOf("audio/*", "*/*"))
+                                        },
+                                        onPickBatchFolder = { studioBatchFolderLauncher.launch(null) },
+                                        onOpenPost = { openExternalUrl(it) }
+                                    )
+
+                                    AppTab.FILES -> FilesTabHost(
+                                        viewModel = viewModel,
+                                        config = config,
+                                        contentPadding = screenInsets,
                                         topBarCollapsePx = topBarHeightPx,
+                                        onExpandTopBar = expandTopBar,
                                         onTopScrollOffsetChanged = reportTopScrollOffset
                                     )
 
-                                    AppTab.SETTINGS -> SettingsScreen(
+                                    AppTab.SETTINGS -> SettingsTabHost(
+                                        viewModel = viewModel,
                                         config = config,
-                                        storageOverview = storageOverview,
-                                        backupManifest = backupManifest,
                                         hasOverlayPermission = hasOverlayPermission,
-                                        adbPairingState = adbPairingState,
-                                        updateState = updateState,
-                                        logStats = logStats,
-                                        logPreviewText = logPreviewText,
                                         contentPadding = screenInsets,
-                                        onRefreshAll = { viewModel.refreshStorageAndGameDir() },
-                                        onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
-                                        onRequestRoot = { viewModel.requestRootAccess() },
-                                        onRequestShizuku = { viewModel.requestShizukuPermission() },
+                                        topBarCollapsePx = topBarHeightPx,
+                                        onTopScrollOffsetChanged = reportTopScrollOffset,
+                                        spotlightTarget = activeSpotlightStep?.target,
+                                        onOpenAbout = { showAboutScreen = true },
+                                        onOpenConfigWizard = { showConfigWizard = true },
+                                        onOpenDeveloperOptions = { openDeveloperOptionsSettings() },
+                                        onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                                        onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
                                         onStartAdbNotificationPairing = {
                                             ensureNotificationPermission()
                                             viewModel.startWirelessAdbNotificationPairing()
                                             openDeveloperOptionsSettings()
-                                        },
-                                        onStopAdbNotificationPairing = { viewModel.stopWirelessAdbNotificationPairing() },
-                                        onPairAdbManual = { host, port, code ->
-                                            viewModel.pairAndActivateWirelessAdbManual(host, port, code)
-                                        },
-                                        onActivateAdbDaemon = { host, port ->
-                                            viewModel.activateWirelessAdbDaemon(host, port)
-                                        },
-                                        onStopAdbDaemon = { viewModel.stopWirelessAdbDaemon() },
-                                        onOpenDeveloperOptions = { openDeveloperOptionsSettings() },
-                                        onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
-                                        onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                                        onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
-                                        onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },
-                                        onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
-                                        onToggleLiquidGlass = { viewModel.setEnableLiquidGlass(it) },
-                                        onToggleFloatingBottomBar = { viewModel.setEnableFloatingBottomBar(it) },
-                                        onSelectThemeMode = { viewModel.setThemeMode(it) },
-                                        onSelectThemeAccent = { viewModel.setThemeAccent(it) },
-                                        onOpenAbout = { showAboutScreen = true },
-                                        onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
-                                        onResetGamePath = { viewModel.resetGamePathToDefault() },
-                                        onToggleAutoBackup = { viewModel.setAutoBackup(it) },
-                                        onClearBackupVault = { viewModel.clearBackupVault() },
-                                        onToggleDiagnosticLogging = { viewModel.setDiagnosticLoggingEnabled(it) },
-                                        onOpenLogPreview = { viewModel.openLogPreview() },
-                                        onDismissLogPreview = { viewModel.dismissLogPreview() },
-                                        onExportDiagnosticLogs = { viewModel.exportDiagnosticLogs() },
-                                        onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() },
-                                        onOpenConfigWizard = { showConfigWizard = true },
-                                        topBarCollapsePx = topBarHeightPx,
-                                        onTopScrollOffsetChanged = reportTopScrollOffset,
-                                        spotlightTarget = activeSpotlightStep?.target
+                                        }
                                     )
                                 }
                                 }
@@ -799,9 +572,9 @@ class MainActivity : ComponentActivity() {
                                 .height(topBarHeightDp)
                                 .clipToBounds()
                         ) {
-                            SharedScrollAwayTopBar(
+                            SharedScrollAwayTopBarHost(
+                                viewModel = viewModel,
                                 selectedTab = selectedTab,
-                                storageOverview = storageOverview,
                                 onHelpClick = { showGuideSheet = true },
                                 onStatusClick = { viewModel.selectTab(AppTab.SETTINGS) },
                                 modifier = Modifier.graphicsLayer {
@@ -828,35 +601,20 @@ class MainActivity : ComponentActivity() {
                         )
 
                         // Layer 3.5: Full-screen About & Updates secondary screen (hides main top/bottom bars)
-                        AnimatedVisibility(
+                        AboutOverlayHost(
+                            viewModel = viewModel,
+                            config = config,
+                            integrityReport = integrityReport,
                             visible = showAboutScreen,
-                            enter = slideInHorizontally(
-                                animationSpec = tween(durationMillis = 220),
-                                initialOffsetX = { it / 3 }
-                            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-                            exit = slideOutHorizontally(
-                                animationSpec = tween(durationMillis = 190),
-                                targetOffsetX = { it / 3 }
-                            ) + fadeOut(animationSpec = tween(durationMillis = 160)),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            AboutSubScreen(
-                                autoCheckUpdates = config.autoCheckUpdates,
-                                liquidGlassEnabled = config.enableLiquidGlass,
-                                updateState = updateState,
-                                integrityReport = integrityReport,
-                                onBack = { showAboutScreen = false },
-                                onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
-                                onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
-                                onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
-                                onOpenGuide = { showGuideSheet = true },
-                                onOpenUrl = { openExternalUrl(it) },
-                                onReplayWelcome = {
-                                    showAboutScreen = false
-                                    showReplayWelcome = true
-                                }
-                            )
-                        }
+                            modifier = Modifier.fillMaxSize(),
+                            onBack = { showAboutScreen = false },
+                            onOpenGuide = { showGuideSheet = true },
+                            onOpenUrl = { openExternalUrl(it) },
+                            onReplayWelcome = {
+                                showAboutScreen = false
+                                showReplayWelcome = true
+                            }
+                        )
 
                         // Layer 4: Custom Obsidian Snackbar safely hovering above bottom bar
                         SnackbarHost(
@@ -880,14 +638,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                busyTask?.let { task ->
-                    BusyOverlayDialog(
-                        task = task,
-                        onCancel = if (task.cancellable) {
-                            { viewModel.cancelCurrentTask() }
-                        } else null
-                    )
-                }
+                BusyOverlayHost(viewModel = viewModel)
 
                 if (showGuideSheet) {
                     QuickGuideBottomSheet(
@@ -900,7 +651,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                var cachedSpotlightStepIdx by remember { mutableIntStateOf(0) }
+                var cachedSpotlightStepIdx by rememberSaveable { mutableIntStateOf(0) }
                 val activeStepIdx = spotlightStepIndex
                 if (activeStepIdx != null) {
                     cachedSpotlightStepIdx = activeStepIdx
@@ -913,12 +664,13 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val renderIdx = (spotlightStepIndex ?: cachedSpotlightStepIdx)
                         .coerceIn(0, spotlightSteps.lastIndex.coerceAtLeast(0))
+                    val spotlightStorageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
                     CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
                         SpotlightGuideOverlay(
                             stepIndex = renderIdx,
                             steps = spotlightSteps,
                             registry = spotlightRegistry,
-                            isStorageReady = storageOverview.isReady,
+                            isStorageReady = spotlightStorageOverview.isReady,
                             onPrev = {
                                 val cur = spotlightStepIndex ?: return@SpotlightGuideOverlay
                                 spotlightStepIndex = (cur - 1).coerceAtLeast(0)
@@ -955,24 +707,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val availableRelease = updateState.availableRelease
-                if (config.disclaimerAccepted && !showReplayWelcome && !showConfigWizard && activeStepIdx == null && updateState.showReleaseSheet && availableRelease != null) {
-                    UpdateAvailableBottomSheet(
-                        release = availableRelease,
-                        onDismiss = { viewModel.dismissUpdateSheet() },
-                        onDownloadApk = { url ->
-                            viewModel.dismissUpdateSheet()
-                            openExternalUrl(url)
-                        },
-                        onOpenReleasePage = { url ->
-                            viewModel.dismissUpdateSheet()
-                            openExternalUrl(url)
-                        }
-                    )
-                }
+                UpdateSheetHost(
+                    viewModel = viewModel,
+                    enabled = config.disclaimerAccepted && !showReplayWelcome && !showConfigWizard && activeStepIdx == null,
+                    onOpenUrl = { openExternalUrl(it) }
+                )
 
                 val showWizardOverlay = showReplayWelcome || showConfigWizard
-                var pendingReplaySpotlight by remember { mutableStateOf(false) }
+                var pendingReplaySpotlight by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(pendingReplaySpotlight) {
                     if (pendingReplaySpotlight) {
                         kotlinx.coroutines.delay(240L)
@@ -980,8 +722,8 @@ class MainActivity : ComponentActivity() {
                         pendingReplaySpotlight = false
                     }
                 }
-                var cachedReplayMode by remember { mutableStateOf(false) }
-                var cachedQuizOnly by remember { mutableStateOf(false) }
+                var cachedReplayMode by rememberSaveable { mutableStateOf(false) }
+                var cachedQuizOnly by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(showReplayWelcome, showConfigWizard) {
                     if (showReplayWelcome || showConfigWizard) {
                         cachedReplayMode = showReplayWelcome
@@ -1009,11 +751,12 @@ class MainActivity : ComponentActivity() {
                             autoBackupBeforeApply = config.autoBackupBeforeApply
                         )
                     }
+                    val wizardStorageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
                     CompositionLocalProvider(LocalLiquidGlassEnabled provides config.enableLiquidGlass) {
                         WelcomeOnboardingScreen(
                             isReplayMode = cachedReplayMode,
                             startAtQuizOnly = cachedQuizOnly,
-                            storageOverview = storageOverview,
+                            storageOverview = wizardStorageOverview,
                             initialResult = currentQuiz,
                             onApplyAndStartSpotlightGuide = { quizResult ->
                                 viewModel.applyOnboardingQuizResult(quizResult)
@@ -1121,6 +864,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (pendingStudioSlotIndex >= 0) {
+            outState.putInt(KEY_PENDING_STUDIO_SLOT, pendingStudioSlotIndex)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
@@ -1130,444 +880,481 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SharedScrollAwayTopBar(
+private fun HomeTabHost(
+    viewModel: MainViewModel,
+    config: AppConfig,
+    hasOverlayPermission: Boolean,
+    integrityReport: AppIntegrityReport,
+    contentPadding: PaddingValues,
+    spotlightTarget: SpotlightTarget?,
+    scrollToTopTick: Int,
+    topBarCollapsePx: Float,
+    onExpandTopBar: () -> Unit,
+    onTopScrollOffsetChanged: (Float) -> Unit,
+    onOpenGuide: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onOpenOfficialRepo: () -> Unit,
+    onImportZip: () -> Unit,
+    onImportBanks: () -> Unit,
+    onImportFolder: () -> Unit,
+    onStartHotSwap: (List<String>, Boolean) -> Unit
+) {
+    val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
+    val packs by viewModel.packs.collectAsStateWithLifecycle()
+    val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
+    val hotSwapStatus by viewModel.hotSwapStatus.collectAsStateWithLifecycle()
+    val pendingSmartZip by viewModel.pendingSmartZip.collectAsStateWithLifecycle()
+    val corruptedImportPack by viewModel.corruptedImportPack.collectAsStateWithLifecycle()
+    val gameFiles by viewModel.gameFiles.collectAsStateWithLifecycle()
+    val gameFileEntries = remember(gameFiles) { gameFiles.map { it.entry } }
+
+    LaunchedEffect(packs.size) {
+        onExpandTopBar()
+    }
+
+    PacksScreen(
+        config = config,
+        storageOverview = storageOverview,
+        packs = packs,
+        gameFiles = gameFileEntries,
+        backupManifest = backupManifest,
+        hotSwapStatus = hotSwapStatus,
+        hasOverlayPermission = hasOverlayPermission,
+        pendingSmartZip = pendingSmartZip,
+        corruptedImportPack = corruptedImportPack,
+        integrityReport = integrityReport,
+        contentPadding = contentPadding,
+        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+        onOpenGuide = onOpenGuide,
+        onDismissOnboarding = { viewModel.setOnboardingDismissed(true) },
+        onMarkLaunchGuideShown = { viewModel.markLaunchGuideShown() },
+        onDismissHeroFlowTipPermanently = { viewModel.dismissHeroFlowTipPermanently() },
+        onDismissIntegrityBannerPermanently = { viewModel.dismissIntegrityBannerPermanently() },
+        onOpenOfficialRepo = onOpenOfficialRepo,
+        onRequestOverlayPermission = onRequestOverlayPermission,
+        onSelectPack = { viewModel.selectVoicePack(it) },
+        onClearSelectedVoiceSlot = { viewModel.clearSelectedVoiceSlot() },
+        onClearSelectedCannonSlot = { viewModel.clearSelectedCannonSlot() },
+        onImportZip = onImportZip,
+        onImportBanks = onImportBanks,
+        onImportFolder = onImportFolder,
+        onAcceptSmartZipAsPc = { viewModel.acceptSmartZipAsPcAdapter() },
+        onAcceptSmartZipAsMobile = { viewModel.acceptSmartZipAsMobilePack() },
+        onDismissSmartZip = { viewModel.dismissSmartZipPrompt() },
+        onDismissCorruptedImport = { viewModel.dismissCorruptedImportPrompt() },
+        onApplyPack = { viewModel.applyVoicePack(it) },
+        onStartHotSwap = onStartHotSwap,
+        onTriggerHotSwapReplace = { viewModel.triggerHotSwapReplaceNow() },
+        onTriggerHotSwapRestore = { viewModel.triggerHotSwapRestoreNow() },
+        onStopHotSwap = { viewModel.stopHotSwapSession() },
+        onRestoreOriginal = { viewModel.restoreOriginalVoice() },
+        onUpdatePackMeta = { id, n, a, v, d -> viewModel.updatePackMeta(id, n, a, v, d) },
+        onDismissPackReAdapt = { viewModel.dismissPackReAdaptNotice(it) },
+        onDeletePack = { viewModel.deletePack(it) },
+        onExportPack = { viewModel.exportPackZip(it) },
+        onBoostPackVolume = { id, preset, overwrite, newName, selectedFiles, suppressNoise ->
+            viewModel.boostVoicePackVolume(id, preset, overwrite, newName, selectedFiles, suppressNoise)
+        },
+        onOpenPackFileInStudio = { id, rel -> viewModel.openPackFileInStudio(id, rel) },
+        onOpenPcAdapter = {
+            viewModel.selectTab(AppTab.WORKSHOP)
+            viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
+        },
+        onExpandTopBar = onExpandTopBar,
+        scrollToTopTick = scrollToTopTick,
+        topBarCollapsePx = topBarCollapsePx,
+        onTopScrollOffsetChanged = onTopScrollOffsetChanged,
+        spotlightTarget = spotlightTarget
+    )
+}
+
+@Composable
+private fun WorkshopTabHost(
+    viewModel: MainViewModel,
+    config: AppConfig,
+    topContentInset: Dp,
+    bottomContentInset: Dp,
+    statusBarTop: Dp,
+    topBarHeightPx: Float,
+    topBarOffsetProvider: () -> Float,
+    onExpandTopBar: () -> Unit,
+    onTopScrollOffsetChanged: (Float) -> Unit,
+    onPickPcZip: () -> Unit,
+    onPickPcFolder: () -> Unit,
+    onPickLocalBank: () -> Unit,
+    onPickStudioSlotAudio: (Int) -> Unit,
+    onPickBatchFolder: () -> Unit,
+    onOpenPost: (String) -> Unit
+) {
+    val workshopSubTab by viewModel.workshopSubTab.collectAsStateWithLifecycle()
+    val pcSession by viewModel.pcSession.collectAsStateWithLifecycle()
+    val pcSuggestedAuthor by viewModel.pcSuggestedAuthor.collectAsStateWithLifecycle()
+    val wtLiveState by viewModel.wtLiveState.collectAsStateWithLifecycle()
+    val studioState by viewModel.studioState.collectAsStateWithLifecycle()
+    val gameFiles by viewModel.gameFiles.collectAsStateWithLifecycle()
+    val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        workshopSubTab,
+        pcSession?.stagingDir?.absolutePath,
+        studioState.sourceFile?.absolutePath,
+        studioState.searchQuery
+    ) {
+        onExpandTopBar()
+    }
+
+    val pagerState = rememberPagerState(
+        initialPage = workshopSubTab.ordinal,
+        pageCount = { WorkshopSubTab.entries.size }
+    )
+    var pendingTargetPage by remember { mutableStateOf<Int?>(null) }
+    var workshopTabTapTick by remember { mutableIntStateOf(0) }
+    val latestWorkshopSubTab by rememberUpdatedState(workshopSubTab)
+
+    LaunchedEffect(workshopSubTab, workshopTabTapTick) {
+        val target = workshopSubTab.ordinal
+        pendingTargetPage = target
+        try {
+            if (pagerState.currentPage != target || pagerState.currentPageOffsetFraction != 0f) {
+                pagerState.animateScrollToPage(
+                    page = target,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        } finally {
+            if (pendingTargetPage == target) {
+                pendingTargetPage = null
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+            .collect { (settled, scrolling) ->
+                if (!scrolling && pendingTargetPage == null) {
+                    val settledTab = WorkshopSubTab.entries[settled]
+                    if (settledTab != latestWorkshopSubTab) {
+                        viewModel.selectWorkshopSubTab(settledTab)
+                    }
+                }
+            }
+    }
+    val workshopBarBackdrop = remember(WtmColors.BgDark) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to WtmColors.BgDark.copy(alpha = 0.96f),
+                0.80f to WtmColors.BgDark.copy(alpha = 0.90f),
+                1.0f to Color.Transparent
+            )
+        )
+    }
+    val workshopInnerTopPadding = topContentInset + 64.dp
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = bottomContentInset)
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            when (WorkshopSubTab.entries[page]) {
+                WorkshopSubTab.PC_ADAPTER -> PcAdapterScreen(
+                    session = pcSession,
+                    isStorageReady = storageOverview.isReady,
+                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                    onPickPcZip = onPickPcZip,
+                    onPickPcFolder = onPickPcFolder,
+                    onChangeLanguageTarget = { viewModel.changePcLanguageTarget(it) },
+                    onChangeVolumeBoost = { viewModel.setPcVolumeBoost(it) },
+                    onToggleEnabled = { id, en -> viewModel.togglePcMappingEnabled(id, en) },
+                    onUpdateTargetPath = { id, path -> viewModel.updatePcMappingTarget(id, path) },
+                    onClearSession = { viewModel.clearPcSession() },
+                    onDirectImportAsMobile = { viewModel.importPcSessionDirectlyAsMobilePack() },
+                    onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) },
+                    suggestedAuthor = pcSuggestedAuthor,
+                    topContentPadding = workshopInnerTopPadding,
+                    isPageActive = pagerState.currentPage == 0,
+                    topBarCollapsePx = topBarHeightPx,
+                    onTopScrollOffsetChanged = onTopScrollOffsetChanged
+                )
+
+                WorkshopSubTab.STUDIO -> VoiceStudioScreen(
+                    studioState = studioState,
+                    gameFiles = gameFiles,
+                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                    onPickLocalBank = onPickLocalBank,
+                    onOpenGameBank = { viewModel.openGameFileInStudio(it) },
+                    onSelectBlock = { viewModel.selectStudioBlock(it) },
+                    onSetOutputMode = { viewModel.setStudioOutputMode(it) },
+                    onSetVolumeBoost = { viewModel.setStudioVolumeBoost(it) },
+                    onSearchChange = { viewModel.setStudioSearchQuery(it) },
+                    onPlayOrStopSlot = { viewModel.togglePlayStudioSlot(it) },
+                    onReplaceSlotRequest = { slotIdx -> onPickStudioSlotAudio(slotIdx) },
+                    onRemoveSlotReplacement = { viewModel.removeStudioSlotReplacement(it) },
+                    onExportSlotWav = { viewModel.exportStudioSlotWav(it) },
+                    onBatchReplaceFolder = onPickBatchFolder,
+                    onClearReplacements = { viewModel.clearStudioReplacements() },
+                    onCloseBank = { viewModel.closeStudioBank() },
+                    onResumeDraft = { viewModel.resumeStudioDraft() },
+                    onDiscardDraft = { viewModel.discardStudioDraft() },
+                    onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) },
+                    topContentPadding = workshopInnerTopPadding,
+                    isPageActive = pagerState.currentPage == 1,
+                    topBarCollapsePx = topBarHeightPx,
+                    onTopScrollOffsetChanged = onTopScrollOffsetChanged
+                )
+
+                WorkshopSubTab.WT_LIVE -> WtLiveScreen(
+                    state = wtLiveState,
+                    disclaimerAccepted = config.wtLiveDisclaimerAccepted,
+                    onAcceptDisclaimer = { viewModel.acceptWtLiveDisclaimer() },
+                    onRefresh = { viewModel.refreshWtLiveFeed() },
+                    onLoadMore = { viewModel.loadMoreWtLiveFeed() },
+                    onSelectSort = { viewModel.setWtLiveSort(it) },
+                    onSubmitQuery = { viewModel.setWtLiveQuery(it) },
+                    onSelectCategory = { viewModel.setWtLiveCategory(it) },
+                    onDownloadAndAdapt = { viewModel.downloadAndAdaptWtLiveItem(it) },
+                    onSaveToDownloads = { viewModel.downloadWtLiveItemToDownloads(it) },
+                    onCancelDownload = { viewModel.cancelWtLiveDownload() },
+                    onOpenPost = onOpenPost,
+                    topContentPadding = workshopInnerTopPadding,
+                    isPageActive = pagerState.currentPage == 2,
+                    topBarCollapsePx = topBarHeightPx,
+                    onTopScrollOffsetChanged = onTopScrollOffsetChanged
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(top = statusBarTop + 4.dp)
+                .graphicsLayer {
+                    translationY = (topBarHeightPx + topBarOffsetProvider())
+                        .coerceIn(0f, topBarHeightPx)
+                }
+                .background(workshopBarBackdrop)
+        ) {
+            ObsidianSegmentedBar(
+                items = WorkshopSubTab.entries,
+                selected = workshopSubTab,
+                labelOf = { it.label },
+                onSelect = {
+                    viewModel.selectWorkshopSubTab(it)
+                    workshopTabTapTick++
+                },
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .spotlightTarget(SpotlightTarget.WORKSHOP_SEGMENT_BAR),
+                pageFractionProvider = {
+                    (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, (WorkshopSubTab.entries.size - 1).toFloat())
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilesTabHost(
+    viewModel: MainViewModel,
+    config: AppConfig,
+    contentPadding: PaddingValues,
+    topBarCollapsePx: Float,
+    onExpandTopBar: () -> Unit,
+    onTopScrollOffsetChanged: (Float) -> Unit
+) {
+    val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
+    val gameFiles by viewModel.gameFiles.collectAsStateWithLifecycle()
+    val isScanning by viewModel.isScanningGameDir.collectAsStateWithLifecycle()
+
+    GameFilesScreen(
+        config = config,
+        storageOverview = storageOverview,
+        gameFiles = gameFiles,
+        isScanning = isScanning,
+        contentPadding = contentPadding,
+        onRefresh = { viewModel.refreshStorageAndGameDir() },
+        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+        onOpenInStudio = { viewModel.openGameFileInStudio(it) },
+        onExportFile = { viewModel.exportGameFile(it) },
+        onExpandTopBar = onExpandTopBar,
+        topBarCollapsePx = topBarCollapsePx,
+        onTopScrollOffsetChanged = onTopScrollOffsetChanged
+    )
+}
+
+@Composable
+private fun SettingsTabHost(
+    viewModel: MainViewModel,
+    config: AppConfig,
+    hasOverlayPermission: Boolean,
+    contentPadding: PaddingValues,
+    topBarCollapsePx: Float,
+    onTopScrollOffsetChanged: (Float) -> Unit,
+    spotlightTarget: SpotlightTarget?,
+    onOpenAbout: () -> Unit,
+    onOpenConfigWizard: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestSaf: () -> Unit,
+    onStartAdbNotificationPairing: () -> Unit
+) {
+    val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
+    val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
+    val adbPairingState by viewModel.adbPairingState.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val logStats by viewModel.logStats.collectAsStateWithLifecycle()
+    val logPreviewText by viewModel.logPreviewText.collectAsStateWithLifecycle()
+
+    SettingsScreen(
+        config = config,
+        storageOverview = storageOverview,
+        backupManifest = backupManifest,
+        hasOverlayPermission = hasOverlayPermission,
+        adbPairingState = adbPairingState,
+        updateState = updateState,
+        logStats = logStats,
+        logPreviewText = logPreviewText,
+        contentPadding = contentPadding,
+        onRefreshAll = { viewModel.refreshStorageAndGameDir() },
+        onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
+        onRequestRoot = { viewModel.requestRootAccess() },
+        onRequestShizuku = { viewModel.requestShizukuPermission() },
+        onStartAdbNotificationPairing = onStartAdbNotificationPairing,
+        onStopAdbNotificationPairing = { viewModel.stopWirelessAdbNotificationPairing() },
+        onPairAdbManual = { host, port, code ->
+            viewModel.pairAndActivateWirelessAdbManual(host, port, code)
+        },
+        onActivateAdbDaemon = { host, port ->
+            viewModel.activateWirelessAdbDaemon(host, port)
+        },
+        onStopAdbDaemon = { viewModel.stopWirelessAdbDaemon() },
+        onOpenDeveloperOptions = onOpenDeveloperOptions,
+        onRequestSaf = onRequestSaf,
+        onRequestOverlayPermission = onRequestOverlayPermission,
+        onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
+        onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },
+        onToggleAutoRestoreOnExit = { viewModel.setAutoRestoreOnGameExit(it) },
+        onToggleLiquidGlass = { viewModel.setEnableLiquidGlass(it) },
+        onToggleFloatingBottomBar = { viewModel.setEnableFloatingBottomBar(it) },
+        onSelectThemeMode = { viewModel.setThemeMode(it) },
+        onSelectThemeAccent = { viewModel.setThemeAccent(it) },
+        onOpenAbout = onOpenAbout,
+        onSaveGamePath = { pkg, sub, ov -> viewModel.updateGamePathConfig(pkg, sub, ov) },
+        onResetGamePath = { viewModel.resetGamePathToDefault() },
+        onToggleAutoBackup = { viewModel.setAutoBackup(it) },
+        onClearBackupVault = { viewModel.clearBackupVault() },
+        onToggleDiagnosticLogging = { viewModel.setDiagnosticLoggingEnabled(it) },
+        onOpenLogPreview = { viewModel.openLogPreview() },
+        onDismissLogPreview = { viewModel.dismissLogPreview() },
+        onExportDiagnosticLogs = { viewModel.exportDiagnosticLogs() },
+        onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() },
+        onOpenConfigWizard = onOpenConfigWizard,
+        topBarCollapsePx = topBarCollapsePx,
+        onTopScrollOffsetChanged = onTopScrollOffsetChanged,
+        spotlightTarget = spotlightTarget
+    )
+}
+
+@Composable
+private fun SharedScrollAwayTopBarHost(
+    viewModel: MainViewModel,
     selectedTab: AppTab,
-    storageOverview: StorageOverview,
     onHelpClick: () -> Unit,
     onStatusClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barTitle = when (selectedTab) {
-        AppTab.HOME -> "WTMVoiceTool"
-        AppTab.WORKSHOP -> "工坊"
-        AppTab.FILES -> "游戏文件"
-        AppTab.SETTINGS -> "设置"
-    }
-    val statusColor = if (storageOverview.isReady) WtmColors.SignalGreen else WtmColors.AlertCrimson
-    val statusText = if (storageOverview.isReady) {
-        storageOverview.selectedMode.shortLabel
-    } else {
-        "${storageOverview.selectedMode.shortLabel} 不可用"
-    }
-
-    Row(
+    val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
+    SharedScrollAwayTopBar(
+        selectedTab = selectedTab,
+        storageOverview = storageOverview,
+        onHelpClick = onHelpClick,
+        onStatusClick = onStatusClick,
         modifier = modifier
-            .fillMaxWidth()
-            .height(58.dp)
-            .padding(horizontal = 18.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AnimatedContent(
-            targetState = barTitle,
-            transitionSpec = {
-                (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
-                    (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
-            },
-            label = "shared_top_bar_title"
-        ) { title ->
-            Text(
-                text = title,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = WtmColors.TextPrimary
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .spotlightTarget(SpotlightTarget.TOP_HELP_BUTTON)
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(if (WtmColors.IsLight) WtmColors.SurfaceElevated else WtmColors.SurfaceElevated.copy(alpha = 0.72f))
-                    .border(0.75.dp, WtmColors.BorderGlass, CircleShape)
-                    .clickable(onClick = onHelpClick),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.HelpOutline,
-                    contentDescription = "使用指引",
-                    tint = WtmColors.TextPrimary.copy(alpha = 0.85f),
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .spotlightTarget(SpotlightTarget.TOP_PERMISSION_STATUS)
-                    .height(32.dp)
-                    .clip(ObsidianShapes.Pill)
-                    .background(statusColor.copy(alpha = if (WtmColors.IsLight) 0.12f else 0.16f))
-                    .clickable(onClick = onStatusClick)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(statusColor)
-                )
-                Text(
-                    text = statusText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = statusColor
-                )
-            }
-        }
-    }
+    )
 }
 
-private data class NavTabSpec(
-    val tab: AppTab,
-    val icon: ImageVector
-)
-
 @Composable
-private fun LiquidBottomNavigation(
-    hazeState: HazeState,
-    liquidEnabled: Boolean,
-    floatingEnabled: Boolean,
-    selectedTab: AppTab,
-    onSelectTab: (AppTab) -> Unit,
-    modifier: Modifier = Modifier
+private fun AboutOverlayHost(
+    viewModel: MainViewModel,
+    config: AppConfig,
+    integrityReport: AppIntegrityReport,
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    onOpenGuide: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onReplayWelcome: () -> Unit
 ) {
-    val tabs = remember {
-        listOf(
-            NavTabSpec(AppTab.HOME, Icons.Rounded.Headphones),
-            NavTabSpec(AppTab.WORKSHOP, Icons.Rounded.AutoFixHigh),
-            NavTabSpec(AppTab.FILES, Icons.Rounded.FolderOpen),
-            NavTabSpec(AppTab.SETTINGS, Icons.Rounded.Settings)
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(
+            animationSpec = tween(durationMillis = 220),
+            initialOffsetX = { it / 3 }
+        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+        exit = slideOutHorizontally(
+            animationSpec = tween(durationMillis = 190),
+            targetOffsetX = { it / 3 }
+        ) + fadeOut(animationSpec = tween(durationMillis = 160)),
+        modifier = modifier
+    ) {
+        AboutSubScreen(
+            autoCheckUpdates = config.autoCheckUpdates,
+            liquidGlassEnabled = config.enableLiquidGlass,
+            updateState = updateState,
+            integrityReport = integrityReport,
+            onBack = onBack,
+            onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+            onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+            onOpenUpdateSheet = { viewModel.reopenUpdateSheet() },
+            onOpenGuide = onOpenGuide,
+            onOpenUrl = onOpenUrl,
+            onReplayWelcome = onReplayWelcome
         )
     }
-    val selectedIndex = tabs.indexOfFirst { it.tab == selectedTab }.coerceAtLeast(0)
+}
 
-    if (floatingEnabled) {
-        val floatingHazeStyle = remember(WtmColors.BgDark, WtmColors.BottomBarHazeTint) {
-            HazeStyle(
-                backgroundColor = WtmColors.BgDark,
-                tint = HazeTint(WtmColors.BottomBarHazeTint),
-                blurRadius = 16.dp,
-                noiseFactor = 0f
-            )
-        }
-        val dockBlurMod = if (liquidEnabled) {
-            Modifier.hazeEffect(
-                state = hazeState,
-                style = floatingHazeStyle
-            )
-        } else {
-            Modifier.background(WtmColors.SurfaceElevated.copy(alpha = 0.96f))
-        }
-
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 10.dp)
-        ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(66.dp)
-                    .shadow(
-                        elevation = if (WtmColors.IsLight) 10.dp else 18.dp,
-                        shape = ObsidianShapes.Pill,
-                        ambientColor = (if (WtmColors.IsLight) Color(0xFF3D3529) else Color(0xFF0F172A)).copy(alpha = if (WtmColors.IsLight) 0.14f else 1f),
-                        spotColor = (if (WtmColors.IsLight) Color(0xFF3D3529) else Color(0xFF0F172A)).copy(alpha = if (WtmColors.IsLight) 0.18f else 1f)
-                    )
-                    .clip(ObsidianShapes.Pill)
-                    .then(dockBlurMod)
-                    .border(
-                        width = 0.75.dp,
-                        color = WtmColors.BorderGlass,
-                        shape = ObsidianShapes.Pill
-                    )
-                    .padding(5.dp)
-            ) {
-                val tabWidth = maxWidth / tabs.size
-                val indicatorIndexState = animateFloatAsState(
-                    targetValue = selectedIndex.toFloat(),
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "floating_dock_indicator"
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(ObsidianShapes.Pill)
-                ) {
-                    // Sliding clean pill indicator clamped inside outer track
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                translationX = indicatorIndexState.value.coerceIn(0f, (tabs.size - 1).toFloat()) * size.width
-                            }
-                            .width(tabWidth)
-                            .fillMaxHeight()
-                            .clip(ObsidianShapes.Pill)
-                            .background(
-                                if (WtmColors.IsLight) {
-                                    WtmColors.TechYellow.copy(alpha = 0.14f)
-                                } else {
-                                    Color.White.copy(alpha = 0.12f)
-                                }
-                            )
-                            .border(
-                                width = 0.5.dp,
-                                color = WtmColors.BorderGlass,
-                                shape = ObsidianShapes.Pill
-                            )
-                    )
-
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        tabs.forEach { spec ->
-                            val isSelected = spec.tab == selectedTab
-                            val interaction = remember { MutableInteractionSource() }
-                            val iconScaleState = animateFloatAsState(
-                                targetValue = if (isSelected) 1.06f else 1.0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMedium
-                                ),
-                                label = "dock_icon_scale"
-                            )
-                            val iconTint by animateColorAsState(
-                                targetValue = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
-                                animationSpec = tween(durationMillis = 180),
-                                label = "dock_icon_tint"
-                            )
-                            val labelColor by animateColorAsState(
-                                targetValue = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
-                                animationSpec = tween(durationMillis = 180),
-                                label = "dock_label_color"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clickable(
-                                        interactionSource = interaction,
-                                        indication = null
-                                    ) { onSelectTab(spec.tab) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
-                                ) {
-                                    Icon(
-                                        imageVector = spec.icon,
-                                        contentDescription = spec.tab.label,
-                                        tint = iconTint,
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .graphicsLayer {
-                                                val s = iconScaleState.value
-                                                scaleX = s
-                                                scaleY = s
-                                            }
-                                    )
-                                    Text(
-                                        text = spec.tab.label,
-                                        maxLines = 1,
-                                        textAlign = TextAlign.Center,
-                                        style = TextStyle(
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 12.sp,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = labelColor,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+@Composable
+private fun UpdateSheetHost(
+    viewModel: MainViewModel,
+    enabled: Boolean,
+    onOpenUrl: (String) -> Unit
+) {
+    if (!enabled) return
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val availableRelease = updateState.availableRelease
+    if (updateState.showReleaseSheet && availableRelease != null) {
+        UpdateAvailableBottomSheet(
+            release = availableRelease,
+            onDismiss = { viewModel.dismissUpdateSheet() },
+            onDownloadApk = { url ->
+                viewModel.dismissUpdateSheet()
+                onOpenUrl(url)
+            },
+            onOpenReleasePage = { url ->
+                viewModel.dismissUpdateSheet()
+                onOpenUrl(url)
             }
-        }
-    } else {
-        // Classic docked full-width bar
-        val dockedHazeStyle = remember(WtmColors.BgDark, WtmColors.DockedBarHazeTint) {
-            HazeStyle(
-                backgroundColor = WtmColors.BgDark,
-                tint = HazeTint(WtmColors.DockedBarHazeTint),
-                blurRadius = 16.dp,
-                noiseFactor = 0f
-            )
-        }
-        val dockedBg = if (liquidEnabled) {
-            Modifier.hazeEffect(
-                state = hazeState,
-                style = dockedHazeStyle
-            )
-        } else {
-            Modifier.background(WtmColors.SurfaceDark)
-        }
-
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .then(dockedBg)
-                .navigationBarsPadding()
-        ) {
-            HorizontalDivider(thickness = 0.5.dp, color = WtmColors.BorderSubtle)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEach { spec ->
-                    val isSelected = spec.tab == selectedTab
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .clip(ObsidianShapes.Pill)
-                            .background(
-                                if (isSelected) {
-                                    if (WtmColors.IsLight) WtmColors.TechYellow.copy(alpha = 0.14f)
-                                    else Color.White.copy(alpha = 0.12f)
-                                } else {
-                                    Color.Transparent
-                                }
-                            )
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(0.5.dp, WtmColors.BorderSubtle, ObsidianShapes.Pill)
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable { onSelectTab(spec.tab) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
-                        ) {
-                            Icon(
-                                imageVector = spec.icon,
-                                contentDescription = spec.tab.label,
-                                tint = if (isSelected) WtmColors.TechYellow else WtmColors.TextMuted,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Text(
-                                text = spec.tab.label,
-                                maxLines = 1,
-                                textAlign = TextAlign.Center,
-                                style = TextStyle(
-                                    fontSize = 11.sp,
-                                    lineHeight = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        )
     }
 }
 
 @Composable
-private fun UpdateAvailableBottomSheet(
-    release: AppReleaseInfo,
-    onDismiss: () -> Unit,
-    onDownloadApk: (String) -> Unit,
-    onOpenReleasePage: (String) -> Unit
-) {
-    val downloadUrl = release.apkDownloadUrl ?: release.htmlUrl
-    val sizeSuffix = if (release.apkSizeBytes > 0L) " (${formatFileSize(release.apkSizeBytes)})" else ""
-
-    NonDraggableBottomSheetDialog(
-        onDismissRequest = onDismiss,
-        heightFraction = 0.78f
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
-                .padding(bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            SheetHeader(
-                title = "发现新版本",
-                subtitle = "v${BuildConfig.VERSION_NAME} -> v${release.versionName}" +
-                    if (release.publishedAt.isNotBlank()) " · ${release.publishedAt}" else "",
-                trailing = {
-                    StatusPill(text = release.tagName, color = WtmColors.TechYellow)
-                },
-                onClose = onDismiss
-            )
-
-            GlassCard(
-                containerColor = sheetInnerCardColor(),
-                shape = ObsidianShapes.CardMedium,
-                modifier = Modifier.weight(1f, fill = false)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 100.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = release.releaseTitle,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = WtmColors.TextPrimary
-                    )
-                    Text(
-                        text = release.releaseNotes,
-                        fontSize = 12.5.sp,
-                        lineHeight = 19.sp,
-                        color = WtmColors.TextSecondary
-                    )
-                }
-            }
-
-            ObsidianGradientButton(
-                text = if (release.apkDownloadUrl != null) "下载新版 APK$sizeSuffix" else "前往下载新版本",
-                icon = Icons.Rounded.Download,
-                onClick = { onDownloadApk(downloadUrl) },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = { onOpenReleasePage(release.htmlUrl) },
-                    modifier = Modifier.weight(1f),
-                    shape = ObsidianShapes.ButtonCompact
-                ) {
-                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("GitHub 发布页", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("暂不更新", fontSize = 12.5.sp, color = WtmColors.TextSecondary)
-                }
-            }
-        }
+private fun BusyOverlayHost(viewModel: MainViewModel) {
+    val busyTask by viewModel.busyTask.collectAsStateWithLifecycle()
+    busyTask?.let { task ->
+        BusyOverlayDialog(
+            task = task,
+            onCancel = if (task.cancellable) {
+                { viewModel.cancelCurrentTask() }
+            } else null
+        )
     }
 }

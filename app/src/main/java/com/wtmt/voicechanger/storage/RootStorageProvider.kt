@@ -200,9 +200,21 @@ class RootStorageProvider : StorageProvider {
             }
         }
 
-    override suspend fun isProcessRunning(packageName: String): Boolean =
+    override suspend fun isProcessRunning(packageName: String): Boolean? =
         withContext(Dispatchers.IO) {
-            val res = Shell.cmd("pidof ${quote(packageName)}").exec()
-            res.isSuccess && res.out.any { it.trim().isNotEmpty() }
+            if (packageName.isBlank()) return@withContext false
+            try {
+                val pidofRes = Shell.cmd("pidof ${quote(packageName)}").exec()
+                if (pidofRes.isSuccess && pidofRes.out.any { it.trim().isNotEmpty() }) {
+                    return@withContext true
+                }
+                val psRes = Shell.cmd("ps -A").exec()
+                if (!psRes.isSuccess) return@withContext null
+                psRes.out.any { line ->
+                    line.trim().endsWith(" $packageName") || line.contains("\t$packageName")
+                }
+            } catch (_: Throwable) {
+                null
+            }
         }
 }

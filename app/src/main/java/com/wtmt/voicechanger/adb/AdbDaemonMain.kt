@@ -16,6 +16,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
@@ -176,9 +177,14 @@ class AdbDaemonServer(
                         AdbDaemonProtocol.writeString(out, safe.exceptionOrNull()?.message ?: "forbidden path")
                         out.flush()
                     } else {
-                        val json = listFilesJson(safe.getOrThrow().path, recursive)
-                        out.writeBoolean(true)
-                        AdbDaemonProtocol.writeString(out, json)
+                        val listRes = runCatching { listFilesJson(safe.getOrThrow().path, recursive) }
+                        if (listRes.isSuccess) {
+                            out.writeBoolean(true)
+                            AdbDaemonProtocol.writeString(out, listRes.getOrThrow())
+                        } else {
+                            out.writeBoolean(false)
+                            AdbDaemonProtocol.writeString(out, listRes.exceptionOrNull()?.message ?: "list failed")
+                        }
                         out.flush()
                     }
                 }
@@ -330,7 +336,6 @@ class AdbDaemonServer(
                 runCatching { fos.fd.sync() }
             }
             runCatching { tmpFile.setReadable(true, false) }
-            if (dest.exists()) dest.delete()
             if (!tmpFile.renameTo(dest)) {
                 FileInputStream(tmpFile).use { fis ->
                     FileOutputStream(dest).use { fos ->
@@ -349,56 +354,63 @@ class AdbDaemonServer(
     }
 
     private fun listFilesJson(dirPath: String, recursive: Boolean): String {
+        val maxScanDepth = 8
+        val maxScanEntries = 20_000
         val sb = StringBuilder()
         sb.append('[')
         var first = true
-        try {
-            val root = File(dirPath)
-            if (!root.exists() || !root.isDirectory) return "[]"
-            val rootPrefix = root.absolutePath.trimEnd('/', '\\') + File.separator
+        var entryCount = 0
+        val root = File(dirPath)
+        if (!root.exists() || !root.isDirectory) return "[]"
+        val rootPrefix = root.absolutePath.trimEnd('/', '\\') + File.separator
 
-            fun escapeJson(s: String): String {
-                val out = StringBuilder(s.length + 8)
-                for (ch in s) {
-                    when (ch) {
-                        '\\' -> out.append("\\\\")
-                        '"' -> out.append("\\\"")
-                        '\n' -> out.append("\\n")
-                        '\r' -> out.append("\\r")
-                        '\t' -> out.append("\\t")
-                        else -> out.append(ch)
-                    }
-                }
-                return out.toString()
-            }
-
-            fun walk(dir: File) {
-                val children = dir.listFiles() ?: return
-                for (child in children) {
-                    val abs = child.absolutePath
-                    val rel = if (abs.startsWith(rootPrefix)) {
-                        abs.removePrefix(rootPrefix).replace('\\', '/')
-                    } else {
-                        child.name
-                    }
-                    if (!first) sb.append(',')
-                    first = false
-                    sb.append("{\"relativePath\":\"").append(escapeJson(rel))
-                        .append("\",\"absolutePath\":\"").append(escapeJson(abs.replace('\\', '/')))
-                        .append("\",\"name\":\"").append(escapeJson(child.name))
-                        .append("\",\"size\":").append(if (child.isFile) child.length() else 0L)
-                        .append(",\"lastModified\":").append(child.lastModified())
-                        .append(",\"isDirectory\":").append(child.isDirectory)
-                        .append('}')
-                    if (recursive && child.isDirectory) {
-                        walk(child)
-                    }
+        fun escapeJson(s: String): String {
+            val out = StringBuilder(s.length + 8)
+            for (ch in s) {
+                when {
+                    ch == '\\' -> out.append("\\\\")
+                    ch == '"' -> out.append("\\\"")
+                    ch == '\n' -> out.append("\\n")
+                    ch == '\r' -> out.append("\\r")
+                    ch == '\t' -> out.append("\\t")
+                    ch.code < 0x20 -> out.append("\\u%04x".format(ch.code))
+                    else -> out.append(ch)
                 }
             }
-            walk(root)
-        } catch (_: Throwable) {
-            // Return entries collected so far
+            return out.toString()
         }
+
+        fun walk(dir: File, depth: Int) {
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                if (++entryCount > maxScanEntries) {
+                    error("安全熔断：目录扫描条目超过上限 ($maxScanEntries)")
+                }
+                val isSymlink = runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)
+                val abs = child.absolutePath
+                val rel = if (abs.startsWith(rootPrefix)) {
+                    abs.removePrefix(rootPrefix).replace('\\', '/')
+                } else {
+                    child.name
+                }
+                if (!first) sb.append(',')
+                first = false
+                sb.append("{\"relativePath\":\"").append(escapeJson(rel))
+                    .append("\",\"absolutePath\":\"").append(escapeJson(abs.replace('\\', '/')))
+                    .append("\",\"name\":\"").append(escapeJson(child.name))
+                    .append("\",\"size\":").append(if (child.isFile && !isSymlink) child.length() else 0L)
+                    .append(",\"lastModified\":").append(child.lastModified())
+                    .append(",\"isDirectory\":").append(child.isDirectory && !isSymlink)
+                    .append('}')
+                if (recursive && child.isDirectory && !isSymlink) {
+                    if (depth >= maxScanDepth) {
+                        error("安全熔断：目录扫描深度超过上限 ($maxScanDepth)")
+                    }
+                    walk(child, depth + 1)
+                }
+            }
+        }
+        walk(root, 0)
         sb.append(']')
         return sb.toString()
     }
@@ -422,18 +434,38 @@ class AdbDaemonServer(
         }
     }
 
+    private fun runProcessBounded(vararg cmd: String): Pair<Int, String>? {
+        var proc: Process? = null
+        return try {
+            proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            runCatching { proc.outputStream.close() }
+            val out = proc.inputStream.bufferedReader().use { it.readText() }
+            val finished = proc.waitFor(3, TimeUnit.SECONDS)
+            if (finished) proc.exitValue() to out else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            proc?.let { p ->
+                runCatching { p.inputStream.close() }
+                runCatching { p.outputStream.close() }
+                runCatching { p.errorStream.close() }
+                if (p.isAlive) {
+                    runCatching { p.destroyForcibly() }
+                }
+            }
+        }
+    }
+
     private fun isProcessRunning(packageName: String): Boolean {
         if (packageName.isBlank()) return false
         return try {
-            val proc = ProcessBuilder("pidof", packageName).redirectErrorStream(true).start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            val code = proc.waitFor()
-            if (code == 0 && out.isNotBlank()) return true
+            val pidofRes = runProcessBounded("pidof", packageName)
+            if (pidofRes != null && pidofRes.first == 0 && pidofRes.second.trim().isNotEmpty()) {
+                return true
+            }
 
-            val psProc = ProcessBuilder("ps", "-A").redirectErrorStream(true).start()
-            val psOut = psProc.inputStream.bufferedReader().readText()
-            psProc.waitFor()
-            psOut.lineSequence().any { line ->
+            val psRes = runProcessBounded("ps", "-A") ?: return false
+            psRes.second.lineSequence().any { line ->
                 line.trim().endsWith(" $packageName") || line.contains("\t$packageName")
             }
         } catch (_: Throwable) {

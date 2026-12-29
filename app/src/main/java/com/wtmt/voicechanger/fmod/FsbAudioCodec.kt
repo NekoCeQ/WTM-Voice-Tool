@@ -423,16 +423,7 @@ object FsbAudioCodec {
         return out
     }
 
-    fun writeWavFile(pcm: ShortArray, sampleRate: Int, channels: Int, outFile: File) {
-        outFile.parentFile?.mkdirs()
-        FileOutputStream(outFile).use { fos ->
-            fos.write(buildWavBytes(pcm, sampleRate, channels))
-        }
-    }
-
-    fun buildWavBytes(pcm: ShortArray, sampleRate: Int, channels: Int): ByteArray {
-        val dataSize = pcm.size * 2
-        val baos = ByteArrayOutputStream(44 + dataSize)
+    private fun buildWavHeader(dataSize: Int, sampleRate: Int, channels: Int): ByteArray {
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
         header.put("RIFF".toByteArray(Charsets.US_ASCII))
         header.putInt(36 + dataSize)
@@ -447,9 +438,41 @@ object FsbAudioCodec {
         header.putShort(16)
         header.put("data".toByteArray(Charsets.US_ASCII))
         header.putInt(dataSize)
-        baos.write(header.array())
-        baos.write(encodePcm16(pcm))
-        return baos.toByteArray()
+        return header.array()
+    }
+
+    fun writeWavFile(pcm: ShortArray, sampleRate: Int, channels: Int, outFile: File) {
+        outFile.parentFile?.mkdirs()
+        val dataSize = pcm.size * 2
+        val header = buildWavHeader(dataSize, sampleRate, channels)
+        val chunkBuf = ByteArray(16 * 1024)
+        FileOutputStream(outFile).use { fos ->
+            fos.write(header)
+            var idx = 0
+            while (idx < pcm.size) {
+                var bi = 0
+                while (idx < pcm.size && bi + 1 < chunkBuf.size) {
+                    val v = pcm[idx++].toInt()
+                    chunkBuf[bi++] = (v and 0xFF).toByte()
+                    chunkBuf[bi++] = ((v ushr 8) and 0xFF).toByte()
+                }
+                fos.write(chunkBuf, 0, bi)
+            }
+        }
+    }
+
+    fun buildWavBytes(pcm: ShortArray, sampleRate: Int, channels: Int): ByteArray {
+        val dataSize = pcm.size * 2
+        val out = ByteArray(44 + dataSize)
+        val header = buildWavHeader(dataSize, sampleRate, channels)
+        System.arraycopy(header, 0, out, 0, 44)
+        var bi = 44
+        for (s in pcm) {
+            val v = s.toInt()
+            out[bi++] = (v and 0xFF).toByte()
+            out[bi++] = ((v ushr 8) and 0xFF).toByte()
+        }
+        return out
     }
 
     private fun readI32Le(b: ByteArray, off: Int): Int {

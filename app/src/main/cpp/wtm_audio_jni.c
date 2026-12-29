@@ -100,58 +100,32 @@ static void apply_loudness_inplace(
     const float inv_headroom = 1.0f / LIMITER_HEADROOM;
     int use_denoise = (suppress_noise && linear_gain > 1.25f) ? 1 : 0;
 
-    float *hp_buf = NULL;
     float *frame_target_gain = NULL;
     int frame_len = sr / 100;
     if (frame_len < 64) frame_len = 64;
     if (frame_len > 512) frame_len = 512;
     int num_frames_rms = (total_frames + frame_len - 1) / frame_len;
+    const float pi = 3.14159265358979323846f;
+    float hp_alpha = 1.0f / (1.0f + (2.0f * pi * 75.0f) / (float)sr);
 
     if (use_denoise) {
-        hp_buf = (float *)malloc((size_t)total_samples * sizeof(float));
         float *frame_rms = (float *)malloc((size_t)num_frames_rms * sizeof(float));
         float *nz_rms = (float *)malloc((size_t)num_frames_rms * sizeof(float));
         frame_target_gain = (float *)malloc((size_t)num_frames_rms * sizeof(float));
 
-        if (!hp_buf || !frame_rms || !nz_rms || !frame_target_gain) {
-            free(hp_buf);
+        if (!frame_rms || !nz_rms || !frame_target_gain) {
             free(frame_rms);
             free(nz_rms);
             free(frame_target_gain);
-            hp_buf = NULL;
             frame_target_gain = NULL;
             use_denoise = 0;
         } else {
-            // 1. First-order 75 Hz high-pass filter per channel (removes DC offset & low-freq hum)
-            const float pi = 3.14159265358979323846f;
-            float hp_alpha = 1.0f / (1.0f + (2.0f * pi * 75.0f) / (float)sr);
+            // Pass 1: streaming 75 Hz high-pass filter + adaptive noise floor (~10 ms frames, zero hp_buf copy)
             float prev_x_stack[8] = {0};
             float prev_y_stack[8] = {0};
             float *prev_x = (ch <= 8) ? prev_x_stack : (float *)calloc((size_t)ch, sizeof(float));
             float *prev_y = (ch <= 8) ? prev_y_stack : (float *)calloc((size_t)ch, sizeof(float));
 
-            if (prev_x && prev_y) {
-                for (int f = 0; f < total_frames; f++) {
-                    int base = f * ch;
-                    for (int c = 0; c < ch; c++) {
-                        float x = (float)pcm[base + c] * inv_32768;
-                        float y = hp_alpha * (prev_y[c] + x - prev_x[c]);
-                        prev_x[c] = x;
-                        prev_y[c] = y;
-                        hp_buf[base + c] = y;
-                    }
-                }
-            } else {
-                for (int i = 0; i < total_samples; i++) {
-                    hp_buf[i] = (float)pcm[i] * inv_32768;
-                }
-            }
-            if (ch > 8) {
-                free(prev_x);
-                free(prev_y);
-            }
-
-            // 2. Adaptive noise floor estimation (~10 ms frames, 15th percentile of non-zero RMS)
             int nz_count = 0;
             for (int blk = 0; blk < num_frames_rms; blk++) {
                 int f_start = blk * frame_len;
@@ -159,12 +133,27 @@ static void apply_loudness_inplace(
                 if (f_end > total_frames) f_end = total_frames;
                 double sum_sq = 0.0;
                 int64_t cnt = 0;
-                for (int f = f_start; f < f_end; f++) {
-                    int base = f * ch;
-                    for (int c = 0; c < ch; c++) {
-                        double s = (double)hp_buf[base + c];
-                        sum_sq += s * s;
-                        cnt++;
+                if (prev_x && prev_y) {
+                    for (int f = f_start; f < f_end; f++) {
+                        int base = f * ch;
+                        for (int c = 0; c < ch; c++) {
+                            float x = (float)pcm[base + c] * inv_32768;
+                            float y = hp_alpha * (prev_y[c] + x - prev_x[c]);
+                            prev_x[c] = x;
+                            prev_y[c] = y;
+                            double s = (double)y;
+                            sum_sq += s * s;
+                            cnt++;
+                        }
+                    }
+                } else {
+                    for (int f = f_start; f < f_end; f++) {
+                        int base = f * ch;
+                        for (int c = 0; c < ch; c++) {
+                            double s = (double)((float)pcm[base + c] * inv_32768);
+                            sum_sq += s * s;
+                            cnt++;
+                        }
                     }
                 }
                 float rms = (cnt > 0) ? (float)sqrt(sum_sq / (double)cnt) : 0.0f;
@@ -172,6 +161,11 @@ static void apply_loudness_inplace(
                 if (rms > 0.0f) {
                     nz_rms[nz_count++] = rms;
                 }
+            }
+
+            if (ch > 8) {
+                free(prev_x);
+                free(prev_y);
             }
 
             float noise_floor = 0.0005f;
@@ -185,7 +179,7 @@ static void apply_loudness_inplace(
             if (noise_floor < 0.0005f) noise_floor = 0.0005f;
             if (noise_floor > 0.0125f) noise_floor = 0.0125f;
 
-            // 3. Soft downward expander target gain per frame
+            // Soft downward expander target gain per frame
             float gate_thresh = noise_floor * 2.0f;
             for (int blk = 0; blk < num_frames_rms; blk++) {
                 float r = frame_rms[blk];
@@ -205,8 +199,13 @@ static void apply_loudness_inplace(
         }
     }
 
-    if (use_denoise && hp_buf && frame_target_gain) {
-        // 4. Per-sample envelope smoothing (attack ~5 ms, release ~60 ms) + soft limiter
+    if (use_denoise && frame_target_gain) {
+        // Pass 2: reset HPF state to 0, re-run inline 75 Hz HPF + per-sample envelope smoothing + soft limiter
+        float prev_x_stack[8] = {0};
+        float prev_y_stack[8] = {0};
+        float *prev_x = (ch <= 8) ? prev_x_stack : (float *)calloc((size_t)ch, sizeof(float));
+        float *prev_y = (ch <= 8) ? prev_y_stack : (float *)calloc((size_t)ch, sizeof(float));
+
         float atk_coeff = expf(-1.0f / ((float)sr * 0.005f));
         float rel_coeff = expf(-1.0f / ((float)sr * 0.060f));
         float env_gain = frame_target_gain[0];
@@ -221,7 +220,16 @@ static void apply_loudness_inplace(
             float eff_gain = linear_gain * env_gain;
             int base = f * ch;
             for (int c = 0; c < ch; c++) {
-                float boosted = hp_buf[base + c] * eff_gain;
+                float x = (float)pcm[base + c] * inv_32768;
+                float y;
+                if (prev_x && prev_y) {
+                    y = hp_alpha * (prev_y[c] + x - prev_x[c]);
+                    prev_x[c] = x;
+                    prev_y[c] = y;
+                } else {
+                    y = x;
+                }
+                float boosted = y * eff_gain;
                 float ax = fabsf(boosted);
                 float limited;
                 if (ax <= LIMITER_THRESHOLD) {
@@ -238,7 +246,10 @@ static void apply_loudness_inplace(
                 pcm[base + c] = (int16_t)out_i;
             }
         }
-        free(hp_buf);
+        if (ch > 8) {
+            free(prev_x);
+            free(prev_y);
+        }
         free(frame_target_gain);
         return;
     }

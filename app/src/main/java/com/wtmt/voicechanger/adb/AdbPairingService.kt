@@ -49,6 +49,7 @@ class AdbPairingService : Service() {
 
     private var adbMdns: AdbMdns? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var pairingJob: kotlinx.coroutines.Job? = null
 
     @Volatile
     private var discoveredHost: String? = null
@@ -73,6 +74,7 @@ class AdbPairingService : Service() {
             }
 
             ACTION_SUBMIT_CODE -> {
+                promoteForeground("正在处理无线调试配对", "正在验证 6 位配对码...", canInput = false)
                 val inputBundle = intent?.let { RemoteInput.getResultsFromIntent(it) }
                 val code = inputBundle?.getCharSequence(KEY_PAIRING_CODE)?.toString().orEmpty().trim()
                 val host = discoveredHost ?: "127.0.0.1"
@@ -81,6 +83,7 @@ class AdbPairingService : Service() {
             }
 
             ACTION_STOP -> {
+                promoteForeground("正在停止无线调试配对助手", "即将关闭通知...", canInput = false)
                 stopPairingSafely()
             }
         }
@@ -145,13 +148,17 @@ class AdbPairingService : Service() {
             return
         }
 
+        if (pairingJob?.isActive == true) {
+            return
+        }
+
         updateNotification(
             title = "正在配对并激活离线保活...",
             text = "正在验证端口 :$port 的无线调试授权",
             canInput = false
         )
 
-        scope.launch {
+        pairingJob = scope.launch {
             val pairRes = app.storageManager.pairWirelessAdb(host, port, digits)
             if (pairRes.isFailure) {
                 val err = pairRes.exceptionOrNull()?.message ?: "配对失败"
@@ -217,12 +224,22 @@ class AdbPairingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val stopPi = PendingIntent.getService(
-            this,
-            302,
-            Intent(this, AdbPairingService::class.java).apply { action = ACTION_STOP },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val stopIntent = Intent(this, AdbPairingService::class.java).apply { action = ACTION_STOP }
+        val stopPi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(
+                this,
+                302,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            PendingIntent.getService(
+                this,
+                302,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_manage)
@@ -243,12 +260,22 @@ class AdbPairingService : Service() {
             } else {
                 PendingIntent.FLAG_UPDATE_CURRENT
             }
-            val replyPi = PendingIntent.getService(
-                this,
-                301,
-                Intent(this, AdbPairingService::class.java).apply { action = ACTION_SUBMIT_CODE },
-                replyFlags
-            )
+            val replyIntent = Intent(this, AdbPairingService::class.java).apply { action = ACTION_SUBMIT_CODE }
+            val replyPi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    this,
+                    301,
+                    replyIntent,
+                    replyFlags
+                )
+            } else {
+                PendingIntent.getService(
+                    this,
+                    301,
+                    replyIntent,
+                    replyFlags
+                )
+            }
             val replyAction = NotificationCompat.Action.Builder(
                 0,
                 "输入配对码",

@@ -7,6 +7,10 @@ import java.nio.ByteOrder
 
 object FmodBankParser {
 
+    private const val MAX_SNDH_CHUNK_BYTES = 4L * 1024L * 1024L
+    private const val MAX_FSB5_SHDR_BYTES = 32L * 1024L * 1024L
+    private const val MAX_FSB5_NAME_TABLE_BYTES = 32L * 1024L * 1024L
+
     private val FREQ_TABLE = intArrayOf(
         0, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000
     )
@@ -141,8 +145,12 @@ object FmodBankParser {
         var sndhHeaderVal: Int? = null
         val sndhEntries = mutableListOf<SndhEntry>()
         val fsbBlocks = mutableListOf<Fsb5ContainerInfo>()
+        var sndhSizeOverflowReason: String? = null
+        var sndhFirstMagicMismatch = false
 
-        if (sndhChunk != null && sndhChunk.size >= 12) {
+        if (sndhChunk != null && sndhChunk.size > MAX_SNDH_CHUNK_BYTES) {
+            sndhSizeOverflowReason = "SNDH 索引块体积异常（超过 4 MB 上限）"
+        } else if (sndhChunk != null && sndhChunk.size >= 12) {
             val sndhBytes = ByteArray(sndhChunk.size.toInt())
             raf.seek(sndhChunk.dataOffset)
             raf.readFully(sndhBytes)
@@ -175,6 +183,11 @@ object FmodBankParser {
                             }
                         }
                     }
+                    else -> {
+                        // Fall back to ABSOLUTE_FILE so validateSndhIntegrity catches corrupted/OOB offsets
+                        sndhMode = SndhOffsetMode.ABSOLUTE_FILE
+                        sndhFirstMagicMismatch = true
+                    }
                 }
             }
         }
@@ -187,13 +200,16 @@ object FmodBankParser {
             fsbBlocks.addAll(found)
         }
 
-        val sndhCorruptionReason = validateSndhIntegrity(
-            sndhEntries = sndhEntries,
-            sndhMode = sndhMode,
-            sndDataOffset = sndChunk?.dataOffset ?: 0L,
-            fileSize = fileSize,
-            parsedBlockCount = fsbBlocks.size
-        ) ?: if (sndChunkDeclaredOverflow) "SND 音频块体积越界" else null
+        val sndhCorruptionReason = sndhSizeOverflowReason
+            ?: validateSndhIntegrity(
+                sndhEntries = sndhEntries,
+                sndhMode = sndhMode,
+                sndDataOffset = sndChunk?.dataOffset ?: 0L,
+                fileSize = fileSize,
+                parsedBlockCount = fsbBlocks.size
+            )
+            ?: if (sndhFirstMagicMismatch) "SNDH 首块偏移无效（未指向 FSB5 容器）" else null
+            ?: if (sndChunkDeclaredOverflow) "SND 音频块体积越界" else null
 
         return FmodBankInfo(
             fileName = fileName,
@@ -260,7 +276,7 @@ object FmodBankParser {
         }
         scanChunks(12, prefixBytes.size, 0)
 
-        val sOff = sndhDataOffset ?: return null
+        val sOff = sndhDataOffset ?: return if (sndChunkDeclaredOverflow) "SND 音频块体积越界" else null
         if (sndhDataSize < 12) return null
         val entries = mutableListOf<SndhEntry>()
         var p = sOff + 4
@@ -462,6 +478,7 @@ object FmodBankParser {
         val modeId = readI32Le(hdr, 24)
 
         if (numSamples < 0 || numSamples > 100_000) return null
+        if (shdrSize > MAX_FSB5_SHDR_BYTES || nameTableSize > MAX_FSB5_NAME_TABLE_BYTES) return null
         val totalSize = baseHeaderSize.toLong() + shdrSize + nameTableSize + dataSize
         if (totalSize <= baseHeaderSize || offset + totalSize > fileSize) return null
 

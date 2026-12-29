@@ -206,7 +206,8 @@ object AudioDecoder {
             codec.configure(format, null, null, 0)
             codec.start()
 
-            val pcmBytes = ByteArrayOutputStream(128 * 1024)
+            val pcmChunks = ArrayList<ShortArray>(32)
+            var totalShorts = 0
             var scratch = ByteArray(16 * 1024)
             val bufferInfo = MediaCodec.BufferInfo()
             var inputDone = false
@@ -245,11 +246,24 @@ object AudioDecoder {
                         if (outBuf != null && bufferInfo.size > 0) {
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            if (scratch.size < bufferInfo.size) {
-                                scratch = ByteArray(bufferInfo.size)
+                            val byteCount = bufferInfo.size and 1.inv()
+                            if (byteCount > 0) {
+                                if (scratch.size < byteCount) {
+                                    scratch = ByteArray(byteCount)
+                                }
+                                outBuf.get(scratch, 0, byteCount)
+                                val shortCount = byteCount / 2
+                                val chunk = ShortArray(shortCount)
+                                var bi = 0
+                                for (si in 0 until shortCount) {
+                                    val lo = scratch[bi].toInt() and 0xFF
+                                    val hi = scratch[bi + 1].toInt()
+                                    chunk[si] = ((hi shl 8) or lo).toShort()
+                                    bi += 2
+                                }
+                                pcmChunks.add(chunk)
+                                totalShorts += shortCount
                             }
-                            outBuf.get(scratch, 0, bufferInfo.size)
-                            pcmBytes.write(scratch, 0, bufferInfo.size)
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -270,9 +284,12 @@ object AudioDecoder {
                 stallCycles = if (madeProgress) 0 else stallCycles + 1
             }
 
-            val raw = pcmBytes.toByteArray()
-            val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
-            val shorts = ShortArray(raw.size / 2) { bb.short }
+            val shorts = ShortArray(totalShorts)
+            var dstPos = 0
+            for (chunk in pcmChunks) {
+                System.arraycopy(chunk, 0, shorts, dstPos, chunk.size)
+                dstPos += chunk.size
+            }
             return DecodedAudio(pcm = shorts, sampleRate = sampleRate, channels = channels)
         } finally {
             runCatching { codec?.stop() }
@@ -414,18 +431,29 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
     private val bufferInfo = MediaCodec.BufferInfo()
 
     override fun decode(sample: Fsb5SampleInfo, rawBytes: ByteArray): DecodedAudio? {
-        if (directMode == DirectMode.WITH_TRAILER) {
-            val res = runCatching { decodeDirect(sample, rawBytes, appendTrailer = true) }.getOrNull()
-            if (res != null && res.pcm.isNotEmpty()) return res
-            // Probe raw packet mode without 4-byte trailer on devices whose MediaCodec handles framing internally
-            releaseCodec()
-            directMode = DirectMode.NO_TRAILER
-        }
-        if (directMode == DirectMode.NO_TRAILER) {
-            val res = runCatching { decodeDirect(sample, rawBytes, appendTrailer = false) }.getOrNull()
-            if (res != null && res.pcm.isNotEmpty()) return res
-            releaseCodec()
-            directMode = DirectMode.DISABLED
+        // Validate Vorbis metadata first so a single corrupt/non-Vorbis sample never downgrades directMode
+        val setupCrc = FsbVorbisRebuilder.extractSetupCrc32(sample)
+        val setupPacket = if (setupCrc != null) FsbVorbisRebuilder.getSetupPacket(sample) else null
+        val packets = if (setupPacket != null) FsbVorbisRebuilder.parseFsbVorbisPackets(rawBytes) else emptyList()
+
+        if (setupCrc != null && setupPacket != null && packets.isNotEmpty()) {
+            if (directMode == DirectMode.WITH_TRAILER) {
+                val res = runCatching {
+                    decodeDirect(sample, setupCrc, setupPacket, packets, appendTrailer = true)
+                }.getOrNull()
+                if (res != null && res.pcm.isNotEmpty()) return res
+                // Probe raw packet mode without 4-byte trailer on devices whose MediaCodec handles framing internally
+                releaseCodec()
+                directMode = DirectMode.NO_TRAILER
+            }
+            if (directMode == DirectMode.NO_TRAILER) {
+                val res = runCatching {
+                    decodeDirect(sample, setupCrc, setupPacket, packets, appendTrailer = false)
+                }.getOrNull()
+                if (res != null && res.pcm.isNotEmpty()) return res
+                releaseCodec()
+                directMode = DirectMode.DISABLED
+            }
         }
         return runCatching {
             val ogg = FsbVorbisRebuilder.rebuildOggVorbis(sample, rawBytes).getOrThrow()
@@ -435,12 +463,11 @@ class FsbVorbisBatchDecoder : SampleDecoderSession {
 
     private fun decodeDirect(
         sample: Fsb5SampleInfo,
-        rawFsbBytes: ByteArray,
+        setupCrc: Int,
+        setupPacket: ByteArray,
+        packets: List<ByteArray>,
         appendTrailer: Boolean
     ): DecodedAudio? {
-        val setupCrc = FsbVorbisRebuilder.extractSetupCrc32(sample) ?: return null
-        val setupPacket = FsbVorbisRebuilder.getSetupPacket(sample) ?: return null
-        val packets = FsbVorbisRebuilder.parseFsbVorbisPackets(rawFsbBytes)
         if (packets.isEmpty()) return null
 
         val channels = sample.channels.coerceIn(1, 8)

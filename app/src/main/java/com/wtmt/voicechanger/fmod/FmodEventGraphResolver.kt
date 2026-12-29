@@ -79,6 +79,8 @@ object FmodEventGraphResolver {
         }
         if (customNamedCount == 0) return null
 
+        val maxStringsBankBytes = 32L * 1024L * 1024L
+        if (stringsBankFile.length() > maxStringsBankBytes) return null
         val stringsBytes = stringsBankFile.readBytes()
         val guidToPath = parseStringsBankBytes(stringsBytes)
         if (guidToPath.isEmpty()) return null
@@ -86,8 +88,7 @@ object FmodEventGraphResolver {
         val wavGuidToSampleIdx = parseWavsTableFromFile(assetsBankFile, primaryBlock.samples.size)
         if (wavGuidToSampleIdx.isEmpty()) return null
 
-        val eventBytes = eventBankFile.readBytes()
-        val eventToSampleIndices = parseEventBankGraph(eventBytes, wavGuidToSampleIdx)
+        val eventToSampleIndices = parseEventBankGraphFromFile(eventBankFile, wavGuidToSampleIdx)
         if (eventToSampleIndices.isEmpty()) return null
 
         val leafMap = LinkedHashMap<String, LinkedHashSet<Int>>()
@@ -336,6 +337,17 @@ object FmodEventGraphResolver {
     }
 
     /**
+     * Streams only the `LIST 'PROJ'` chunk from an event `.bank` file so bundled audio payloads never cause OOM.
+     */
+    internal fun parseEventBankGraphFromFile(
+        eventBankFile: File,
+        wavGuidToSampleIdx: Map<String, Int>
+    ): Map<String, List<Int>> {
+        val projPayload = readProjListPayloadFromFile(eventBankFile) ?: return emptyMap()
+        return parseEventBankGraphFromProjPayload(projPayload, 0, projPayload.size, wavGuidToSampleIdx)
+    }
+
+    /**
      * Traces `EVTS -> (TLNS | PMLS) -> (MUIS | WAIS) -> WAVS` inside an event `.bank` file.
      */
     private fun parseEventBankGraph(
@@ -343,14 +355,22 @@ object FmodEventGraphResolver {
         wavGuidToSampleIdx: Map<String, Int>
     ): Map<String, List<Int>> {
         val proj = findProjListPayload(eventBytes) ?: return emptyMap()
+        return parseEventBankGraphFromProjPayload(eventBytes, proj.first, proj.second, wavGuidToSampleIdx)
+    }
 
+    private fun parseEventBankGraphFromProjPayload(
+        eventBytes: ByteArray,
+        projStart: Int,
+        projEnd: Int,
+        wavGuidToSampleIdx: Map<String, Int>
+    ): Map<String, List<Int>> {
         val waisToSampleIdx = HashMap<String, Int>()
         val muisToChildren = HashMap<String, List<String>>()
         val tlnsBlobs = HashMap<String, Pair<Int, Int>>() // guidHex -> (offset, length)
         val pmlsBlobs = HashMap<String, Pair<Int, Int>>()
         val evtsBlobs = HashMap<String, Pair<Int, Int>>()
 
-        for (sub in readSubChunks(eventBytes, proj.first, proj.second)) {
+        for (sub in readSubChunks(eventBytes, projStart, projEnd)) {
             if (sub.fourCC != "LIST" || sub.size <= 4) continue
             val listType = readFourCC(eventBytes, sub.dataOffset)
             if (listType !in setOf("WAIS", "MUIS", "TLNS", "PMLS", "EVTS")) continue

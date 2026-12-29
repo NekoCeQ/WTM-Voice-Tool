@@ -197,7 +197,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val shareFileEvent: SharedFlow<Pair<File, String>> = _shareFileEvent.asSharedFlow()
 
     init {
-        WtLiveClient.configureProxy(configStore.current.wtLiveCustomProxy)
         WtLiveImageLoader.initDiskCache(app.cacheDir)
         viewModelScope.launch {
             repository.reloadAll()
@@ -1420,22 +1419,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cfg.copy(wtLiveNoImageMode = enabled)
         }
         toast(if (enabled) "已开启无图模式，列表跳过封面加载" else "已关闭无图模式")
-    }
-
-    fun setWtLiveCustomProxy(raw: String) {
-        val trimmed = raw.trim()
-        if (!WtLiveClient.isValidProxyInput(trimmed)) {
-            toast("代理格式无效，请使用 127.0.0.1:7890 或 socks5://127.0.0.1:7891", ToastLevel.WARNING)
-            return
-        }
-        configStore.update { cfg ->
-            cfg.copy(wtLiveCustomProxy = trimmed)
-        }
-        WtLiveClient.configureProxy(trimmed)
-        toast(if (trimmed.isEmpty()) "已清除代理，恢复直连" else "已保存自定义代理")
-        if (configStore.current.wtLiveDisclaimerAccepted) {
-            refreshWtLiveFeed()
-        }
     }
 
     fun setWtLiveCategory(category: WtLiveCategory?) {

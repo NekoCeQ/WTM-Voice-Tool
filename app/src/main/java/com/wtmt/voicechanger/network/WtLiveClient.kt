@@ -40,8 +40,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.net.InetSocketAddress
-import java.net.Proxy
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -106,69 +104,11 @@ object WtLiveClient {
     private val RETRYABLE_HTTP_CODES = setOf(429, 502, 503, 504)
     private val FORM_MEDIA_TYPE = "application/x-www-form-urlencoded; charset=UTF-8".toMediaType()
     private val sharedConnectionPool = ConnectionPool(8, 5, TimeUnit.MINUTES)
-    private val proxyLock = Any()
-    @Volatile
-    private var activeProxyRaw: String = ""
-    @Volatile
-    private var baseClient: OkHttpClient = buildBaseClient(null)
-
-    private fun buildBaseClient(proxy: Proxy?): OkHttpClient {
-        return OkHttpClient.Builder()
-            .connectionPool(sharedConnectionPool)
-            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .retryOnConnectionFailure(true)
-            .apply {
-                if (proxy != null) proxy(proxy)
-            }
-            .build()
-    }
-
-    fun parseProxyConfig(raw: String): Proxy? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
-        val lower = trimmed.lowercase()
-        val type: Proxy.Type
-        val hostPort: String
-        when {
-            lower.startsWith("http://") -> {
-                type = Proxy.Type.HTTP
-                hostPort = trimmed.substring(7).substringBefore('/')
-            }
-            lower.startsWith("socks5://") -> {
-                type = Proxy.Type.SOCKS
-                hostPort = trimmed.substring(9).substringBefore('/')
-            }
-            lower.startsWith("socks://") -> {
-                type = Proxy.Type.SOCKS
-                hostPort = trimmed.substring(8).substringBefore('/')
-            }
-            trimmed.contains("://") -> return null
-            else -> {
-                type = Proxy.Type.HTTP
-                hostPort = trimmed.substringBefore('/')
-            }
-        }
-        val colonIdx = hostPort.lastIndexOf(':')
-        if (colonIdx <= 0 || colonIdx >= hostPort.lastIndex) return null
-        val host = hostPort.substring(0, colonIdx).trim().trim('[', ']')
-        val port = hostPort.substring(colonIdx + 1).trim().toIntOrNull() ?: return null
-        if (host.isEmpty() || host.any { it.isWhitespace() } || port !in 1..65535) return null
-        return Proxy(type, InetSocketAddress.createUnresolved(host, port))
-    }
-
-    fun isValidProxyInput(raw: String): Boolean {
-        return raw.trim().isEmpty() || parseProxyConfig(raw) != null
-    }
-
-    fun configureProxy(raw: String) {
-        val normalized = raw.trim()
-        synchronized(proxyLock) {
-            if (normalized == activeProxyRaw) return
-            val proxy = if (normalized.isEmpty()) null else parseProxyConfig(normalized)
-            activeProxyRaw = if (proxy != null) normalized else ""
-            baseClient = buildBaseClient(proxy)
-        }
-    }
+    private val baseClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(sharedConnectionPool)
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .retryOnConnectionFailure(true)
+        .build()
 
     fun feedHttpClient(): OkHttpClient = baseClient.newBuilder()
         .connectTimeout(FEED_CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)

@@ -60,6 +60,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -138,10 +139,8 @@ fun WtLiveScreen(
     searchHistory: List<String> = emptyList(),
     alsoSaveToDownloads: Boolean = false,
     noImageMode: Boolean = false,
-    customProxy: String = "",
     onToggleAlsoSaveToDownloads: (Boolean) -> Unit = {},
     onToggleNoImageMode: (Boolean) -> Unit = {},
-    onSaveCustomProxy: (String) -> Unit = {},
     onRemoveSearchHistory: (String) -> Unit = {},
     onClearSearchHistory: () -> Unit = {},
     topContentPadding: Dp = 0.dp,
@@ -156,8 +155,6 @@ fun WtLiveScreen(
     val context = LocalContext.current
     var searchInput by remember(state.query) { mutableStateOf(state.query) }
     var detailItem by remember { mutableStateOf<WtLiveSoundItem?>(null) }
-    var showProxyDialog by remember { mutableStateOf(false) }
-    var proxyInput by remember(customProxy) { mutableStateOf(customProxy) }
     var showSlowLoadingHint by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.isLoading, state.items.isEmpty()) {
@@ -308,17 +305,12 @@ fun WtLiveScreen(
                         searchHistory = searchHistory,
                         categoryCounts = categoryCounts,
                         noImageMode = noImageMode,
-                        hasCustomProxy = customProxy.isNotBlank(),
                         onSearchInputChange = { searchInput = it },
                         onRefresh = onRefresh,
                         onSubmitQuery = onSubmitQuery,
                         onSelectSort = onSelectSort,
                         onSelectCategory = onSelectCategory,
                         onToggleNoImageMode = onToggleNoImageMode,
-                        onOpenProxyDialog = {
-                            proxyInput = customProxy
-                            showProxyDialog = true
-                        },
                         onRemoveSearchHistory = onRemoveSearchHistory,
                         onClearSearchHistory = onClearSearchHistory
                     )
@@ -399,7 +391,7 @@ fun WtLiveScreen(
                                     Spacer(Modifier.width(12.dp))
                                     Text(
                                         text = if (showSlowLoadingHint) {
-                                            "海外节点响应较慢，正在自动重试…"
+                                            "连接 WT Live 较慢，可继续等待、切换无图模式或重试。"
                                         } else {
                                             "正在加载 WT Live 音效列表..."
                                         },
@@ -417,14 +409,13 @@ fun WtLiveScreen(
                                         ) {
                                             Text("立即重试", maxLines = 1)
                                         }
-                                        OutlinedButton(
-                                            onClick = {
-                                                proxyInput = customProxy
-                                                showProxyDialog = true
-                                            },
-                                            shape = ObsidianShapes.ButtonPrimary
-                                        ) {
-                                            Text("配置代理", maxLines = 1)
+                                        if (!noImageMode) {
+                                            OutlinedButton(
+                                                onClick = { onToggleNoImageMode(true) },
+                                                shape = ObsidianShapes.ButtonPrimary
+                                            ) {
+                                                Text("开启无图模式", maxLines = 1)
+                                            }
                                         }
                                     }
                                 }
@@ -628,60 +619,6 @@ fun WtLiveScreen(
             }
         )
     }
-
-    if (showProxyDialog) {
-        AlertDialog(
-            onDismissRequest = { showProxyDialog = false },
-            title = { Text("自定义代理") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "仅用于 WT Live 列表、封面与下载请求。支持 HTTP 或 SOCKS5 代理，留空表示直连。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = WtmColors.TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = proxyInput,
-                        onValueChange = { proxyInput = it },
-                        placeholder = { Text("如 127.0.0.1:7890 或 socks5://127.0.0.1:7891") },
-                        singleLine = true,
-                        shape = ObsidianShapes.InputField,
-                        colors = wtmOutlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onSaveCustomProxy(proxyInput.trim())
-                        showProxyDialog = false
-                    },
-                    shape = ObsidianShapes.ButtonPrimary
-                ) {
-                    Text("保存")
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (customProxy.isNotBlank() || proxyInput.isNotBlank()) {
-                        TextButton(
-                            onClick = {
-                                proxyInput = ""
-                                onSaveCustomProxy("")
-                                showProxyDialog = false
-                            }
-                        ) {
-                            Text("清空直连")
-                        }
-                    }
-                    TextButton(onClick = { showProxyDialog = false }) {
-                        Text("取消")
-                    }
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -691,14 +628,12 @@ private fun WtLiveFilterControls(
     searchHistory: List<String>,
     categoryCounts: Map<WtLiveCategory, Int>,
     noImageMode: Boolean,
-    hasCustomProxy: Boolean,
     onSearchInputChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onSubmitQuery: (String) -> Unit,
     onSelectSort: (WtLiveSort) -> Unit,
     onSelectCategory: (WtLiveCategory?) -> Unit,
     onToggleNoImageMode: (Boolean) -> Unit,
-    onOpenProxyDialog: () -> Unit,
     onRemoveSearchHistory: (String) -> Unit,
     onClearSearchHistory: () -> Unit
 ) {
@@ -823,24 +758,37 @@ private fun WtLiveFilterControls(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .consumeHorizontalOverscroll()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .clip(ObsidianShapes.InputField)
+                .background(WtmColors.SurfaceElevated)
+                .clickable { onToggleNoImageMode(!noImageMode) }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            QUICK_TAGS.forEach { tag ->
-                val selected = state.query.trim().equals(tag, ignoreCase = true)
-                FilterChip(
-                    selected = selected,
-                    onClick = {
-                        focusManager.clearFocus()
-                        onSearchInputChange(tag)
-                        onSubmitQuery(tag)
-                    },
-                    label = { Text(tag) },
-                    colors = wtmFilterChipColors(),
-                    border = wtmFilterChipBorder(selected)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
+            ) {
+                Text(
+                    text = "无图模式",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = WtmColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "隐藏封面，仅文字浏览",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WtmColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Switch(
+                checked = noImageMode,
+                onCheckedChange = onToggleNoImageMode
+            )
         }
 
         Row(
@@ -859,20 +807,6 @@ private fun WtLiveFilterControls(
                     border = wtmFilterChipBorder(state.sort == sort)
                 )
             }
-            FilterChip(
-                selected = noImageMode,
-                onClick = { onToggleNoImageMode(!noImageMode) },
-                label = { Text("无图模式") },
-                colors = wtmFilterChipColors(),
-                border = wtmFilterChipBorder(noImageMode)
-            )
-            FilterChip(
-                selected = hasCustomProxy,
-                onClick = onOpenProxyDialog,
-                label = { Text(if (hasCustomProxy) "已设代理" else "代理") },
-                colors = wtmFilterChipColors(),
-                border = wtmFilterChipBorder(hasCustomProxy)
-            )
         }
 
         Row(
@@ -1636,8 +1570,6 @@ private fun DetailStatCell(label: String, value: String) {
         )
     }
 }
-
-private val QUICK_TAGS = listOf("#tank", "#aircraft", "#rwr", "#naval", "#crew", "#chinese", "#anime")
 
 private val WT_LIVE_DATE_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US).withZone(ZoneId.systemDefault())

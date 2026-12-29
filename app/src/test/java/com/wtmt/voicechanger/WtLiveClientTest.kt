@@ -288,32 +288,4 @@ class WtLiveClientTest {
         assertEquals("https://cdn-live.warthunder.com/p2_src.jpg", srcOnly.thumbnailUrl)
         assertEquals(listOf("https://cdn-live.warthunder.com/p2_src.jpg"), srcOnly.imageUrls)
     }
-
-    @Test
-    fun `parseProxyConfig and isValidProxyInput validate supported schemes and ports`() {
-        assertNull(WtLiveClient.parseProxyConfig(""))
-        assertNull(WtLiveClient.parseProxyConfig("   "))
-        assertTrue(WtLiveClient.isValidProxyInput(""))
-        assertTrue(WtLiveClient.isValidProxyInput("   "))
-
-        val hostPort = WtLiveClient.parseProxyConfig("127.0.0.1:7890")
-        assertEquals(java.net.Proxy.Type.HTTP, hostPort?.type())
-        assertTrue(WtLiveClient.isValidProxyInput("127.0.0.1:7890"))
-
-        val httpProxy = WtLiveClient.parseProxyConfig("http://127.0.0.1:7890")
-        assertEquals(java.net.Proxy.Type.HTTP, httpProxy?.type())
-        assertTrue(WtLiveClient.isValidProxyInput("http://127.0.0.1:7890"))
-
-        val socks5Proxy = WtLiveClient.parseProxyConfig("socks5://127.0.0.1:7891")
-        assertEquals(java.net.Proxy.Type.SOCKS, socks5Proxy?.type())
-        assertTrue(WtLiveClient.isValidProxyInput("socks5://127.0.0.1:7891"))
-
-        assertNull(WtLiveClient.parseProxyConfig("127.0.0.1:0"))
-        assertNull(WtLiveClient.parseProxyConfig("127.0.0.1:65536"))
-        assertNull(WtLiveClient.parseProxyConfig("ftp://127.0.0.1:21"))
-        assertNull(WtLiveClient.parseProxyConfig("not-a-proxy"))
-        assertFalse(WtLiveClient.isValidProxyInput("127.0.0.1:0"))
-        assertFalse(WtLiveClient.isValidProxyInput("127.0.0.1:70000"))
-        assertFalse(WtLiveClient.isValidProxyInput("invalid"))
-    }
 }

@@ -18,7 +18,7 @@
 
 ## 简介
 
-`WTMVoiceTool` 是一款专为 **《战争雷霆手游》（War Thunder Mobile, `com.gaijingames.wtm`）** 设计的 Android 原生语音包工具，集 **启动前还原与大厅热替换启动器**、**PC 端游语音包一键适配**、**FMOD `.bank` 自制语音工坊** 与 **游戏音频目录浏览器** 于一体。
+`WTMVoiceTool` 是一款专为 **《战争雷霆手游》（War Thunder Mobile, `com.gaijingames.wtm`）** 设计的 Android 原生语音包工具，集 **启动前还原与大厅热替换启动器**、**PC 端游语音包一键适配**、**FMOD `.bank` 自制语音工坊**、**WT Live 社区音效资源浏览** 与 **游戏音频目录浏览器** 于一体。
 
 默认管理的游戏音频目录：
 
@@ -76,6 +76,12 @@
 - 支持单条试听（内置 **FSB5 Vorbis → Ogg 实时码本重建** 与原生 `stb_vorbis` 直出解码，原版 Vorbis 语音可直接流畅播放）、导出 WAV、单条替换或**按文件名批量匹配文件夹替换**，重打包可选 **FADPCM（4:1 压缩，手游推荐）** 或 **PCM16（无损高兼容）**，未替换的 Vorbis/FADPCM/PCM 槽位均可自动解码保留原声。
 - **草稿自动落盘与预加载防爆音保护**：编辑进度自动持久化到本地私有目录（切后台/重启可恢复，切换多个 FSB 数据块不再丢失已改记录）；编辑 `mobile_base.assets.bank` / `mobile.assets.bank` 时自动启用原位等长替换并锁定 `FADPCM`，保持文件大小与全部偏移不变，避免大厅与空战爆音。
 
+### 6. WT Live 社区音效资源浏览
+
+- 在确认第三方资源免责声明后，可直接在工坊内浏览、搜索、排序与按兵种筛选 WT Live 社区音效资源，查看帖子详情与全屏预览图。
+- 支持 **4 线程 Range 分片下载** 至 `Download/WTMVoiceTool`（带实时速度与悬浮下载条），并可一键送入「PC 适配」处理。
+- 底层基于 `OkHttp`（HTTP/2 与连接复用），支持冷启动磁盘缓存、后台静默刷新、缩略图/原图分离与独立「无图模式」开关，兼顾加载速度与流量控制。
+
 ---
 
 ## 快速上手
@@ -84,8 +90,8 @@
 
 - **系统版本**：Android 8.0（API 26）及以上（推荐 Android 12+ 以体验硬件加速实时模糊）
 - **文件访问权限**（按需任选其一）：
-  - **免 Root · 内置无线 ADB（推荐，Android 11+）**：无需安装任何第三方工具，应用内通知栏无线配对并一键激活离线保活
-  - **免 Root · Shizuku**：安装并启动 [Shizuku](https://shizuku.rikka.app/) 授权即可
+  - **免 Root · Shizuku（推荐）**：安装并启动 [Shizuku](https://shizuku.rikka.app/) 授权即可
+  - **免 Root · 内置无线 ADB（Android 11+）**：无需安装任何第三方工具，应用内通知栏无线配对并一键激活离线保活
   - **Root 设备**：已安装 Magisk / KernelSU / APatch 并授予超级用户权限
 - **悬浮窗权限**：用于在游戏中显示边缘「替换语音」胶囊（首次启动热替换时会引导开启）
 
@@ -188,6 +194,11 @@ app/src/main/
     │   └── SafStorageProvider.kt      # SAF DocumentFile 引擎实现
     ├── update/
     │   └── UpdateChecker.kt           # GitHub Releases 版本比对与更新检查引擎
+    ├── wtlive/
+    │   ├── WtLiveClient.kt            # OkHttp 网络客户端、列表/详情请求与 4 线程分片下载
+    │   ├── WtLiveFeedDiskCache.kt     # 社区列表冷启动磁盘缓存与过期刷新管理
+    │   ├── WtLiveImageLoader.kt       # 缩略图/原图分离加载与 30 MB 图片缓存
+    │   └── WtLiveModels.kt            # WT Live 帖子、筛选、排序与下载状态模型
     ├── util/
     │   ├── AppIntegrityVerifier.kt    # 官方构建签名 SHA-256 验真工具
     │   └── AppLogger.kt               # 可选本地诊断日志（自动限容轮转）与闪退堆栈捕获
@@ -202,6 +213,7 @@ app/src/main/
             ├── PacksScreen.kt         # 首页（启动器主控台、语音包列表与智能导入抽屉）
             ├── PcAdapterScreen.kt     # 工坊 - PC 端游语音包适配页
             ├── VoiceStudioScreen.kt   # 工坊 - FMOD 自制语音工作台
+            ├── WtLiveScreen.kt        # 工坊 - WT Live 社区音效资源浏览页
             ├── GameFilesScreen.kt     # 独立游戏音频目录浏览器
             ├── SettingsAndFilesScreen.kt # 设置页（权限引擎、热替换、外观、备份库与诊断日志）
             └── AboutScreen.kt         # 全屏关于与更新页（版本号、签名验真、制作人员与开源致谢）
@@ -216,6 +228,7 @@ app/src/main/
 | 液态玻璃模糊 | [Haze](https://github.com/chrisbanes/haze) | `1.2.0` |
 | 免 Root 特权 | [Shizuku API & Provider](https://github.com/RikkaApps/Shizuku) / [libadb-android](https://github.com/MuntashirAkon/libadb-android) | `13.1.5` / `3.1.1` |
 | Root 引擎 | [libsu](https://github.com/topjohnwu/libsu) | `6.0.0` |
+| 网络通信 | [OkHttp](https://square.github.io/okhttp/) | `4.12.0` |
 | 异步与序列化 | Kotlinx Coroutines / Kotlinx Serialization JSON | `1.9.0` / `1.7.3` |
 
 ---
@@ -292,4 +305,4 @@ cd WTM-Voice-Tool
 2. **技术中立、音频版权与端游原作者免打扰说明**：本工具仅作为纯本地运行的文件管理与格式适配工具，**不内置、不托管、不提供任何游戏原版音频或第三方语音包资源**。所有第三方 PC/手游语音包及角色音频素材的版权均归各自原版权方（含相关游戏厂商及 IP 权利人）与语音包制作者所有；使用本工具适配、转换或重打包他人作品**仅限个人学习与本地自用**，如需二次发布、分享或用于其他用途，请务必事先获得相关授权并保留原始署名，严禁未经授权搬运或用于任何商业倒卖。因用户擅自分发第三方资源引发的版权纠纷由使用者自行承担。**PC 端游语音包适配属于本工具提供的跨端移植功能，与端游语音包原作者无任何关联；由于端游与手游音频结构存在差异，不保证每一个端游语音包都能成功导入并正常使用，可能会出现导入失败、部分语音缺失、不生效或手游版本更新导致失效等问题，遇到问题请统一在本仓库 Issues 反馈，切勿因此去打扰端游语音包原作者。**
 3. **非作弊声明与官方协议风险**：本项目仅读写本地音频资源文件并用于 FMOD 格式研究，**不读取也不修改任何游戏可执行代码、配置文件、内存数据或网络通信**。文中提及的 *War Thunder*、*War Thunder Mobile*（Gaijin Entertainment）与 *FMOD*（Firelight Technologies）等商标均归各自权利人所有，本项目与上述官方无任何关联。鉴于移动端尚未开放官方 Sound Mod 接口，替换客户端本地音频文件可能触及 [Gaijin 最终用户许可协议（EULA）](https://legal.gaijin.net/eula)（特别是第 **3.2.2** 条关于禁止未经授权修改游戏文件、第 **3.2.3** 条关于禁止未经授权的第三方修改及绕过技术保护措施的规定），且官方可能随时调整完整性校验或风控策略，存在账号限制乃至永久封禁的风险。**在意账号安全的玩家请勿使用**；使用前请自行查阅官方条款，审慎评估并自行承担使用后果。
 4. **高权限操作提示**：本工具在 Root / Shizuku / 内置无线 ADB 模式下拥有较高文件读写权限。在「设置」中修改自定义目标目录前，请务必确认路径准确指向游戏音频目录，并妥善备份重要数据；开发者不对因错误配置路径或不当操作导致的数据丢失承担责任。
-5. **隐私与网络权限说明**：本应用申请的网络相关权限**仅用于两项本地/公开用途**：① 向 GitHub Releases 公开接口查询最新版本（可在「设置 → 关于与更新」随时关闭）；② 通过本机回环地址与无线调试 mDNS / 离线保活守护进程通信。本应用不接入任何第三方统计或广告 SDK，**不会自动收集或上传**设备信息、账号信息或本地音频文件；仅在用户主动开启或手动导出本地诊断日志时，导出的文本中会包含设备型号、Android 版本、ABI、当前权限引擎、目标目录路径及异常堆栈，向外分享日志前请自行检查内容。
+5. **隐私与网络权限说明**：本应用申请的网络相关权限**仅用于三项本地/公开用途**：① 向 GitHub Releases 公开接口查询最新版本（可在「设置 → 关于与更新」随时关闭）；② 通过本机回环地址与无线调试 mDNS / 离线保活守护进程通信；③ 在用户主动同意第三方资源免责声明后，向 WT Live 公开社区接口请求帖子列表、预览图及公开资源下载链接。本应用不接入任何第三方统计或广告 SDK，**不会自动收集或上传**设备信息、账号信息或本地音频文件；仅在用户主动开启或手动导出本地诊断日志时，导出的文本中会包含设备型号、Android 版本、ABI、当前权限引擎、目标目录路径及异常堆栈，向外分享日志前请自行检查内容。

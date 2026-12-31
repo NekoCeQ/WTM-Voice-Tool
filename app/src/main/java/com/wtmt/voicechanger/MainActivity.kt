@@ -546,26 +546,37 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Layer 2: Subtle status-bar-only top fade so scrolled cards dissolve cleanly below system icons
-                        Box(
+                        // Layer 2: Solid status-bar backing + short vertical fade so scrolled cards never bleed behind system icons
+                        Column(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .height(statusBarTop + 14.dp)
                                 .graphicsLayer {
                                     val safeHeight = topBarHeightPx.coerceAtLeast(1f)
                                     alpha = (-topBarOffsetPxState.floatValue / safeHeight).coerceIn(0f, 1f)
                                 }
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            WtmColors.BgDark.copy(alpha = 0.90f),
-                                            WtmColors.BgDark.copy(alpha = 0.55f),
-                                            Color.Transparent
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(statusBarTop)
+                                    .background(WtmColors.BgDark)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(12.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                WtmColors.BgDark,
+                                                WtmColors.BgDark.copy(alpha = 0.45f),
+                                                Color.Transparent
+                                            )
                                         )
                                     )
-                                )
-                        )
+                            )
+                        }
 
                         // Layer 2.5: Single shared scroll-away TopBar (clipped cleanly beneath system status bar)
                         Box(
@@ -1046,16 +1057,7 @@ private fun WorkshopTabHost(
                 }
             }
     }
-    val workshopBarBackdrop = remember(WtmColors.BgDark) {
-        Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.0f to WtmColors.BgDark.copy(alpha = 0.96f),
-                0.80f to WtmColors.BgDark.copy(alpha = 0.90f),
-                1.0f to Color.Transparent
-            )
-        )
-    }
-    val workshopInnerTopPadding = topContentInset + 64.dp
+    val workshopInnerTopPadding = topContentInset + 56.dp
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1144,21 +1146,12 @@ private fun WorkshopTabHost(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(top = statusBarTop + 4.dp)
+                .padding(top = statusBarTop + 6.dp)
                 .graphicsLayer {
                     translationY = (topBarHeightPx + topBarOffsetProvider())
                         .coerceIn(0f, topBarHeightPx)
                 }
         ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        val safeHeight = topBarHeightPx.coerceAtLeast(1f)
-                        alpha = (-topBarOffsetProvider() / safeHeight).coerceIn(0f, 1f)
-                    }
-                    .background(workshopBarBackdrop)
-            )
             ObsidianSegmentedBar(
                 items = WorkshopSubTab.entries,
                 selected = workshopSubTab,
@@ -1168,7 +1161,7 @@ private fun WorkshopTabHost(
                     workshopTabTapTick++
                 },
                 modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp)
                     .spotlightTarget(SpotlightTarget.WORKSHOP_SEGMENT_BAR),
                 pageFractionProvider = {
                     (pagerState.currentPage + pagerState.currentPageOffsetFraction)

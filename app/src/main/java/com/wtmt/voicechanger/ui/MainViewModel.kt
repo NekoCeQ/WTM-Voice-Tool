@@ -52,7 +52,6 @@ import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
-import com.wtmt.voicechanger.storage.SafStorageProvider
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.studio.ReplacedSlotAudio
 import com.wtmt.voicechanger.studio.StudioDraftStore
@@ -524,46 +523,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onSafTreeGranted(uri: Uri) {
-        runExclusiveTask { token ->
-            setBusyTask(token, BusyTask("校验 SAF 目录", "正在检查所选目录是否为游戏语音目录..."))
-            val checkRes = withContext(Dispatchers.IO) {
-                runCatching {
-                    val doc = DocumentFile.fromTreeUri(app, uri)
-                        ?: error("无法读取所选目录")
-                    require(doc.canWrite()) { "所选目录不可写，请重新授权" }
-                    val children = doc.listFiles().mapNotNull { it.name }
-                    PathSafetyGuard.validateSafDirectory(
-                        uriString = uri.toString(),
-                        docName = doc.name,
-                        topLevelChildNames = children,
-                        expectedPackageName = configStore.current.packageName
-                    ).getOrThrow()
-                }
-            }
-            clearBusyTask(token)
-
-            checkRes.onFailure { e ->
-                toast(e.message ?: "所选 SAF 目录未通过安全校验，请重新选择游戏 files/sound 目录")
-                return@runExclusiveTask
-            }
-
-            runCatching {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                app.contentResolver.takePersistableUriPermission(uri, flags)
-            }
-            configStore.update { it.copy(safTreeUri = uri.toString()) }
-            storageManager.selectExplicitMode(AccessMode.SAF)
-            refreshStorageAndGameDir()
-            toast("SAF 目录安全校验通过，已切换为 SAF 引擎")
-        }
-    }
-
     fun setPreferredAccessMode(mode: AccessMode) {
-        if (mode == AccessMode.SAF && SafStorageProvider.isRestrictedByOs()) {
-            toast("Android 13 及以上系统已禁止 SAF 访问 Android/data，请改用内置无线 ADB、Shizuku 或 Root")
-            return
-        }
         storageManager.selectExplicitMode(mode)
         refreshStorageAndGameDir()
         toast("已切换为「${mode.shortLabel}」权限引擎")

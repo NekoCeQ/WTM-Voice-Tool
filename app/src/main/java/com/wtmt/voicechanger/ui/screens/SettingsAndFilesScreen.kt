@@ -96,7 +96,6 @@ import com.wtmt.voicechanger.data.ThemeMode
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.ProviderState
 import com.wtmt.voicechanger.storage.ProviderStatus
-import com.wtmt.voicechanger.storage.SafStorageProvider
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.UpdateUiState
 import com.wtmt.voicechanger.ui.components.GlassCard
@@ -146,7 +145,6 @@ fun SettingsScreen(
     onActivateAdbDaemon: (String?, Int?) -> Unit,
     onStopAdbDaemon: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
-    onRequestSaf: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onToggleAutoRestoreBeforeLaunch: (Boolean) -> Unit,
@@ -330,13 +328,11 @@ fun SettingsScreen(
             val pinnedSelected = storageOverview.selectedMode == pinnedMode ||
                 (storageOverview.selectedMode == AccessMode.AUTO && storageOverview.activeProviderMode == pinnedMode)
             val shizukuStatus = storageOverview.statuses[AccessMode.SHIZUKU]
-            val safLocked = remember { SafStorageProvider.isRestrictedByOs() }
-            val otherEngineSummary = remember(pinnedMode, safLocked) {
+            val otherEngineSummary = remember(pinnedMode) {
                 buildList {
                     if (pinnedMode != AccessMode.SHIZUKU) add("Shizuku")
                     if (pinnedMode != AccessMode.WIRELESS_ADB) add("内置无线 ADB")
                     if (pinnedMode != AccessMode.ROOT) add("Root")
-                    if (pinnedMode != AccessMode.SAF && !safLocked) add("SAF")
                 }.joinToString(" / ")
             }
             val arrowRotation by animateFloatAsState(
@@ -396,23 +392,6 @@ fun SettingsScreen(
                         },
                         actionLabel = "申请 / 检测 Root",
                         onAction = onRequestRoot
-                    )
-                    AccessMode.SAF -> ProviderStatusCard(
-                        modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
-                        title = "SAF 系统目录授权",
-                        status = storageOverview.statuses[AccessMode.SAF],
-                        isSelected = pinnedSelected,
-                        locked = safLocked,
-                        lockedBadge = "Android 13+ 已锁定",
-                        lockedMessage = "当前为 Android ${Build.VERSION.RELEASE}（13+），系统已禁止 SAF 访问 Android/data 目录，请改用上方「Shizuku」「内置无线 ADB」或「Root」",
-                        onSelect = {
-                            if (!pinnedSelected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectAccessMode(pinnedMode)
-                            }
-                        },
-                        actionLabel = "选择 sound 目录",
-                        onAction = onRequestSaf
                     )
                 }
 
@@ -509,44 +488,6 @@ fun SettingsScreen(
                                         actionLabel = "申请 / 检测 Root",
                                         onAction = onRequestRoot
                                     )
-                                }
-                                if (pinnedMode != AccessMode.SAF) {
-                                    if (safLocked) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(ObsidianShapes.ButtonCompact)
-                                                .background(WtmColors.SurfaceDark.copy(alpha = 0.6f))
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Lock,
-                                                contentDescription = null,
-                                                tint = WtmColors.TextMuted,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "SAF 系统目录授权（Android 13+ 已锁定）",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = WtmColors.TextMuted
-                                            )
-                                        }
-                                    } else {
-                                        ProviderStatusCard(
-                                            title = "SAF 系统目录授权",
-                                            status = storageOverview.statuses[AccessMode.SAF],
-                                            isSelected = false,
-                                            locked = false,
-                                            onSelect = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSelectAccessMode(AccessMode.SAF)
-                                            },
-                                            actionLabel = "选择 sound 目录",
-                                            onAction = onRequestSaf
-                                        )
-                                    }
                                 }
                             }
                         }

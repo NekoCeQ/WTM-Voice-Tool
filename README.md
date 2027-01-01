@@ -41,16 +41,15 @@
 3. **静默收起与失败重试**：替换成功后胶囊变绿提示并在 2 秒后自动隐藏；若发生异常则保留重试按钮，随时可一键重试。
 4. **退出游戏尝试自动还原**：后台进程守护检测到游戏进程退出后，自动尝试将目录还原为原版文件（若系统强杀后台守护进程，下次启动前可再次手动或通过安全启动触发还原）。
 
-### 2. 多引擎存储权限支持（Root / Shizuku / 内置无线 ADB / SAF）
+### 2. 多引擎存储权限支持（Root / Shizuku / 内置无线 ADB）
 
-针对 Android 11–15+ 对 `Android/data` 目录的严格分区存储限制，内置四层独立存储引擎，可在「设置 → 权限引擎」中按需点选当前使用的引擎（不自动静默回退，不可用时直接提示原因）：
+针对 Android 11–15+ 对 `Android/data` 目录的严格分区存储限制，内置三层独立存储引擎，可在「设置 → 权限引擎」中按需点选当前使用的引擎（不自动静默回退，不可用时直接提示原因）：
 
 | 引擎 | 适用场景 | 核心实现 |
 | :--- | :--- | :--- |
 | **Root** | Magisk / KernelSU / APatch 设备 | 基于 `libsu 6.0.0` + `FLAG_MOUNT_MASTER`，原子替换并自动修复文件权限与 SELinux 上下文 |
 | **Shizuku** | 免 Root（已安装 Shizuku） | 自定义 `UserService`（AIDL）+ `ParcelFileDescriptor` 流式传输，超时自动降级 Shizuku 原生流式直连 |
 | **内置无线 ADB** | 免 Root（无需安装 Shizuku，Android 11+） | 基于 `libadb-android` 通知栏无线配对，激活后拉起独立离线保活守护进程，断 Wi-Fi 切流量通常不受影响（Android 14+ / HyperOS / ColorOS / OriginOS 请保持系统无线调试开关开启） |
-| **SAF** | Android 12 及以下支持授权 `Android/data` 的系统（Android 13+ 已锁定） | 基于 `DocumentFile` 树形 URI 读写 |
 
 ### 3. 语音包管理与智能导入分流
 
@@ -101,7 +100,7 @@
    - 页面附带的 `SHA256SUMS.txt` 用于校验下载文件是否完整、未被传输损坏，**不等同于验证发布者身份**。
    - 安装完成后，可在应用「关于与更新」内读取**当前已安装应用**的签名证书 SHA-256 指纹，并与 Release 页面公布的官方签名指纹比对（应用内更新检查仅读取 GitHub Release 元数据，不会在下载安装前自动对 APK 验签）。
 2. 安装后打开应用，按以下 4 步完成替换：
-   1. 在 **设置 → 权限引擎** 中点选并就绪任意一种权限（**Root** / **Shizuku** / **内置无线 ADB** / **SAF**）。
+   1. 在 **设置 → 权限引擎** 中点选并就绪任意一种权限（**Root** / **Shizuku** / **内置无线 ADB**）。
    2. 在 **首页** 点击右下角 **「导入」**，导入手游语音包（若是 PC 端游包，按底部提示一键进入 **工坊 → PC 适配** 完成映射保存）。
    3. 轻点选中语音包，点击顶部主控台的 **「安全启动 War Thunder Mobile」**。
    4. 等待游戏加载并进入 **主大厅界面** 后，点击屏幕边缘的 **「替换语音」** 悬浮胶囊，提示「替换成功」后即可开始游戏。
@@ -185,13 +184,12 @@ app/src/main/
     ├── shizuku/
     │   └── ShizukuFileService.kt      # 运行在 Shizuku 特权进程中的流式文件与进程监控服务
     ├── storage/
-    │   ├── StorageManager.kt          # 显式四引擎权限调度与状态管理器
+    │   ├── StorageManager.kt          # 显式三引擎权限调度与状态管理器
     │   ├── StorageModels.kt           # 存储引擎接口、状态概览与文件条目模型
     │   ├── PathSafetyGuard.kt         # 目录防误选校验、路径防穿越与导入配额熔断
     │   ├── RootStorageProvider.kt     # libsu Root 引擎实现
     │   ├── ShizukuStorageProvider.kt  # Shizuku UserService + 兼容直连双通道实现
-    │   ├── AdbStorageProvider.kt      # 内置无线 ADB 离线保活引擎实现
-    │   └── SafStorageProvider.kt      # SAF DocumentFile 引擎实现
+    │   └── AdbStorageProvider.kt      # 内置无线 ADB 离线保活引擎实现
     ├── update/
     │   └── UpdateChecker.kt           # GitHub Releases 版本比对与更新检查引擎
     ├── wtlive/

@@ -97,39 +97,6 @@ class PathSafetyGuardTest {
     }
 
     @Test
-    fun `validates SAF directory URIs and blocks wrong folders`() {
-        val goodUri = "content://com.android.externalstorage.documents/tree/primary%3AAndroid%2Fdata%2Fcom.gaijingames.wtm%2Ffiles%2Fsound"
-        assertTrue(
-            PathSafetyGuard.validateSafDirectory(
-                uriString = goodUri,
-                docName = "sound",
-                topLevelChildNames = listOf("_crew_dialogs_ground_new_zh.assets.bank"),
-                expectedPackageName = "com.gaijingames.wtm"
-            ).isSuccess
-        )
-
-        val downloadUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload"
-        assertTrue(
-            PathSafetyGuard.validateSafDirectory(
-                uriString = downloadUri,
-                docName = "Download",
-                topLevelChildNames = listOf("photo.jpg", "app.apk"),
-                expectedPackageName = "com.gaijingames.wtm"
-            ).isFailure
-        )
-
-        val randomFolderUri = "content://com.android.externalstorage.documents/tree/primary%3AMyDocs"
-        assertTrue(
-            PathSafetyGuard.validateSafDirectory(
-                uriString = randomFolderUri,
-                docName = "MyDocs",
-                topLevelChildNames = listOf("notes.txt", "resume.pdf"),
-                expectedPackageName = "com.gaijingames.wtm"
-            ).isFailure
-        )
-    }
-
-    @Test
     fun `blocks pre-write into directory containing unrelated files without any bank audio`() {
         val target = "/storage/emulated/0/Android/data/com.gaijingames.wtm/files/sound"
         val unrelated = listOf(

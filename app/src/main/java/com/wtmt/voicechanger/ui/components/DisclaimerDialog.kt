@@ -62,7 +62,7 @@ internal val WtmDisclaimerClauses: List<DisclaimerClause> = listOf(
     ),
     DisclaimerClause(
         title = "4. 高权限操作与数据安全",
-        body = "Root、Shizuku、内置无线 ADB 与 SAF 权限仅用于读写您指定的游戏音频目录。请勿将自定义目标路径指向系统目录或个人重要文件夹，避免误覆盖或误清理造成数据损失。"
+        body = "Root、Shizuku 与内置无线 ADB 权限仅用于读写您指定的游戏音频目录。请勿将自定义目标路径指向系统目录或个人重要文件夹，避免误覆盖或误清理造成数据损失。"
     ),
     DisclaimerClause(
         title = "5. 开源协议与无担保声明",

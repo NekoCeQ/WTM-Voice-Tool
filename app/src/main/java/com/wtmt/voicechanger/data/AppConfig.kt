@@ -31,7 +31,6 @@ data class AppConfig(
     val packageName: String = DEFAULT_PACKAGE_NAME,
     val soundSubPath: String = DEFAULT_SOUND_SUB_PATH,
     val preferredAccessMode: AccessMode = AccessMode.SHIZUKU,
-    val safTreeUri: String? = null,
     val autoBackupBeforeApply: Boolean = true,
     val activePackId: String? = null,
     val selectedPackId: String? = null,

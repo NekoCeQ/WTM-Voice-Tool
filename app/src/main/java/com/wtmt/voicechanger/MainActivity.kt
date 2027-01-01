@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -241,12 +240,6 @@ class MainActivity : ComponentActivity() {
 
     private val studioBatchFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let { viewModel.batchReplaceStudioFromFolder(it) }
-    }
-
-    private val safTreeLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        res.data?.data?.let { treeUri ->
-            viewModel.onSafTreeGranted(treeUri)
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -534,7 +527,6 @@ class MainActivity : ComponentActivity() {
                                         onOpenConfigWizard = { showConfigWizard = true },
                                         onOpenDeveloperOptions = { openDeveloperOptionsSettings() },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                                        onRequestSaf = { launchSafSoundDirPicker(config.packageName, config.soundSubPath) },
                                         onStartAdbNotificationPairing = {
                                             ensureNotificationPermission()
                                             viewModel.startWirelessAdbNotificationPairing()
@@ -796,26 +788,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    private fun launchSafSoundDirPicker(packageName: String, soundSubPath: String) {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-            )
-            val cleanSub = soundSubPath.trim('/')
-            val docId = "primary:Android/data/$packageName/$cleanSub"
-            val initialUri = Uri.parse(
-                "content://com.android.externalstorage.documents/document/${Uri.encode(docId)}"
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
-            }
-        }
-        safTreeLauncher.launch(intent)
     }
 
     private fun shareLocalFile(file: File, mimeType: String) {
@@ -1214,7 +1186,6 @@ private fun SettingsTabHost(
     onOpenConfigWizard: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
-    onRequestSaf: () -> Unit,
     onStartAdbNotificationPairing: () -> Unit
 ) {
     val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
@@ -1248,7 +1219,6 @@ private fun SettingsTabHost(
         },
         onStopAdbDaemon = { viewModel.stopWirelessAdbDaemon() },
         onOpenDeveloperOptions = onOpenDeveloperOptions,
-        onRequestSaf = onRequestSaf,
         onRequestOverlayPermission = onRequestOverlayPermission,
         onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
         onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },

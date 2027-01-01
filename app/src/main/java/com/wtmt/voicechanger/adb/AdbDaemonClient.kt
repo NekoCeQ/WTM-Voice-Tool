@@ -117,7 +117,13 @@ class AdbDaemonClient(
             out.flush()
             val ok = input.readBoolean()
             val msg = AdbDaemonProtocol.readString(input)
-            if (!ok) error("无线 ADB 创建目录失败: $msg")
+            if (!ok) {
+                if (msg.contains("mkdirs failed")) {
+                    error("无线 ADB 无法访问或创建游戏音频目录（可能是系统限制了 ADB 访问 Android/data、游戏未完成资源下载，或游戏装在分身/虚拟空间中）。详情: $msg")
+                } else {
+                    error("无线 ADB 创建目录失败: $msg")
+                }
+            }
         }
     }
 

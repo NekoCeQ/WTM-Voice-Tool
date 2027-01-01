@@ -27,17 +27,11 @@ class StorageManager(
     val rootProvider = RootStorageProvider()
     val shizukuProvider = ShizukuStorageProvider(context)
     val adbProvider = AdbStorageProvider(context, configStore)
-    val safProvider = SafStorageProvider(
-        context = context,
-        treeUriProvider = { configStore.current.safTreeUri },
-        gameRootPathProvider = { configStore.current.resolvedSoundDir }
-    )
 
     private val providers = mapOf(
         AccessMode.ROOT to rootProvider,
         AccessMode.SHIZUKU to shizukuProvider,
-        AccessMode.WIRELESS_ADB to adbProvider,
-        AccessMode.SAF to safProvider
+        AccessMode.WIRELESS_ADB to adbProvider
     )
 
     private val refreshMutex = Mutex()

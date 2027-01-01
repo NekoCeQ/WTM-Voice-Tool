@@ -601,14 +601,14 @@ class ShizukuStorageProvider(
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
                     val ok = svc.mkdirs(safeDir)
-                    if (!ok) error("Shizuku 创建目录失败: $safeDir")
+                    if (!ok) error("Shizuku 无法访问或创建游戏音频目录（可能是系统限制了 Shizuku/ADB 访问 Android/data、游戏未完成资源下载，或游戏装在分身/虚拟空间中）: $safeDir")
                     return@runCatching
                 }
 
                 val res = execShell("if [ -L ${quote(safeDir)} ]; then exit 91; fi && mkdir -p ${quote(safeDir)}")
                 if (res.exitCode != 0) {
                     if (res.exitCode == 91) error("安全拦截：禁止操作符号链接目录 ($safeDir)")
-                    error("Shizuku 创建目录失败 (code=${res.exitCode}): ${res.stderr.trim()}")
+                    error("Shizuku 无法访问或创建游戏音频目录（可能是系统限制了 Shizuku/ADB 访问 Android/data、游戏未完成资源下载，或游戏装在分身/虚拟空间中）(code=${res.exitCode}): ${res.stderr.trim()}")
                 }
             }
         }

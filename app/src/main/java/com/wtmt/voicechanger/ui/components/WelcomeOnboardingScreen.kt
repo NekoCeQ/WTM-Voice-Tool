@@ -690,19 +690,6 @@ private fun WelcomeQuizStep(
                                 }
                             )
                         )
-                        if (!isAndroid13Plus) {
-                            add(
-                                QuizOptionItem(
-                                    title = "SAF 系统目录授权",
-                                    subtitle = "仅限 Android 12 及以下系统使用",
-                                    selected = result.accessMode == AccessMode.SAF,
-                                    onClick = {
-                                        onUpdateResult(result.copy(accessMode = AccessMode.SAF))
-                                        onSelectSubStep(1)
-                                    }
-                                )
-                            )
-                        }
                         add(
                             QuizOptionItem(
                                 title = "不太懂这些，帮我选最稳的",
@@ -885,7 +872,6 @@ private fun WelcomeReadyStep(
     val (modeLabel, modeHint) = when (result.accessMode) {
         AccessMode.ROOT -> "Root" to "进入设置页授予 Root 权限即可使用"
         AccessMode.WIRELESS_ADB -> "内置无线 ADB" to "按卡片步骤开启无线调试配对并启动守护服务"
-        AccessMode.SAF -> "SAF 目录授权" to "授权游戏 sound 目录即可读写"
         else -> "Shizuku" to "启动 Shizuku 服务后点授权即可使用"
     }
     val swapLabel = if (result.enableFloatingOverlay) {

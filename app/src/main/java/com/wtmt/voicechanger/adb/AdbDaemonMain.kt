@@ -157,14 +157,26 @@ class AdbDaemonServer(
                         allowedRoots = allowedRoots,
                         rejectSymlinkTarget = true
                     )
-                    val ok = safeRes.mapCatching { f ->
-                        (f.exists() && f.isDirectory) || f.mkdirs()
-                    }.getOrDefault(false)
-                    out.writeBoolean(ok)
-                    AdbDaemonProtocol.writeString(
-                        out,
-                        if (ok) "ok" else (safeRes.exceptionOrNull()?.message ?: "mkdirs failed")
-                    )
+                    if (safeRes.isFailure) {
+                        out.writeBoolean(false)
+                        AdbDaemonProtocol.writeString(
+                            out,
+                            safeRes.exceptionOrNull()?.message ?: "forbidden path"
+                        )
+                    } else {
+                        val f = safeRes.getOrThrow()
+                        val ok = (f.exists() && f.isDirectory) || f.mkdirs()
+                        out.writeBoolean(ok)
+                        if (ok) {
+                            AdbDaemonProtocol.writeString(out, "ok")
+                        } else {
+                            val uid = runCatching { android.os.Process.myUid() }.getOrDefault(-1)
+                            AdbDaemonProtocol.writeString(
+                                out,
+                                "mkdirs failed (path=${f.path}, exists=${f.exists()}, isDir=${f.isDirectory}, parentExists=${f.parentFile?.exists() == true}, uid=$uid)"
+                            )
+                        }
+                    }
                     out.flush()
                 }
 

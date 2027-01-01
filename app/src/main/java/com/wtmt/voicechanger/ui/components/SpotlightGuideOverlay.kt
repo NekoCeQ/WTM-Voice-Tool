@@ -164,8 +164,6 @@ fun buildSpotlightSteps(selectedMode: AccessMode): List<SpotlightStepSpec> {
             "配置权限引擎（Root）" to "点下方按钮授予 Root 权限即可直接读写游戏目录；随时也可在设置页切换其他权限引擎或重新运行「配置向导」。下方还可开启悬浮窗权限。"
         AccessMode.WIRELESS_ADB ->
             "配置权限引擎（内置无线 ADB）" to "按卡片内步骤开启系统无线调试配对并启动守护服务即可读写游戏目录；断 Wi-Fi 切流量前请保持系统无线调试开关开启。下方还可开启悬浮窗权限。"
-        AccessMode.SAF ->
-            "配置权限引擎（SAF）" to "点下方按钮授权游戏 sound 目录即可读写（仅支持 Android 12 及以下机型）；随时也可切换为 Shizuku 或内置无线 ADB。下方还可开启悬浮窗权限。"
         else ->
             "配置权限引擎（Shizuku）" to "先在 Shizuku App 内启动服务，再点此卡片完成授权即可读写游戏目录。不想装 Shizuku 可选下方「内置无线 ADB」；已 Root 机型直接选「Root」。下方还可开启悬浮窗权限。"
     }

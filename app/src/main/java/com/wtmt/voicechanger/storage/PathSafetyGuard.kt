@@ -269,60 +269,6 @@ object PathSafetyGuard {
     }
 
     /**
-     * Extracts a normalized /storage/emulated/0/... path from a SAF tree URI when it points to primary storage.
-     */
-    fun extractPrimaryPathFromSafUri(uriString: String): String? {
-        val treePart = uriString.substringAfter("/tree/", missingDelimiterValue = "")
-            .substringBefore("/document/")
-            .substringBefore("?")
-            .ifBlank { return null }
-        val decoded = runCatching { URLDecoder.decode(treePart, "UTF-8") }.getOrDefault(treePart)
-        if (!decoded.startsWith("primary:", ignoreCase = true)) return null
-        val sub = decoded.substringAfter(":").trim('/')
-        return if (sub.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$sub"
-    }
-
-    /**
-     * Validates a SAF tree directory before accepting or writing to it.
-     */
-    fun validateSafDirectory(
-        uriString: String,
-        docName: String?,
-        topLevelChildNames: List<String>,
-        expectedPackageName: String
-    ): Result<Unit> = runCatching {
-        val primaryPath = extractPrimaryPathFromSafUri(uriString)
-        if (primaryPath != null) {
-            validateGameSoundPath(primaryPath).getOrThrow()
-        }
-
-        val hasBank = topLevelChildNames.any { isVoicePackAudioFile(it) }
-        if (hasBank) return@runCatching
-
-        val label = docName?.takeIf { it.isNotBlank() } ?: primaryPath ?: "所选目录"
-        val lowerPath = (primaryPath ?: uriString).lowercase()
-        val lowerName = docName.orEmpty().lowercase()
-        val looksLikeSoundDir = lowerName == "sound" ||
-            lowerPath.endsWith("/sound") ||
-            (expectedPackageName.isNotBlank() && lowerPath.contains(expectedPackageName.lowercase()))
-
-        if (topLevelChildNames.isNotEmpty()) {
-            // Even inside a named directory, warn/block if it has files/folders but zero .bank/.fsb
-            // Allow if it looks like a sound folder that only contains language/mod subfolders (e.g. "mod")
-            val hasSubdirSoundHint = looksLikeSoundDir && topLevelChildNames.all { !it.contains('.') }
-            if (!hasSubdirSoundHint) {
-                error(
-                    "疑似选错目录：「$label」内未发现任何 .bank / .fsb 游戏音频文件（检测到 ${topLevelChildNames.size} 个其他项目）。请选择游戏的 Android/data/$expectedPackageName/files/sound 目录"
-                )
-            }
-        } else if (!looksLikeSoundDir) {
-            error(
-                "疑似选错目录：「$label」为空且名称不是 sound 目录，请选择游戏的 Android/data/$expectedPackageName/files/sound 目录"
-            )
-        }
-    }
-
-    /**
      * Pre-write safety check before backing up originals or applying a voice pack into targetDir.
      */
     fun validateTargetSoundDirBeforeWrite(

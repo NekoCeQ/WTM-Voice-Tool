@@ -88,6 +88,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -136,6 +137,7 @@ import com.wtmt.voicechanger.ui.components.ObsidianAmbientBackground
 import com.wtmt.voicechanger.ui.components.ObsidianGradientButton
 import com.wtmt.voicechanger.ui.components.ObsidianSegmentedBar
 import com.wtmt.voicechanger.ui.components.ObsidianSnackbar
+import com.wtmt.voicechanger.ui.components.OnboardingPackIntent
 import com.wtmt.voicechanger.ui.components.OnboardingQuizResult
 import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.SheetHeader
@@ -170,6 +172,7 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 import java.io.File
 
@@ -325,6 +328,19 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onApplyAndEnter = { quizResult ->
                                     viewModel.applyOnboardingQuizResult(quizResult, markDisclaimerAccepted = true)
+                                    if (coldStartStorageOverview.isReady) {
+                                        when (quizResult.packIntent) {
+                                            OnboardingPackIntent.PC_PACK -> {
+                                                viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
+                                                viewModel.selectTab(AppTab.WORKSHOP)
+                                            }
+                                            OnboardingPackIntent.STUDIO_OR_EXPLORE -> {
+                                                viewModel.selectWorkshopSubTab(WorkshopSubTab.WT_LIVE)
+                                                viewModel.selectTab(AppTab.WORKSHOP)
+                                            }
+                                            else -> Unit
+                                        }
+                                    }
                                 },
                                 onDeclineExit = { finish() },
                                 onCloseReplay = {}
@@ -341,6 +357,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val snackbarHostState = remember { SnackbarHostState() }
+                val snackbarScope = rememberCoroutineScope()
                 val hazeState = remember { HazeState() }
                 val haptic = LocalHapticFeedback.current
                 var showGuideSheet by rememberSaveable { mutableStateOf(false) }
@@ -381,8 +398,8 @@ class MainActivity : ComponentActivity() {
                 var showReplayWelcome by rememberSaveable { mutableStateOf(false) }
                 var showConfigWizard by rememberSaveable { mutableStateOf(false) }
                 var homeScrollToTopTick by rememberSaveable { mutableIntStateOf(0) }
-                val spotlightSteps = remember(config.preferredAccessMode) {
-                    buildSpotlightSteps(config.preferredAccessMode)
+                val spotlightSteps = remember(config.preferredAccessMode, config.enableFloatingOverlay) {
+                    buildSpotlightSteps(config.preferredAccessMode, config.enableFloatingOverlay)
                 }
                 val activeSpotlightStep = spotlightStepIndex?.let { spotlightSteps.getOrNull(it) }
                 val isSpotlightVisible = spotlightStepIndex != null && config.disclaimerAccepted && !showReplayWelcome && !showConfigWizard && !showAboutScreen
@@ -420,6 +437,9 @@ class MainActivity : ComponentActivity() {
                     } else {
                         showAboutScreen = false
                         expandTopBar()
+                        if (spotlightRegistry.peek(step.target) == null) {
+                            spotlightRegistry.setPositioning(true)
+                        }
                     }
                 }
 
@@ -503,7 +523,12 @@ class MainActivity : ComponentActivity() {
                                             studioSlotAudioLauncher.launch(arrayOf("audio/*", "*/*"))
                                         },
                                         onPickBatchFolder = { studioBatchFolderLauncher.launch(null) },
-                                        onOpenPost = { openExternalUrl(it) }
+                                        onOpenPost = { openExternalUrl(it) },
+                                        onShowMessage = { msg ->
+                                            snackbarScope.launch {
+                                                snackbarHostState.showSnackbar(msg)
+                                            }
+                                        }
                                     )
 
                                     AppTab.FILES -> FilesTabHost(
@@ -557,7 +582,7 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(12.dp)
+                                    .height(6.dp)
                                     .background(
                                         Brush.verticalGradient(
                                             listOf(
@@ -650,7 +675,10 @@ class MainActivity : ComponentActivity() {
                 if (showGuideSheet) {
                     QuickGuideBottomSheet(
                         onDismiss = { showGuideSheet = false },
-                        onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                        onOpenSettings = {
+                            showAboutScreen = false
+                            viewModel.selectTab(AppTab.SETTINGS)
+                        },
                         onStartSpotlightGuide = {
                             showGuideSheet = false
                             startSpotlightTour()
@@ -688,6 +716,7 @@ class MainActivity : ComponentActivity() {
                                     spotlightStepIndex = cur + 1
                                 } else {
                                     spotlightStepIndex = null
+                                    viewModel.selectTab(AppTab.HOME)
                                     expandTopBar()
                                     homeScrollToTopTick++
                                 }
@@ -695,20 +724,22 @@ class MainActivity : ComponentActivity() {
                             onSkip = {
                                 if (spotlightStepIndex == null) return@SpotlightGuideOverlay
                                 spotlightStepIndex = null
+                                viewModel.selectTab(AppTab.HOME)
                                 expandTopBar()
                                 homeScrollToTopTick++
                             },
                             onFinish = {
                                 if (spotlightStepIndex == null) return@SpotlightGuideOverlay
                                 spotlightStepIndex = null
+                                viewModel.selectTab(AppTab.HOME)
                                 expandTopBar()
                                 homeScrollToTopTick++
                             },
                             onFinishAndOpenSettings = {
                                 if (spotlightStepIndex == null) return@SpotlightGuideOverlay
                                 spotlightStepIndex = null
-                                expandTopBar()
                                 viewModel.selectTab(AppTab.SETTINGS)
+                                expandTopBar()
                             }
                         )
                     }
@@ -731,11 +762,9 @@ class MainActivity : ComponentActivity() {
                 }
                 var cachedReplayMode by rememberSaveable { mutableStateOf(false) }
                 var cachedQuizOnly by rememberSaveable { mutableStateOf(false) }
-                LaunchedEffect(showReplayWelcome, showConfigWizard) {
-                    if (showReplayWelcome || showConfigWizard) {
-                        cachedReplayMode = showReplayWelcome
-                        cachedQuizOnly = showConfigWizard && !showReplayWelcome
-                    }
+                if (showReplayWelcome || showConfigWizard) {
+                    cachedReplayMode = showReplayWelcome
+                    cachedQuizOnly = showConfigWizard && !showReplayWelcome
                 }
                 AnimatedVisibility(
                     visible = showWizardOverlay,
@@ -766,13 +795,17 @@ class MainActivity : ComponentActivity() {
                             storageOverview = wizardStorageOverview,
                             initialResult = currentQuiz,
                             onApplyAndStartSpotlightGuide = { quizResult ->
-                                viewModel.applyOnboardingQuizResult(quizResult)
+                                if (!cachedReplayMode) {
+                                    viewModel.applyOnboardingQuizResult(quizResult)
+                                }
                                 showReplayWelcome = false
                                 showConfigWizard = false
                                 pendingReplaySpotlight = true
                             },
                             onApplyAndEnter = { quizResult ->
-                                viewModel.applyOnboardingQuizResult(quizResult)
+                                if (!cachedReplayMode) {
+                                    viewModel.applyOnboardingQuizResult(quizResult)
+                                }
                                 showReplayWelcome = false
                                 showConfigWizard = false
                             },
@@ -971,7 +1004,8 @@ private fun WorkshopTabHost(
     onPickLocalBank: () -> Unit,
     onPickStudioSlotAudio: (Int) -> Unit,
     onPickBatchFolder: () -> Unit,
-    onOpenPost: (String) -> Unit
+    onOpenPost: (String) -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     val workshopSubTab by viewModel.workshopSubTab.collectAsStateWithLifecycle()
     val pcSession by viewModel.pcSession.collectAsStateWithLifecycle()
@@ -1031,9 +1065,7 @@ private fun WorkshopTabHost(
     }
     val workshopInnerTopPadding = topContentInset + 56.dp
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(bottom = bottomContentInset)
+        modifier = Modifier.fillMaxSize()
     ) {
         HorizontalPager(
             state = pagerState,
@@ -1056,6 +1088,7 @@ private fun WorkshopTabHost(
                     onBuildPack = { name, author -> viewModel.buildAdaptedMobilePack(name, author) },
                     suggestedAuthor = pcSuggestedAuthor,
                     topContentPadding = workshopInnerTopPadding,
+                    bottomContentPadding = bottomContentInset,
                     isPageActive = pagerState.currentPage == 0,
                     topBarCollapsePx = topBarHeightPx,
                     onTopScrollOffsetChanged = onTopScrollOffsetChanged
@@ -1082,6 +1115,7 @@ private fun WorkshopTabHost(
                     onDiscardDraft = { viewModel.discardStudioDraft() },
                     onRepackAndSave = { name, target -> viewModel.repackStudioAndSaveToPacks(name, target) },
                     topContentPadding = workshopInnerTopPadding,
+                    bottomContentPadding = bottomContentInset,
                     isPageActive = pagerState.currentPage == 1,
                     topBarCollapsePx = topBarHeightPx,
                     onTopScrollOffsetChanged = onTopScrollOffsetChanged
@@ -1107,7 +1141,9 @@ private fun WorkshopTabHost(
                     onSaveToDownloads = { viewModel.downloadWtLiveItemToDownloads(it) },
                     onCancelDownload = { viewModel.cancelWtLiveDownload() },
                     onOpenPost = onOpenPost,
+                    onShowMessage = onShowMessage,
                     topContentPadding = workshopInnerTopPadding,
+                    bottomContentPadding = bottomContentInset,
                     isPageActive = pagerState.currentPage == 2,
                     topBarCollapsePx = topBarHeightPx,
                     onTopScrollOffsetChanged = onTopScrollOffsetChanged

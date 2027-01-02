@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -81,10 +82,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import android.widget.Toast
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -107,6 +106,7 @@ import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.consumeHorizontalOverscroll
 import com.wtmt.voicechanger.ui.components.formatFileSize
+import com.wtmt.voicechanger.ui.components.sheetInnerCardColor
 import com.wtmt.voicechanger.ui.components.wtmFilterChipBorder
 import com.wtmt.voicechanger.ui.components.wtmFilterChipColors
 import com.wtmt.voicechanger.ui.components.wtmOutlinedTextFieldColors
@@ -144,15 +144,16 @@ fun WtLiveScreen(
     onRemoveSearchHistory: (String) -> Unit = {},
     onClearSearchHistory: () -> Unit = {},
     topContentPadding: Dp = 0.dp,
+    bottomContentPadding: Dp = 0.dp,
     isPageActive: Boolean = true,
     topBarCollapsePx: Float = 0f,
-    onTopScrollOffsetChanged: (Float) -> Unit = {}
+    onTopScrollOffsetChanged: (Float) -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val clipboardManager = LocalClipboardManager.current
-    val context = LocalContext.current
     var searchInput by remember(state.query) { mutableStateOf(state.query) }
     var detailItem by remember { mutableStateOf<WtLiveSoundItem?>(null) }
     var showSlowLoadingHint by remember { mutableStateOf(false) }
@@ -228,7 +229,7 @@ fun WtLiveScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = topContentPadding + 16.dp,
-                bottom = 24.dp
+                bottom = bottomContentPadding + 24.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -272,6 +273,9 @@ fun WtLiveScreen(
 
     val pullToRefreshState = rememberPullToRefreshState()
     Box(modifier = Modifier.fillMaxSize()) {
+        val downloadingId = state.downloadingItemId
+        val showFloatingDownload = downloadingId != null && downloadingId !in visiblePostIds
+
         PullToRefreshBox(
             isRefreshing = state.isLoading,
             onRefresh = onRefresh,
@@ -294,7 +298,7 @@ fun WtLiveScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = topContentPadding + 8.dp,
-                    bottom = 28.dp
+                    bottom = bottomContentPadding + if (showFloatingDownload) 96.dp else 28.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -503,7 +507,7 @@ fun WtLiveScreen(
                             onCancelDownload = onCancelDownload,
                             onCopyLink = {
                                 clipboardManager.setText(AnnotatedString(item.downloadUrl))
-                                Toast.makeText(context, "已复制官方下载直链", Toast.LENGTH_SHORT).show()
+                                onShowMessage("已复制官方下载直链")
                             },
                             onOpenPost = { onOpenPost(item.postUrl) }
                         )
@@ -547,8 +551,6 @@ fun WtLiveScreen(
             }
         }
 
-        val downloadingId = state.downloadingItemId
-        val showFloatingDownload = downloadingId != null && downloadingId !in visiblePostIds
         if (showFloatingDownload) {
             WtLiveFloatingDownloadBar(
                 progress = state.downloadProgress,
@@ -557,7 +559,7 @@ fun WtLiveScreen(
                 onCancel = onCancelDownload,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = bottomContentPadding + 14.dp)
             )
         }
 
@@ -567,7 +569,7 @@ fun WtLiveScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = if (showFloatingDownload) 96.dp else 16.dp)
+                .padding(end = 16.dp, bottom = bottomContentPadding + if (showFloatingDownload) 96.dp else 16.dp)
         ) {
             FilledTonalButton(
                 onClick = {
@@ -608,7 +610,7 @@ fun WtLiveScreen(
             onCancelDownload = onCancelDownload,
             onCopyLink = {
                 clipboardManager.setText(AnnotatedString(activeDetail.downloadUrl))
-                Toast.makeText(context, "已复制官方下载直链", Toast.LENGTH_SHORT).show()
+                onShowMessage("已复制官方下载直链")
             },
             onOpenPost = { onOpenPost(activeDetail.postUrl) },
             onSelectTag = { tag ->
@@ -725,6 +727,7 @@ private fun WtLiveFilterControls(
                                 onSearchInputChange(term)
                                 onSubmitQuery(term)
                             },
+                            shape = ObsidianShapes.Pill,
                             label = {
                                 Text(
                                     text = term,
@@ -733,13 +736,19 @@ private fun WtLiveFilterControls(
                                 )
                             },
                             trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "移除 $term",
+                                Box(
                                     modifier = Modifier
-                                        .size(14.dp)
-                                        .clickable { onRemoveSearchHistory(term) }
-                                )
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onRemoveSearchHistory(term) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "移除 $term",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             },
                             colors = wtmFilterChipColors(),
                             border = wtmFilterChipBorder(selected)
@@ -761,30 +770,20 @@ private fun WtLiveFilterControls(
                 .clip(ObsidianShapes.InputField)
                 .background(WtmColors.SurfaceElevated)
                 .clickable { onToggleNoImageMode(!noImageMode) }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(
+            Text(
+                text = "无图模式 · 隐藏封面加速加载",
+                style = MaterialTheme.typography.bodyMedium,
+                color = WtmColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 12.dp)
-            ) {
-                Text(
-                    text = "无图模式",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = WtmColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "隐藏封面，仅文字浏览",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = WtmColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            )
             Switch(
                 checked = noImageMode,
                 onCheckedChange = onToggleNoImageMode
@@ -802,6 +801,7 @@ private fun WtLiveFilterControls(
                 FilterChip(
                     selected = state.sort == sort,
                     onClick = { onSelectSort(sort) },
+                    shape = ObsidianShapes.Pill,
                     label = { Text(sort.label) },
                     colors = wtmFilterChipColors(),
                     border = wtmFilterChipBorder(state.sort == sort)
@@ -819,6 +819,7 @@ private fun WtLiveFilterControls(
             FilterChip(
                 selected = state.selectedCategory == null,
                 onClick = { onSelectCategory(null) },
+                shape = ObsidianShapes.Pill,
                 label = {
                     val total = state.items.size
                     Text(if (total > 0) "全部 $total" else "全部")
@@ -832,6 +833,7 @@ private fun WtLiveFilterControls(
                 FilterChip(
                     selected = selected,
                     onClick = { onSelectCategory(if (selected) null else category) },
+                    shape = ObsidianShapes.Pill,
                     label = {
                         Text(if (count > 0) "${category.label} $count" else category.label)
                     },
@@ -842,9 +844,11 @@ private fun WtLiveFilterControls(
         }
 
         Text(
-            text = "分类按文件名与简介自动推断，仅作快速筛选参考；搜索按空格自动补 # 标签。",
+            text = "分类自动推断仅供参考 · 搜索按空格自动补 # 标签",
             style = MaterialTheme.typography.bodySmall,
-            color = WtmColors.TextSecondary
+            color = WtmColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1060,8 +1064,11 @@ private fun WtLiveSoundCard(
                     Button(
                         onClick = onDownloadAndAdapt,
                         enabled = !anyDownloading,
-                        modifier = Modifier.weight(1f),
-                        shape = ObsidianShapes.ButtonPrimary
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        shape = ObsidianShapes.ButtonPrimary,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Download,
@@ -1073,8 +1080,9 @@ private fun WtLiveSoundCard(
                     }
                     OutlinedButton(
                         onClick = onCopyLink,
+                        modifier = Modifier.height(40.dp),
                         shape = ObsidianShapes.ButtonPrimary,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                     ) {
                         Icon(
                             Icons.Rounded.ContentCopy,
@@ -1084,8 +1092,9 @@ private fun WtLiveSoundCard(
                     }
                     OutlinedButton(
                         onClick = onOpenPost,
+                        modifier = Modifier.height(40.dp),
                         shape = ObsidianShapes.ButtonPrimary,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                     ) {
                         Icon(
                             Icons.Rounded.OpenInNew,
@@ -1228,7 +1237,7 @@ private fun WtLivePostDetailSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(ObsidianShapes.ButtonCompact)
-                        .background(WtmColors.SurfaceHighlight)
+                        .background(sheetInnerCardColor())
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1345,7 +1354,7 @@ private fun WtLivePostDetailSheet(
                             onCheckedChange = onToggleAlsoSaveToDownloads
                         )
                         Text(
-                            text = "下载并导入时同时保存到下载目录",
+                            text = "下载并适配时同时保存到下载目录",
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary,
                             modifier = Modifier.padding(start = 4.dp)
@@ -1363,7 +1372,7 @@ private fun WtLivePostDetailSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("下载并导入", maxLines = 1)
+                        Text("下载并适配", maxLines = 1)
                     }
                     FilledTonalButton(
                         onClick = onSaveToDownloads,
@@ -1386,6 +1395,7 @@ private fun WtLivePostDetailSheet(
                         OutlinedButton(
                             onClick = onCopyLink,
                             modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             shape = ObsidianShapes.ButtonPrimary
                         ) {
                             Icon(
@@ -1394,11 +1404,12 @@ private fun WtLivePostDetailSheet(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("复制直链", maxLines = 1)
+                            Text("复制直链", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = onOpenPost,
                             modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             shape = ObsidianShapes.ButtonPrimary
                         ) {
                             Icon(
@@ -1407,7 +1418,7 @@ private fun WtLivePostDetailSheet(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("浏览器打开原帖", maxLines = 1)
+                            Text("打开原帖", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

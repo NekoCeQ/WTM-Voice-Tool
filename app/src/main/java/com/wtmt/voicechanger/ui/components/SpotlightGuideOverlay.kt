@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -158,43 +161,45 @@ data class SpotlightStepSpec(
     val paddingDp: Float = 6f
 )
 
-fun buildSpotlightSteps(selectedMode: AccessMode): List<SpotlightStepSpec> {
+fun buildSpotlightSteps(
+    selectedMode: AccessMode,
+    enableFloatingOverlay: Boolean = true
+): List<SpotlightStepSpec> {
+    val heroBody = if (enableFloatingOverlay) {
+        "选好包后点「安全启动」，先原版通过开屏校验；务必等进入车库主大厅后再点边缘悬浮窗「替换语音」。若权限未就绪，稍后会引导你前往设置完成配置。"
+    } else {
+        "当前为仅手动模式：选好包后先原版进游戏过校验，等进入车库主大厅后再切回本工具手动执行替换与还原。若权限未就绪，稍后会引导你前往设置完成配置。"
+    }
+    val overlaySuffix = if (enableFloatingOverlay) "本页下方也可开启悬浮窗权限。" else ""
     val (modeTitle, modeBody) = when (selectedMode) {
         AccessMode.ROOT ->
-            "配置权限引擎（Root）" to "点下方按钮授予 Root 权限即可直接读写游戏目录；随时也可在设置页切换其他权限引擎或重新运行「配置向导」。下方还可开启悬浮窗权限。"
+            "配置权限引擎（Root）" to "点卡片内「申请 / 检测 Root」即可直接读写游戏目录；如需改用其他引擎可展开下方「切换其他权限引擎」。$overlaySuffix"
         AccessMode.WIRELESS_ADB ->
-            "配置权限引擎（内置无线 ADB）" to "按卡片内步骤开启系统无线调试配对并启动守护服务即可读写游戏目录；断 Wi-Fi 切流量前请保持系统无线调试开关开启。下方还可开启悬浮窗权限。"
+            "配置权限引擎（内置无线 ADB）" to "按卡片内步骤配对系统无线调试并激活离线守护（断 Wi-Fi 切流量请保持系统无线调试开关开启）；如需改用其他引擎可展开下方「切换其他权限引擎」。$overlaySuffix"
         else ->
-            "配置权限引擎（Shizuku）" to "先在 Shizuku App 内启动服务，再点此卡片完成授权即可读写游戏目录。不想装 Shizuku 可选下方「内置无线 ADB」；已 Root 机型直接选「Root」。下方还可开启悬浮窗权限。"
+            "配置权限引擎（Shizuku）" to "先在 Shizuku App 内启动服务，再点卡片内「申请 Shizuku 授权」；若想改用内置无线 ADB 或 Root，可展开下方「切换其他权限引擎」。$overlaySuffix"
     }
 
     return listOf(
         SpotlightStepSpec(
-            target = SpotlightTarget.TOP_PERMISSION_STATUS,
-            tab = AppTab.HOME,
-            title = "第一步：查看与配置权限",
-            body = "点击右上角权限胶囊可直达「设置 → 权限引擎」。默认推荐「Shizuku」，也可选「内置无线 ADB」或「Root」。配置就绪后胶囊会变为绿色。",
-            cornerRadiusDp = 999f
-        ),
-        SpotlightStepSpec(
             target = SpotlightTarget.HOME_HERO_CONSOLE,
             tab = AppTab.HOME,
-            title = "核心控制区：安全启动与大厅热替换",
-            body = "选好包后点「安全启动」，工具会先用原版语音通过游戏开屏校验。务必等进入游戏车库主大厅后，再轻点屏幕边缘悬浮窗「替换语音」，变绿即生效。",
+            title = "第一步：核心控制区与安全启动",
+            body = heroBody,
             cornerRadiusDp = 22f
         ),
         SpotlightStepSpec(
             target = SpotlightTarget.HOME_IMPORT_BUTTON,
             tab = AppTab.HOME,
             title = "导入语音包与双槽叠加",
-            body = "点「+ 导入」可选择 ZIP、文件夹或 .bank 文件。首页支持同时选中 1 个车组语音包 + 1 个音效包叠加生效；端游 ZIP 导入后会自动提示进入 PC 适配。",
+            body = "点「+ 导入」选择 ZIP、文件夹或 .bank 文件。首页支持同时选中 1 个车组语音包 + 1 个音效包双槽叠加，端游 ZIP 导入后会自动提示进入 PC 适配。",
             cornerRadiusDp = 999f
         ),
         SpotlightStepSpec(
             target = SpotlightTarget.WORKSHOP_SEGMENT_BAR,
             tab = AppTab.WORKSHOP,
-            title = "工坊：PC 端游适配与自制工坊",
-            body = "点击上方分段栏或左右滑动即可切换：「PC 适配」可将端游语言包/音效包无损移植到手游；「自制工坊」可试听并替换单条音轨、调节音量。",
+            title = "工坊：PC 适配、自制与资源浏览",
+            body = "点击上方分段栏切换：「PC 适配」无损移植端游包、「自制工坊」试听并替换单条音轨与调音量、「资源浏览」直连 WT Live 社区在线找资源。",
             cornerRadiusDp = 999f
         ),
         SpotlightStepSpec(
@@ -206,9 +211,9 @@ fun buildSpotlightSteps(selectedMode: AccessMode): List<SpotlightStepSpec> {
         ),
         SpotlightStepSpec(
             target = SpotlightTarget.TOP_HELP_BUTTON,
-            tab = AppTab.HOME,
+            tab = AppTab.SETTINGS,
             title = "随时查阅教程与重播引导",
-            body = "遇到替换无声、成员组国籍设置或端游适配疑问，随时点击右上角「?」打开新手完整指引与常见问题，也可以在里面随时重新播放本次聚焦引导。",
+            body = "随时点击右上角「?」打开完整指引与常见问题，也可以在里面随时重播本次聚焦引导。",
             cornerRadiusDp = 999f
         )
     )
@@ -379,7 +384,7 @@ fun SpotlightGuideOverlay(
             bubbleWasPositioning = true
             return@LaunchedEffect
         }
-        if (clampedTargetRect == null || bubbleHeightPx <= 0) return@LaunchedEffect
+        if (bubbleHeightPx <= 0) return@LaunchedEffect
         if (!bubbleYInitialized || bubbleWasPositioning) {
             bubbleYAnim.snapTo(targetBubbleY)
             bubbleYInitialized = true
@@ -507,20 +512,28 @@ fun SpotlightGuideOverlay(
                         }
                     }
 
-                    Text(
-                        text = step.title,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = WtmColors.TextPrimary
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = step.title,
+                            fontSize = 16.sp,
+                            lineHeight = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TextPrimary
+                        )
 
-                    Text(
-                        text = step.body,
-                        fontSize = 12.5.sp,
-                        lineHeight = 19.sp,
-                        color = WtmColors.TextSecondary
-                    )
+                        Text(
+                            text = step.body,
+                            fontSize = 12.5.sp,
+                            lineHeight = 19.sp,
+                            color = WtmColors.TextSecondary
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(2.dp))
 
@@ -540,7 +553,7 @@ fun SpotlightGuideOverlay(
                                     contentPadding = PaddingValues(horizontal = 10.dp)
                                 ) {
                                     Text(
-                                        text = "留在首页",
+                                        text = "返回首页",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = WtmColors.TextSecondary,
@@ -548,7 +561,7 @@ fun SpotlightGuideOverlay(
                                     )
                                 }
                                 ObsidianGradientButton(
-                                    text = "去配置权限",
+                                    text = "开始配置权限",
                                     onClick = onFinishAndOpenSettings,
                                     height = 42.dp,
                                     modifier = Modifier.weight(1.1f)

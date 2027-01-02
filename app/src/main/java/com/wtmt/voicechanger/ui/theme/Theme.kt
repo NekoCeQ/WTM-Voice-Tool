@@ -38,45 +38,45 @@ fun paletteForAccent(themeAccent: ThemeAccent, isLight: Boolean = false): ThemeA
     if (isLight) {
         return when (themeAccent) {
             ThemeAccent.AMBER_GOLD -> ThemeAccentPalette(
-                accent = Color(0xFFE59424),
-                gradientStart = Color(0xFFE59424),
-                gradientEnd = Color(0xFFF3B04B),
+                accent = Color(0xFFB45309),
+                gradientStart = Color(0xFFB45309),
+                gradientEnd = Color(0xFFD97706),
                 ambientGlow = Color(0x18F3B04B),
                 containerColor = Color(0xFFFEF3C7),
                 onContainerColor = Color(0xFF78350F),
                 onAccent = Color.White
             )
             ThemeAccent.ELECTRIC_CYAN -> ThemeAccentPalette(
-                accent = Color(0xFF3898EC),
-                gradientStart = Color(0xFF3898EC),
-                gradientEnd = Color(0xFF60B2F5),
+                accent = Color(0xFF0369A1),
+                gradientStart = Color(0xFF0369A1),
+                gradientEnd = Color(0xFF0284C7),
                 ambientGlow = Color(0x1860B2F5),
                 containerColor = Color(0xFFE0F2FE),
                 onContainerColor = Color(0xFF0C4A6E),
                 onAccent = Color.White
             )
             ThemeAccent.EMERALD_SIGNAL -> ThemeAccentPalette(
-                accent = Color(0xFF24A97B),
-                gradientStart = Color(0xFF24A97B),
-                gradientEnd = Color(0xFF45C496),
+                accent = Color(0xFF047857),
+                gradientStart = Color(0xFF047857),
+                gradientEnd = Color(0xFF059669),
                 ambientGlow = Color(0x1845C496),
                 containerColor = Color(0xFFD1FAE5),
                 onContainerColor = Color(0xFF064E3B),
                 onAccent = Color.White
             )
             ThemeAccent.NEBULA_VIOLET -> ThemeAccentPalette(
-                accent = Color(0xFF9368F0),
-                gradientStart = Color(0xFF9368F0),
-                gradientEnd = Color(0xFFAB87F5),
+                accent = Color(0xFF6D28D9),
+                gradientStart = Color(0xFF6D28D9),
+                gradientEnd = Color(0xFF7C3AED),
                 ambientGlow = Color(0x18AB87F5),
                 containerColor = Color(0xFFEDE9FE),
                 onContainerColor = Color(0xFF4C1D95),
                 onAccent = Color.White
             )
             ThemeAccent.CRIMSON_FLARE -> ThemeAccentPalette(
-                accent = Color(0xFFEC5C75),
-                gradientStart = Color(0xFFEC5C75),
-                gradientEnd = Color(0xFFF47B90),
+                accent = Color(0xFFBE123C),
+                gradientStart = Color(0xFFBE123C),
+                gradientEnd = Color(0xFFE11D48),
                 ambientGlow = Color(0x18F47B90),
                 containerColor = Color(0xFFFFE4E6),
                 onContainerColor = Color(0xFF881337),

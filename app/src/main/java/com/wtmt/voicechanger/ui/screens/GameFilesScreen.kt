@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -160,8 +161,20 @@ fun GameFilesScreen(
                                 color = WtmColors.TextPrimary
                             )
                         }
-                        IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = WtmColors.TextSecondary)
+                        IconButton(
+                            onClick = onRefresh,
+                            enabled = !isScanning,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            if (isScanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = WtmColors.TechYellow
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = WtmColors.TextSecondary)
+                            }
                         }
                     }
 
@@ -244,11 +257,15 @@ fun GameFilesScreen(
                     EmptyStateCard(
                         icon = Icons.Rounded.FolderOpen,
                         iconTint = WtmColors.TextSecondary,
-                        title = if (gameFiles.isEmpty()) "目录内暂无音频文件" else "没有匹配的文件",
-                        subtitle = if (gameFiles.isEmpty()) {
-                            "请确认已进入过游戏并下载语音资源。"
-                        } else {
-                            "尝试清空关键词或切换其他筛选条件。"
+                        title = when {
+                            gameFiles.isEmpty() && !storageOverview.targetDirExists -> "未检测到游戏音频目录"
+                            gameFiles.isEmpty() -> "目录内暂无音频文件"
+                            else -> "没有匹配的文件"
+                        },
+                        subtitle = when {
+                            gameFiles.isEmpty() && !storageOverview.targetDirExists -> "请确认已进入过游戏并下载语音资源、路径与安装位置（非分身）一致；部分机型系统会限制 Shizuku 或无线 ADB 访问 Android/data。"
+                            gameFiles.isEmpty() -> "请确认已进入过游戏并下载语音资源。"
+                            else -> "尝试清空关键词或切换其他筛选条件。"
                         },
                         actionLabel = if (gameFiles.isEmpty()) "重新扫描" else if (query.isNotBlank() || filter != FileFilter.ALL) "重置筛选" else null,
                         onActionClick = {

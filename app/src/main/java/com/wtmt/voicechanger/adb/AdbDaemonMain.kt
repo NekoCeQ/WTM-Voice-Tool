@@ -309,6 +309,18 @@ class AdbDaemonServer(
         }
     }
 
+    private fun drainInput(input: DataInputStream, size: Long) {
+        // Drain incoming stream bytes so client doesn't hit broken pipe before reading our error reply
+        var remaining = size
+        val drainBuf = ByteArray(16 * 1024)
+        while (remaining > 0L) {
+            val r = runCatching { input.read(drainBuf, 0, minOf(drainBuf.size.toLong(), remaining).toInt()) }
+                .getOrDefault(-1)
+            if (r <= 0) break
+            remaining -= r
+        }
+    }
+
     private fun receiveFile(input: DataInputStream, destPath: String, size: Long): Pair<Boolean, String> {
         if (destPath.isBlank() || size < 0L) return false to "invalid dest or size"
         val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
@@ -317,21 +329,16 @@ class AdbDaemonServer(
             rejectSymlinkTarget = true
         )
         val dest = safeRes.getOrElse { err ->
-            // Drain incoming stream bytes so client doesn't hit broken pipe before reading our error reply
-            var remaining = size
-            val drainBuf = ByteArray(16 * 1024)
-            while (remaining > 0L) {
-                val r = runCatching { input.read(drainBuf, 0, minOf(drainBuf.size.toLong(), remaining).toInt()) }
-                    .getOrDefault(-1)
-                if (r <= 0) break
-                remaining -= r
-            }
+            drainInput(input, size)
             return false to (err.message ?: "forbidden path")
         }
         var tmpFile: File? = null
         return try {
-            dest.parentFile?.let { parent ->
-                if (!parent.exists()) parent.mkdirs()
+            val parent = dest.parentFile
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                drainInput(input, size)
+                val uid = runCatching { android.os.Process.myUid() }.getOrDefault(-1)
+                return false to "mkdirs failed (path=${parent.path}, exists=${parent.exists()}, isDir=${parent.isDirectory}, uid=$uid)"
             }
             tmpFile = File(dest.parentFile, ".tmp_wtmt_${System.nanoTime()}_${dest.name}")
             FileOutputStream(tmpFile).use { fos ->

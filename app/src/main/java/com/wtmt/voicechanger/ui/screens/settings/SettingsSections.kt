@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Check
@@ -78,6 +79,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -167,7 +169,7 @@ internal fun DiagnosticLogPreviewSheet(
                     .weight(1f, fill = false)
                     .heightIn(min = 160.dp)
                     .clip(ObsidianShapes.CardMedium)
-                    .background(WtmColors.BgDark)
+                    .background(sheetInnerCardColor())
                     .border(0.75.dp, WtmColors.BorderSubtle, ObsidianShapes.CardMedium)
                     .verticalScroll(rememberScrollState())
                     .padding(WtmSpacing.md)
@@ -405,11 +407,12 @@ internal fun WirelessAdbProviderCard(
                         ObsidianGradientButton(
                             text = "一键激活保活",
                             onClick = onActivateAuto,
-                            height = 36.dp,
+                            height = 40.dp,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedButton(
                             onClick = onStartNotificationPairing,
+                            modifier = Modifier.height(40.dp),
                             contentPadding = PaddingValues(horizontal = WtmSpacing.sm, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
@@ -417,6 +420,7 @@ internal fun WirelessAdbProviderCard(
                         }
                         OutlinedButton(
                             onClick = onOpenManualSheet,
+                            modifier = Modifier.height(40.dp),
                             contentPadding = PaddingValues(horizontal = WtmSpacing.sm, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
@@ -428,11 +432,12 @@ internal fun WirelessAdbProviderCard(
                         ObsidianGradientButton(
                             text = "通知栏配对",
                             onClick = onStartNotificationPairing,
-                            height = 36.dp,
+                            height = 40.dp,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedButton(
                             onClick = onOpenManualSheet,
+                            modifier = Modifier.height(40.dp),
                             contentPadding = PaddingValues(horizontal = WtmSpacing.md, vertical = WtmSpacing.xs),
                             shape = ObsidianShapes.Pill
                         ) {
@@ -523,7 +528,9 @@ internal fun ManualWirelessAdbSheet(
                     OutlinedTextField(
                         value = pairingPortText,
                         onValueChange = { pairingPortText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("配对端口号（IP 冒号后面的 5 位数字）") },
+                        label = { Text("配对端口号") },
+                        placeholder = { Text("IP 冒号后的 5 位数字") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
                         colors = wtmOutlinedTextFieldColors(),
@@ -533,6 +540,7 @@ internal fun ManualWirelessAdbSheet(
                         value = pairingCodeText,
                         onValueChange = { pairingCodeText = it.filter { ch -> ch.isDigit() }.take(6) },
                         label = { Text("6 位配对码") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
                         colors = wtmOutlinedTextFieldColors(),
@@ -547,7 +555,8 @@ internal fun ManualWirelessAdbSheet(
                     OutlinedTextField(
                         value = hostText,
                         onValueChange = { hostText = it },
-                        label = { Text("主机地址（本机默认 127.0.0.1）") },
+                        label = { Text("主机地址") },
+                        placeholder = { Text("本机默认 127.0.0.1") },
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
                         colors = wtmOutlinedTextFieldColors(),
@@ -556,7 +565,9 @@ internal fun ManualWirelessAdbSheet(
                     OutlinedTextField(
                         value = connectPortText,
                         onValueChange = { connectPortText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("无线调试连接端口（留空自动发现）") },
+                        label = { Text("连接端口") },
+                        placeholder = { Text("留空自动发现") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
                         colors = wtmOutlinedTextFieldColors(),

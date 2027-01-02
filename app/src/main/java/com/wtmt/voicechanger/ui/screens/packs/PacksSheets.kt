@@ -338,7 +338,6 @@ internal fun VolumeBoostBottomSheet(
                             checked = suppressNoise,
                             onCheckedChange = { suppressNoise = it },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = WtmColors.BgDark,
                                 checkedTrackColor = WtmColors.TechYellow
                             )
                         )
@@ -687,20 +686,20 @@ internal fun UnofficialBuildNoticeCard(
                 ) {
                     Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("官方 GitHub", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("官方 GitHub", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(
                     onClick = onDismissSession,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                    Text("本次关闭", fontSize = 11.5.sp, color = WtmColors.TextSecondary)
+                    Text("本次关闭", fontSize = 11.5.sp, color = WtmColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 TextButton(
                     onClick = onDismissForever,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                    Text("永久关闭", fontSize = 11.5.sp, color = WtmColors.TextMuted)
+                    Text("永久关闭", fontSize = 11.5.sp, color = WtmColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

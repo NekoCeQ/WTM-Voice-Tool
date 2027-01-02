@@ -111,6 +111,7 @@ fun VoiceStudioScreen(
     onDiscardDraft: () -> Unit,
     onRepackAndSave: (String, String) -> Unit,
     topContentPadding: Dp = 0.dp,
+    bottomContentPadding: Dp = 0.dp,
     isPageActive: Boolean = true,
     topBarCollapsePx: Float = 0f,
     onTopScrollOffsetChanged: (Float) -> Unit = {}
@@ -136,7 +137,7 @@ fun VoiceStudioScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = bottomContentPadding + 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             val draftSummary = studioState.draftSummary
@@ -320,7 +321,12 @@ fun VoiceStudioScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = topContentPadding + 10.dp,
+                    bottom = if (block != null && block.samples.isNotEmpty()) 10.dp else bottomContentPadding + 12.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item(contentType = "studio_controls") {
@@ -538,7 +544,7 @@ fun VoiceStudioScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomContentPadding + 8.dp),
                     shape = ObsidianShapes.CardMedium,
                     color = WtmColors.SurfaceElevated,
                     border = BorderStroke(1.dp, WtmColors.BorderGlass),
@@ -548,17 +554,23 @@ fun VoiceStudioScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .consumeHorizontalOverscroll()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             FilterChip(
                                 selected = studioState.outputMode == Fsb5Mode.FADPCM,
                                 onClick = { onSetOutputMode(Fsb5Mode.FADPCM) },
                                 shape = ObsidianShapes.Pill,
                                 colors = wtmFilterChipColors(inSheetOrCard = true),
                                 border = wtmFilterChipBorder(selected = studioState.outputMode == Fsb5Mode.FADPCM),
-                                label = { Text("FADPCM", fontSize = 11.5.sp) }
+                                label = { Text("FADPCM", fontSize = 11.5.sp, maxLines = 1, softWrap = false) }
                             )
                             FilterChip(
                                 selected = studioState.outputMode == Fsb5Mode.PCM16,
@@ -573,7 +585,9 @@ fun VoiceStudioScreen(
                                 label = {
                                     Text(
                                         text = if (studioState.isPreloadedBank) "PCM16 (已锁定)" else "PCM16",
-                                        fontSize = 11.5.sp
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             )

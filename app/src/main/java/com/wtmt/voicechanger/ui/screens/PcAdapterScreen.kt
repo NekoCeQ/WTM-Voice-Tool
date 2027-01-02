@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -109,6 +110,7 @@ fun PcAdapterScreen(
     onBuildPack: (String, String) -> Unit,
     suggestedAuthor: String? = null,
     topContentPadding: Dp = 0.dp,
+    bottomContentPadding: Dp = 0.dp,
     isPageActive: Boolean = true,
     topBarCollapsePx: Float = 0f,
     onTopScrollOffsetChanged: (Float) -> Unit = {}
@@ -133,7 +135,7 @@ fun PcAdapterScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = topContentPadding + 10.dp, bottom = bottomContentPadding + 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             GlassCard(containerColor = WtmColors.SurfaceElevated) {
@@ -710,7 +712,7 @@ fun PcAdapterScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomContentPadding + 8.dp),
             shape = ObsidianShapes.CardMedium,
             color = WtmColors.SurfaceElevated,
             border = BorderStroke(1.dp, WtmColors.BorderGlass),
@@ -720,14 +722,17 @@ fun PcAdapterScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "已勾选 $enabledCount / ${session.items.size} 个 Bank",
+                    modifier = Modifier.weight(1f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
-                    color = WtmColors.TextSecondary
+                    color = WtmColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 ObsidianGradientButton(
                     text = "生成手游语音包",

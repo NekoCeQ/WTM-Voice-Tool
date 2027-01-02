@@ -99,7 +99,7 @@ class AdbStorageProvider(
                     message = if (dirExists) {
                         "离线保活运行中 ($uidLabel$outdatedTag)，已检测到游戏音频目录"
                     } else {
-                        "离线保活运行中 ($uidLabel$outdatedTag)（目标目录尚未存在，可在设置中检查路径）"
+                        "离线保活运行中 ($uidLabel$outdatedTag)（未检测到目标目录，请确认已进游戏下载资源，或检查系统是否限制访问 Android/data）"
                     }
                 )
             }

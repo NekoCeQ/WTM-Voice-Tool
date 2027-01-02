@@ -372,21 +372,24 @@ fun PacksScreen(
             SpotlightTarget.HOME_IMPORT_BUTTON -> Unit
             else -> return@LaunchedEffect
         }
-        val (targetIdx, scrollOffset) = when (spotlightTarget) {
-            SpotlightTarget.HOME_HERO_CONSOLE -> 0 to 0
+        val (targetKey, targetIdx, scrollOffset) = when (spotlightTarget) {
+            SpotlightTarget.HOME_HERO_CONSOLE -> Triple("hero", if (showUnofficialBanner) 1 else 0, 0)
             SpotlightTarget.HOME_IMPORT_BUTTON -> {
                 val importHeaderIndex = (if (showUnofficialBanner) 1 else 0) +
                     1 +
                     (if (showQuickStart) 1 else 0) +
                     (if (hotSwapStatus.isRunning) 1 else 0)
-                importHeaderIndex to -24
+                Triple("import_header", importHeaderIndex, -24)
             }
             else -> return@LaunchedEffect
         }
         onExpandTopBar()
+        if (spotlightRegistry?.isPositioning == true) {
+            delay(150L)
+        }
         withFrameNanos {}
         val layoutInfo = listState.layoutInfo
-        val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+        val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.key == targetKey }
         val fullyInSafeViewport = visible != null &&
             visible.offset > layoutInfo.viewportStartOffset + 24 &&
             (visible.offset + visible.size) < layoutInfo.viewportEndOffset - 24
@@ -431,7 +434,7 @@ fun PacksScreen(
         }
 
         // 1. Hero Launcher Console
-        item(contentType = "hero") {
+        item(key = "hero", contentType = "hero") {
             LauncherHeroCard(
                 modifier = Modifier.spotlightTarget(SpotlightTarget.HOME_HERO_CONSOLE),
                 storageOverview = storageOverview,
@@ -565,7 +568,7 @@ fun PacksScreen(
         }
 
         // 3. Voice Packs Section Header
-        item(contentType = "section_header") {
+        item(key = "import_header", contentType = "section_header") {
             SectionHeader(
                 title = if (packs.size >= 4 && packCategoryFilter != 0) {
                     "我的语音包 (${filteredPacks.size}/${packs.size})"
@@ -716,18 +719,20 @@ fun PacksScreen(
 
             if (filteredPacks.isEmpty()) {
                 item(contentType = "empty_state") {
-                    GlassCard {
-                        Text(
-                            text = if (packSearchQuery.isNotBlank()) {
-                                "未找到匹配的语音包，可清空搜索词或切换分类查看。"
-                            } else {
-                                "当前分类下暂无语音包，可切换「全部」查看。"
-                            },
-                            modifier = Modifier.padding(18.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WtmColors.TextSecondary
-                        )
-                    }
+                    EmptyStateCard(
+                        icon = Icons.Rounded.Search,
+                        title = if (packSearchQuery.isNotBlank()) "未找到匹配的语音包" else "当前分类暂无语音包",
+                        subtitle = if (packSearchQuery.isNotBlank()) {
+                            "可清空搜索词或切换分类查看。"
+                        } else {
+                            "可切换「全部」查看已导入的语音包。"
+                        },
+                        actionLabel = if (packSearchQuery.isNotBlank()) "清空搜索" else "查看全部",
+                        onActionClick = {
+                            packSearchQuery = ""
+                            packFilter = PackFilter.ALL
+                        }
+                    )
                 }
             } else {
                 items(filteredPacks, key = { it.id }, contentType = { "pack_row" }) { pack ->
@@ -2105,14 +2110,18 @@ private fun EditPackDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors())
-                OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("作者") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors())
-                OutlinedTextField(value = version, onValueChange = { version = it }, label = { Text("版本") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors())
-                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("简介") }, maxLines = 3, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("作者") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = version, onValueChange = { version = it }, label = { Text("版本") }, singleLine = true, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("简介") }, maxLines = 3, shape = ObsidianShapes.InputField, colors = wtmOutlinedTextFieldColors(), modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(shape = ObsidianShapes.ButtonCompact, onClick = { onSave(name, author, version, desc) }) {
+            Button(
+                shape = ObsidianShapes.ButtonCompact,
+                enabled = name.isNotBlank(),
+                onClick = { onSave(name.trim(), author.trim(), version.trim(), desc.trim()) }
+            ) {
                 Text("保存", fontWeight = FontWeight.SemiBold)
             }
         },

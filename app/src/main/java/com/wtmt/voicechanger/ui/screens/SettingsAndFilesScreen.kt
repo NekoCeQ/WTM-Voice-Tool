@@ -204,22 +204,38 @@ fun SettingsScreen(
 
     val spotlightRegistry = LocalSpotlightRegistry.current
     LaunchedEffect(spotlightTarget) {
-        if (spotlightTarget == SpotlightTarget.SETTINGS_SHIZUKU_CARD) {
-            withFrameNanos {}
-            val layoutInfo = listState.layoutInfo
-            val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == 1 }
-            val fullyInSafeViewport = visible != null &&
-                visible.offset > layoutInfo.viewportStartOffset + 24 &&
-                (visible.offset + visible.size) < layoutInfo.viewportEndOffset - 24
-            if (!fullyInSafeViewport) {
-                spotlightRegistry?.setPositioning(true)
-                delay(110L)
-                listState.animateScrollToItem(0)
+        when (spotlightTarget) {
+            SpotlightTarget.SETTINGS_SHIZUKU_CARD -> {
+                showOtherEngines = false
+                if (spotlightRegistry?.isPositioning == true) {
+                    delay(150L)
+                }
                 withFrameNanos {}
-                spotlightRegistry?.setPositioning(false)
-            } else {
-                spotlightRegistry?.setPositioning(false)
+                val layoutInfo = listState.layoutInfo
+                val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.key == "permission_engine" }
+                val fullyInSafeViewport = visible != null &&
+                    visible.offset > layoutInfo.viewportStartOffset + 24 &&
+                    (visible.offset + visible.size) < layoutInfo.viewportEndOffset - 24
+                if (!fullyInSafeViewport) {
+                    spotlightRegistry?.setPositioning(true)
+                    val targetIdx = if (updateState.availableRelease != null) 1 else 0
+                    listState.animateScrollToItem(targetIdx)
+                    withFrameNanos {}
+                    withFrameNanos {}
+                    spotlightRegistry?.setPositioning(false)
+                } else {
+                    spotlightRegistry?.setPositioning(false)
+                }
             }
+            SpotlightTarget.TOP_HELP_BUTTON -> {
+                onExpandTopBar()
+                if (spotlightRegistry?.isPositioning == true) {
+                    withFrameNanos {}
+                    withFrameNanos {}
+                    spotlightRegistry.setPositioning(false)
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -320,7 +336,7 @@ fun SettingsScreen(
             )
         }
 
-        item {
+        item(key = "permission_engine") {
             val pinnedMode = when (storageOverview.selectedMode) {
                 AccessMode.AUTO -> storageOverview.activeProviderMode ?: AccessMode.SHIZUKU
                 else -> storageOverview.selectedMode
@@ -397,7 +413,7 @@ fun SettingsScreen(
 
                 // Collapsed switcher for other permission engines
                 GlassCard(
-                    containerColor = WtmColors.SurfaceElevated,
+                    containerColor = WtmColors.SurfaceDark,
                     shape = ObsidianShapes.CardMedium
                 ) {
                     Column {

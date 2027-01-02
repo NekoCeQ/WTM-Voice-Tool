@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -16,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,6 +77,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -203,7 +207,11 @@ fun GlassCard(
         when (containerColor) {
             WtmColors.SurfaceGlass -> WtmColors.SurfaceDark
             WtmColors.SurfaceGlassElevated -> WtmColors.SurfaceElevated
-            else -> containerColor.copy(alpha = 1f)
+            else -> if (containerColor.alpha < 1f) {
+                containerColor.compositeOver(WtmColors.SurfaceDark)
+            } else {
+                containerColor
+            }
         }
     }
 
@@ -303,8 +311,16 @@ fun <T> ObsidianSegmentedBar(
 ) {
     val selectedIndex = items.indexOf(selected).coerceAtLeast(0)
     val isLight = WtmColors.IsLight
-    val trackBg = if (isLight) WtmColors.SurfaceHighlight else Color(0xFF0E0E12)
-    val thumbBg = if (isLight) WtmColors.SurfaceElevated else Color(0xFF2B2B34)
+    val trackBg = animateColorAsState(
+        targetValue = if (isLight) WtmColors.SurfaceHighlight else Color(0xFF0E0E12),
+        animationSpec = tween(260),
+        label = "seg_track_bg"
+    ).value
+    val thumbBg = animateColorAsState(
+        targetValue = if (isLight) WtmColors.SurfaceElevated else Color(0xFF2B2B34),
+        animationSpec = tween(260),
+        label = "seg_thumb_bg"
+    ).value
 
     BoxWithConstraints(
         modifier = modifier
@@ -374,7 +390,10 @@ fun <T> ObsidianSegmentedBar(
                         text = labelOf(item),
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) WtmColors.TextPrimary else WtmColors.TextSecondary
+                        color = if (isSelected) WtmColors.TextPrimary else WtmColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -679,7 +698,10 @@ fun BusyOverlayDialog(
                         text = task.title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = WtmColors.TextPrimary
+                        color = WtmColors.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (task.progress in 0f..1f) {
                         Text(
@@ -761,7 +783,7 @@ fun PackCategoryIndicatorRow(
 ) {
     val isLight = WtmColors.IsLight
     Row(
-        modifier = modifier,
+        modifier = modifier.horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -1053,7 +1075,11 @@ fun NonDraggableBottomSheetDialog(
  */
 @Composable
 fun sheetInnerCardColor(): Color =
-    if (WtmColors.IsLight) Color(0xFFF1ECE0) else WtmColors.SurfaceDark
+    animateColorAsState(
+        targetValue = if (WtmColors.IsLight) Color(0xFFF1ECE0) else WtmColors.SurfaceDark,
+        animationSpec = tween(260),
+        label = "sheet_inner_card"
+    ).value
 
 /**
  * Unified FilterChip colors with solid pill fill so unselected chips never float bare over canvas/sheets.

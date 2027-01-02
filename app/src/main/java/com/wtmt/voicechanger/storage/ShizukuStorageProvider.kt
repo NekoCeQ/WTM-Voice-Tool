@@ -315,7 +315,7 @@ class ShizukuStorageProvider(
                         message = if (dirExists) {
                             "Shizuku 已连接 ($uidLabel · 高速通道)，已检测到游戏音频目录"
                         } else {
-                            "Shizuku 已连接 ($uidLabel · 高速通道)（目标目录尚未存在，可在设置中检查路径）"
+                            "Shizuku 已连接 ($uidLabel · 高速通道)（未检测到目标目录，请确认已进游戏下载资源，或检查系统是否限制访问 Android/data）"
                         }
                     )
                 }
@@ -330,7 +330,7 @@ class ShizukuStorageProvider(
                         message = if (dirExists) {
                             "Shizuku 已连接 ($uidLabel · 兼容直连模式)，已检测到游戏音频目录"
                         } else {
-                            "Shizuku 已连接 ($uidLabel · 兼容直连模式)（目标目录尚未存在，可在设置中检查路径）"
+                            "Shizuku 已连接 ($uidLabel · 兼容直连模式)（未检测到目标目录，请确认已进游戏下载资源，或检查系统是否限制访问 Android/data）"
                         }
                     )
                 }

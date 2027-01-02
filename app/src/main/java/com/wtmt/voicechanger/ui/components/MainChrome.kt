@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -112,6 +111,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -176,11 +176,12 @@ internal fun SharedScrollAwayTopBar(
             .fillMaxWidth()
             .height(58.dp)
             .padding(horizontal = 18.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AnimatedContent(
             targetState = barTitle,
+            modifier = Modifier.weight(1f),
             transitionSpec = {
                 (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
                     (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
@@ -191,7 +192,10 @@ internal fun SharedScrollAwayTopBar(
                 text = title,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = WtmColors.TextPrimary
+                color = WtmColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -238,7 +242,10 @@ internal fun SharedScrollAwayTopBar(
                     text = statusText,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = statusColor
+                    color = statusColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -482,12 +489,14 @@ internal fun LiquidBottomNavigation(
                             Icon(
                                 imageVector = spec.icon,
                                 contentDescription = spec.tab.label,
-                                tint = if (isSelected) WtmColors.TechYellow else WtmColors.TextMuted,
+                                tint = if (isSelected) WtmColors.TechYellow else WtmColors.TextSecondary,
                                 modifier = Modifier.size(24.dp)
                             )
                             Text(
                                 text = spec.tab.label,
                                 maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
                                 style = TextStyle(
                                     fontSize = 11.sp,

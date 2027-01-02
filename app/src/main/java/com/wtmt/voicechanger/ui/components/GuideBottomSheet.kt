@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
@@ -94,7 +95,7 @@ fun QuickGuideBottomSheet(
             GuideStepSpec(
                 number = "3",
                 title = "导入手游语音包、PC 适配或自制工坊",
-                description = "在首页点击「导入」选择 ZIP / 文件夹 / .bank 文件；首页支持「1 个车组语音包 + 1 个音效包」双槽叠加生效。PC 端游语音包会自动识别并引导进入「PC 适配」，分拆音效包也会自动聚合移植到手游大 Bank；外语端游包可勾选「强制映射中文 (_zh)」。「自制工坊」还支持试听并替换单条音轨、调节音量。"
+                description = "在首页点击「导入」选择 ZIP / 文件夹 / .bank 文件；首页支持「1 个车组语音包 + 1 个音效包」双槽叠加生效。PC 端游语音包会自动识别并引导进入「PC 适配」，分拆音效包也会自动聚合移植到手游大 Bank；外语端游包可勾选「强制映射中文 (_zh)」。「自制工坊」还支持试听并替换单条音轨、调节音量。还没有语音包时，也可在「工坊 → 资源浏览」直连 WT Live 社区在线找资源。"
             ),
             GuideStepSpec(
                 number = "4",
@@ -115,7 +116,7 @@ fun QuickGuideBottomSheet(
         listOf(
             GuideFaqSpec(
                 question = "为什么替换成功了，进对局还是原版语音或没声音？",
-                answer = "请按以下 3 点依次排查：\n1. 替换时机：是否还没进主大厅、在开屏加载条时就提前点了替换？提前替换会被客户端开屏校验重新下载原版覆盖，请务必看到车库主大厅后再点悬浮窗。\n2. 游戏内成员组语言与声音：语音包覆盖了哪个语言槽位，就在游戏设置里将成员组国籍改为对应语言（例如覆盖德语 _de 改德语成员组、覆盖中文 _zh 改中文成员组），且声音选择「默认男声 1」（男声 1）。\n3. 语音音量偏小：可在首页语音包右侧「...」菜单中使用「音量增强」提高响度。"
+                answer = "请按以下 3 点依次排查：\n1. 替换时机：是否还没进主大厅、在开屏加载条时就提前点了替换？提前替换会被客户端开屏校验重新下载原版覆盖，请务必看到车库主大厅后再点悬浮窗。\n2. 游戏内成员组语言与声音：语音包覆盖了哪个语言槽位，就在游戏设置里将成员组国籍改为对应语言（例如覆盖德语 _de 改德语成员组、覆盖中文 _zh 改中文成员组），且声音选择「默认男声 1」（男声 1）。\n3. 语音音量偏小：可在首页语音包右侧「...」菜单中使用「音量增强 / 智能响度均衡」提高响度。"
             ),
             GuideFaqSpec(
                 question = "为什么不能启动游戏前直接替换？",
@@ -127,7 +128,15 @@ fun QuickGuideBottomSheet(
             ),
             GuideFaqSpec(
                 question = "如何把 PC 端游语音包转给手游用？",
-                answer = "确保「设置」中已就绪任意一种读写权限（用于读取手机原版 `.bank` 作为结构模板）。首页直接导入 PC 端游 ZIP，按提示进入「PC 适配」，确认顶部覆盖语言（常用「强制映射中文 (_zh)」）后点击生成即可免转码无损移植。"
+                answer = "确保「设置」中已就绪任意一种读写权限（用于读取手机原版 .bank 作为结构模板）。首页直接导入 PC 端游 ZIP，按提示进入「PC 适配」，确认顶部覆盖语言（常用「强制映射中文 (_zh)」）后点击生成即可免转码无损移植。"
+            ),
+            GuideFaqSpec(
+                question = "Shizuku / 无线 ADB 显示已连接，但提示无法访问目录或文件列表为空？",
+                answer = "请依次检查：是否已进入游戏下载完整音频资源；游戏是否装在分身/多开空间导致路径不一致；以及部分机型系统限制 UID 2000 访问 Android/data（可在「设置 → 游戏目录」核对路径或改用 Root）。"
+            ),
+            GuideFaqSpec(
+                question = "WT Live 资源浏览加载慢，或遇到 RAR / 7z 压缩包怎么办？",
+                answer = "可在搜索栏下方开启「无图模式」提速加载；RAR/7z 可在帖子详情页点「保存到下载目录」下载至 Download/WTMVoiceTool/，本地解压后再到首页导入。"
             ),
             GuideFaqSpec(
                 question = "内置无线 ADB 激活后可以关闭无线调试和 Wi-Fi 吗？",
@@ -256,6 +265,7 @@ fun QuickGuideBottomSheet(
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (idx == 2) WtmColors.SignalGreen else WtmColors.TextPrimary,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -366,10 +376,11 @@ fun QuickGuideBottomSheet(
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Text(
-                            text = "重新播放页面聚焦引导",
+                            text = "重播聚焦引导",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     ObsidianGradientButton(

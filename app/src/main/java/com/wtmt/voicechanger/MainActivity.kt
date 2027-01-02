@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -770,6 +771,34 @@ class MainActivity : ComponentActivity() {
                     enabled = config.disclaimerAccepted && !showReplayWelcome && !showConfigWizard && activeStepIdx == null,
                     onOpenUrl = { openExternalUrl(it) }
                 )
+
+                val pendingExternalPrompt by viewModel.pendingExternalImportPrompt.collectAsStateWithLifecycle()
+                if (config.disclaimerAccepted && !showReplayWelcome && !showConfigWizard && activeStepIdx == null) {
+                    pendingExternalPrompt?.let { prompt ->
+                        AlertDialog(
+                            onDismissRequest = { viewModel.dismissPendingExternalImport() },
+                            title = { Text("确认导入外部文件") },
+                            text = {
+                                val sizeLine = prompt.fileSizeBytes?.takeIf { it > 0L }?.let { bytes ->
+                                    "\n文件大小：${android.text.format.Formatter.formatFileSize(this@MainActivity, bytes)}"
+                                }.orEmpty()
+                                Text(
+                                    "文件名：${prompt.displayName}$sizeLine\n\n确认后将校验文件格式并导入至语音包仓库；如来源不明请点取消。"
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { viewModel.confirmPendingExternalImport() }) {
+                                    Text("确认导入")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { viewModel.dismissPendingExternalImport() }) {
+                                    Text("取消")
+                                }
+                            }
+                        )
+                    }
+                }
 
                 val showWizardOverlay = showReplayWelcome || showConfigWizard
                 var pendingReplaySpotlight by rememberSaveable { mutableStateOf(false) }

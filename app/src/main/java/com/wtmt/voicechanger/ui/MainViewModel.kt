@@ -77,12 +77,16 @@ import com.wtmt.voicechanger.util.AppLogger
 import com.wtmt.voicechanger.util.DiagnosticLogStats
 import com.wtmt.voicechanger.util.ExternalImportHelper
 import com.wtmt.voicechanger.util.OemPermissionGuide
+import com.wtmt.voicechanger.util.PendingExternalImportStore
 import com.wtmt.voicechanger.util.PermissionDiagnosticsFormatter
 import com.wtmt.voicechanger.util.PermissionDiagnosticsSnapshot
+import com.wtmt.voicechanger.util.PersistedExternalImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -239,11 +243,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _shareFileEvent = MutableSharedFlow<Pair<File, String>>(extraBufferCapacity = 4)
     val shareFileEvent: SharedFlow<Pair<File, String>> = _shareFileEvent.asSharedFlow()
 
+    data class ExternalImportPrompt(
+        val uri: Uri,
+        val displayName: String,
+        val fileSizeBytes: Long? = null,
+        val stagedFile: File? = null
+    )
+
     private data class PendingExternalImport(
         val originalUri: Uri,
         val stagedFile: File? = null,
-        val displayName: String? = null
+        val displayName: String? = null,
+        val fileSizeBytes: Long? = null
     )
+
+    private val _pendingExternalImportPrompt = MutableStateFlow<ExternalImportPrompt?>(null)
+    val pendingExternalImportPrompt: StateFlow<ExternalImportPrompt?> = _pendingExternalImportPrompt.asStateFlow()
+
+    private val externalImportGeneration = AtomicLong(0L)
 
     @Volatile
     private var pendingExternalImport: PendingExternalImport? = null
@@ -251,7 +268,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         WtLiveImageLoader.initDiskCache(app.cacheDir)
-        cleanupStalePendingExternalImports()
+        restoreAndCleanupPendingExternalImports()
         viewModelScope.launch {
             repository.reloadAll()
             refreshStorageAndGameDir()
@@ -384,16 +401,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrNull() ?: (ArchiveFormat.UNKNOWN to false)
         }
 
-    private fun cleanupStalePendingExternalImports() {
+    private fun restoreAndCleanupPendingExternalImports() {
         viewModelScope.launch(Dispatchers.IO) {
+            // Clean up legacy cacheDir pending_external_import directory
             runCatching {
-                val dir = File(app.cacheDir, "pending_external_import")
-                if (!dir.exists()) return@runCatching
-                val cutoff = System.currentTimeMillis() - 60L * 60L * 1000L
-                dir.listFiles()?.forEach { file ->
-                    if (file.isFile && file.lastModified() < cutoff) {
-                        file.delete()
+                val legacyDir = File(app.cacheDir, PendingExternalImportStore.DIR_NAME)
+                if (legacyDir.exists()) {
+                    legacyDir.listFiles()?.forEach { file ->
+                        if (file.isFile) runCatching { file.delete() }
                     }
+                    runCatching { legacyDir.delete() }
+                }
+            }
+            if (externalImportGeneration.get() != 0L) return@launch
+            val restored = PendingExternalImportStore.loadValid(app.filesDir) ?: return@launch
+            if (externalImportGeneration.get() != 0L) return@launch
+            val (entry, stagedFile) = restored
+            val resolvedName = entry.displayName?.takeIf { it.isNotBlank() } ?: stagedFile.name
+            val resolvedSize = entry.fileSizeBytes.takeIf { it > 0L } ?: stagedFile.length().takeIf { it > 0L }
+            val stagedUri = Uri.fromFile(stagedFile)
+            if (!configStore.current.disclaimerAccepted) {
+                if (pendingExternalImport == null) {
+                    pendingExternalImport = PendingExternalImport(
+                        originalUri = stagedUri,
+                        stagedFile = stagedFile,
+                        displayName = resolvedName,
+                        fileSizeBytes = resolvedSize
+                    )
+                }
+            } else {
+                if (_pendingExternalImportPrompt.value == null) {
+                    _pendingExternalImportPrompt.value = ExternalImportPrompt(
+                        uri = stagedUri,
+                        displayName = resolvedName,
+                        fileSizeBytes = resolvedSize,
+                        stagedFile = stagedFile
+                    )
                 }
             }
         }
@@ -406,66 +449,161 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("已拒绝不安全的外部文件来源")
             return
         }
+        externalImportGeneration.incrementAndGet()
         if (config.value.disclaimerAccepted) {
-            _selectedTab.value = AppTab.HOME
-            smartImportZip(uri)
+            viewModelScope.launch {
+                val (displayName, fileSizeBytes) = withContext(Dispatchers.IO) {
+                    val name = queryDisplayName(uri)?.takeIf { it.isNotBlank() }
+                        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                        ?: "未命名压缩包"
+                    name to queryFileSize(uri)
+                }
+                _pendingExternalImportPrompt.value = ExternalImportPrompt(
+                    uri = uri,
+                    displayName = displayName,
+                    fileSizeBytes = fileSizeBytes,
+                    stagedFile = null
+                )
+            }
             return
         }
         pendingExternalStageJob?.cancel()
-        pendingExternalImport?.stagedFile?.let { runCatching { it.delete() } }
+        val previousStagedFile = pendingExternalImport?.stagedFile
         val tokenItem = PendingExternalImport(originalUri = uri)
         pendingExternalImport = tokenItem
         pendingExternalStageJob = viewModelScope.launch(Dispatchers.IO) {
+            previousStagedFile?.let { runCatching { it.delete() } }
+            PendingExternalImportStore.clear(app.filesDir)
             val displayName = queryDisplayName(uri)
-            val stageDir = File(app.cacheDir, "pending_external_import").apply { mkdirs() }
-            val stagedFile = File(stageDir, "ext_${System.nanoTime()}.bin")
-            val copySuccess = runCatching {
-                app.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(stagedFile).use { output ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        var total = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            total += read
-                            if (total > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
-                                error("文件体积超过安全上限")
+            val knownSize = queryFileSize(uri)
+            if (knownSize != null && knownSize > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                if (pendingExternalImport === tokenItem) {
+                    pendingExternalImport = null
+                }
+                toast("文件体积超过安全上限")
+                return@launch
+            }
+            val stageDir = PendingExternalImportStore.getDir(app.filesDir).apply { mkdirs() }
+            val stagedFileName = "ext_${System.nanoTime()}.bin"
+            val stagedFile = File(stageDir, stagedFileName)
+            var copiedBytes = 0L
+            var sizeExceeded = false
+            val copySuccess = try {
+                val stream = app.contentResolver.openInputStream(uri)
+                if (stream == null) {
+                    false
+                } else {
+                    stream.use { input ->
+                        FileOutputStream(stagedFile).use { output ->
+                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                copiedBytes += read
+                                if (copiedBytes > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                    sizeExceeded = true
+                                    error("文件体积超过安全上限")
+                                }
+                                output.write(buffer, 0, read)
                             }
-                            output.write(buffer, 0, read)
                         }
                     }
-                } != null
-            }.getOrDefault(false)
+                    true
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                runCatching { stagedFile.delete() }
+                throw e
+            } catch (e: Throwable) {
+                if (e.message?.contains("安全上限") == true) {
+                    sizeExceeded = true
+                }
+                false
+            }
             if (copySuccess && stagedFile.exists() && stagedFile.length() > 0L) {
+                val finalSize = copiedBytes.takeIf { it > 0L } ?: stagedFile.length()
+                val persisted = PersistedExternalImport(
+                    stagedFileName = stagedFileName,
+                    displayName = displayName,
+                    fileSizeBytes = finalSize,
+                    createdAtMs = System.currentTimeMillis()
+                )
                 if (pendingExternalImport === tokenItem) {
+                    PendingExternalImportStore.saveManifest(app.filesDir, persisted)
                     pendingExternalImport = tokenItem.copy(
                         stagedFile = stagedFile,
-                        displayName = displayName
+                        displayName = displayName,
+                        fileSizeBytes = finalSize
                     )
                 } else {
-                    stagedFile.delete()
+                    runCatching { stagedFile.delete() }
                 }
             } else {
-                stagedFile.delete()
+                runCatching { stagedFile.delete() }
+                if (pendingExternalImport === tokenItem) {
+                    pendingExternalImport = null
+                    toast(if (sizeExceeded) "文件体积超过安全上限" else "读取外部文件失败")
+                }
             }
         }
     }
 
     fun consumePendingExternalImportIfReady() {
-        if (!config.value.disclaimerAccepted || pendingExternalImport == null) return
+        if (!config.value.disclaimerAccepted) return
         viewModelScope.launch {
             if (pendingExternalStageJob?.isActive == true) {
                 runCatching { pendingExternalStageJob?.join() }
             }
-            val pending = pendingExternalImport ?: return@launch
-            pendingExternalImport = null
-            _selectedTab.value = AppTab.HOME
-            val staged = pending.stagedFile
-            if (staged != null && staged.exists() && staged.length() > 0L) {
-                smartImportZip(Uri.fromFile(staged), overrideDisplayName = pending.displayName)
-            } else {
-                smartImportZip(pending.originalUri)
+            val pending = pendingExternalImport ?: run {
+                val restored = withContext(Dispatchers.IO) {
+                    PendingExternalImportStore.loadValid(app.filesDir)
+                } ?: return@launch
+                val (entry, stagedFile) = restored
+                PendingExternalImport(
+                    originalUri = Uri.fromFile(stagedFile),
+                    stagedFile = stagedFile,
+                    displayName = entry.displayName,
+                    fileSizeBytes = entry.fileSizeBytes.takeIf { it > 0L } ?: stagedFile.length().takeIf { it > 0L }
+                )
             }
+            pendingExternalImport = null
+            val staged = pending.stagedFile
+            val targetUri = if (staged != null && staged.exists() && staged.length() > 0L) {
+                Uri.fromFile(staged)
+            } else {
+                pending.originalUri
+            }
+            val resolvedName = pending.displayName?.takeIf { it.isNotBlank() }
+                ?: staged?.name
+                ?: targetUri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                ?: "未命名压缩包"
+            val resolvedSize = pending.fileSizeBytes?.takeIf { it > 0L }
+                ?: staged?.length()?.takeIf { it > 0L }
+            _pendingExternalImportPrompt.value = ExternalImportPrompt(
+                uri = targetUri,
+                displayName = resolvedName,
+                fileSizeBytes = resolvedSize,
+                stagedFile = staged
+            )
+        }
+    }
+
+    fun confirmPendingExternalImport() {
+        val prompt = _pendingExternalImportPrompt.value ?: return
+        _pendingExternalImportPrompt.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            PendingExternalImportStore.clearManifestOnly(app.filesDir)
+        }
+        _selectedTab.value = AppTab.HOME
+        smartImportZip(prompt.uri, overrideDisplayName = prompt.displayName)
+    }
+
+    fun dismissPendingExternalImport() {
+        val prompt = _pendingExternalImportPrompt.value ?: return
+        _pendingExternalImportPrompt.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            prompt.stagedFile?.let { runCatching { it.delete() } }
+            PendingExternalImportStore.clear(app.filesDir)
         }
     }
 
@@ -2907,6 +3045,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return runCatching {
             app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun queryFileSize(uri: Uri): Long? {
+        return runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it > 0L } else null
             }
         }.getOrNull()
     }

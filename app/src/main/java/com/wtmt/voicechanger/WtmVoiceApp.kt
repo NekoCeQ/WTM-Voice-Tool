@@ -3,6 +3,7 @@ package com.wtmt.voicechanger
 import android.app.Application
 import com.topjohnwu.superuser.Shell
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
+import com.wtmt.voicechanger.adb.AdbNetworkGuard
 import com.wtmt.voicechanger.data.ConfigStore
 import com.wtmt.voicechanger.data.VoicePackRepository
 import com.wtmt.voicechanger.storage.StorageManager
@@ -23,6 +24,7 @@ class WtmVoiceApp : Application() {
         super.onCreate()
         configStore = ConfigStore(this)
         AppLogger.init(this, configStore.current.enableDiagnosticLogging)
+        AdbNetworkGuard.init(this)
         storageManager = StorageManager(this, configStore)
         voicePackRepository = VoicePackRepository(this, configStore, storageManager)
         pcVoicePackAdapter = PcVoicePackAdapter(this, storageManager, configStore, voicePackRepository)

@@ -102,7 +102,8 @@ class AdbPairingService : Service() {
                         showManualAction = true
                     )
                 } else {
-                    lastWifiNetworkHandle = connectivityManager?.activeNetwork?.networkHandle
+                    lastWifiNetworkHandle = AdbNetworkGuard.firstConnectedWifiHandle()
+                        ?: connectivityManager?.activeNetwork?.networkHandle
                     promoteForeground("正在搜索无线调试配对端口", "请在系统「无线调试」中点击「使用配对码配对设备」", canInput = false)
                     startMdnsDiscovery()
                 }
@@ -455,9 +456,11 @@ class AdbPairingService : Service() {
         connectivityManager = cm
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                AdbNetworkGuard.markWifiAvailable(network.networkHandle)
                 scope.launch(Dispatchers.Main) {
                     scheduleNetworkDiscoveryRestart(network.networkHandle, forceOnLinkChange = false)
                 }
@@ -470,9 +473,10 @@ class AdbPairingService : Service() {
             }
 
             override fun onLost(network: Network) {
+                AdbNetworkGuard.markWifiLost(network.networkHandle)
                 scope.launch(Dispatchers.Main) {
                     if (!isSearchSessionActive) return@launch
-                    if (!AdbNetworkGuard.isWifiConnected(this@AdbPairingService)) {
+                    if (!AdbNetworkGuard.isWifiConnected(this@AdbPairingService, excludingNetworkHandle = network.networkHandle)) {
                         lastWifiNetworkHandle = null
                         stopMdnsDiscovery()
                         discoveredHost = null

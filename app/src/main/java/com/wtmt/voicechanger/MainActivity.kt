@@ -143,6 +143,9 @@ import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.SpotlightGuideOverlay
 import com.wtmt.voicechanger.ui.components.SpotlightRegistry
+import com.wtmt.voicechanger.util.OpenDocumentInDownloads
+import com.wtmt.voicechanger.util.OpenDocumentTreeInDownloads
+import com.wtmt.voicechanger.util.OpenMultipleDocumentsInDownloads
 import com.wtmt.voicechanger.ui.components.SpotlightTarget
 import com.wtmt.voicechanger.ui.components.StatusPill
 import com.wtmt.voicechanger.ui.components.WelcomeOnboardingScreen
@@ -219,33 +222,33 @@ class MainActivity : ComponentActivity() {
     }
 
     // File pickers
-    private val importZipLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    private val importZipLauncher = registerForActivityResult(OpenDocumentInDownloads()) { uri ->
         uri?.let { viewModel.smartImportZip(it) }
     }
 
-    private val importBanksLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    private val importBanksLauncher = registerForActivityResult(OpenMultipleDocumentsInDownloads()) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.importBankFiles(uris, "导入 Bank 语音包")
         }
     }
 
-    private val importFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    private val importFolderLauncher = registerForActivityResult(OpenDocumentTreeInDownloads()) { uri ->
         uri?.let { viewModel.importFolderPack(it) }
     }
 
-    private val pcZipLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    private val pcZipLauncher = registerForActivityResult(OpenDocumentInDownloads()) { uri ->
         uri?.let { viewModel.inspectPcZip(it) }
     }
 
-    private val pcFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    private val pcFolderLauncher = registerForActivityResult(OpenDocumentTreeInDownloads()) { uri ->
         uri?.let { viewModel.inspectPcFolder(it) }
     }
 
-    private val studioLocalBankLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    private val studioLocalBankLauncher = registerForActivityResult(OpenDocumentInDownloads()) { uri ->
         uri?.let { viewModel.openLocalBankUriInStudio(it) }
     }
 
-    private val studioSlotAudioLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    private val studioSlotAudioLauncher = registerForActivityResult(OpenDocumentInDownloads()) { uri ->
         val slot = pendingStudioSlotIndex
         pendingStudioSlotIndex = -1
         if (uri != null && slot >= 0) {
@@ -253,7 +256,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val studioBatchFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    private val studioBatchFolderLauncher = registerForActivityResult(OpenDocumentTreeInDownloads()) { uri ->
         uri?.let { viewModel.batchReplaceStudioFromFolder(it) }
     }
 

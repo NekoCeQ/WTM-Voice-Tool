@@ -13,6 +13,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.Charset
 import java.util.concurrent.CancellationException
 import java.util.zip.CRC32
 import java.util.zip.Deflater
@@ -60,19 +61,23 @@ class SafeZipExtractorTest {
         target: File,
         entries: List<Triple<String, ByteArray, Boolean>>,
         useZip64Eocd: Boolean = false,
-        deflatedEntryNames: Set<String> = emptySet()
+        deflatedEntryNames: Set<String> = emptySet(),
+        entryCharsets: Map<String, Charset> = emptyMap(),
+        omitUtf8FlagNames: Set<String> = emptySet()
     ): File {
         val out = ByteArrayOutputStream()
         val cd = ByteArrayOutputStream()
         val offsets = mutableListOf<Int>()
 
         for ((name, payload, encrypted) in entries) {
-            val nameBytes = name.toByteArray(Charsets.UTF_8)
+            val charset = entryCharsets[name] ?: Charsets.UTF_8
+            val nameBytes = name.toByteArray(charset)
             val crc = CRC32().apply { update(payload) }.value
             val useDeflate = name in deflatedEntryNames && !encrypted
             val method = if (useDeflate) 8 else 0
             val storedBytes = if (useDeflate) rawDeflate(payload) else payload
-            val flags = 0x0800 or (if (encrypted) 0x0001 else 0)
+            val utf8Flag = if (name in omitUtf8FlagNames) 0 else 0x0800
+            val flags = utf8Flag or (if (encrypted) 0x0001 else 0)
             offsets.add(out.size())
 
             // Local file header
@@ -251,5 +256,79 @@ class SafeZipExtractorTest {
             )
         }.exceptionOrNull()
         assertTrue("Expected CancellationException, got $err", err is CancellationException)
+    }
+
+    @Test
+    fun `decodes Windows GBK Chinese entry name without UTF-8 flag`() {
+        val entryPath = "中文语音包/陆战车组/voice_zh.assets.bank"
+        val gbk = Charset.forName("GBK")
+        val zipFile = buildSyntheticZip(
+            target = tempFolder.newFile("gbk_chinese_name.zip"),
+            entries = listOf(Triple(entryPath, "RIFFGBK".toByteArray(), false)),
+            entryCharsets = mapOf(entryPath to gbk),
+            omitUtf8FlagNames = setOf(entryPath)
+        )
+        assertTrue(SafeZipExtractor.needsEntryLevelNameDecoding(zipFile))
+        val stage = tempFolder.newFolder("stage_gbk")
+        val res = SafeZipExtractor.extractFromFile(
+            zipFile = zipFile,
+            stagingDir = stage,
+            entryFilter = { it.endsWith(".bank") }
+        )
+        assertEquals(1, res.extracted.size)
+        val extractedName = res.extracted[0].first
+        assertEquals(entryPath, extractedName)
+        assertFalse(extractedName.contains('\uFFFD'))
+        assertEquals("RIFFGBK", res.extracted[0].second.readText())
+    }
+
+    @Test
+    fun `prefers strict UTF-8 when UTF-8 flag is omitted but bytes are valid UTF-8`() {
+        val entryPath = "自定义语音/空战/voice_zh.assets.bank"
+        val zipFile = buildSyntheticZip(
+            target = tempFolder.newFile("utf8_without_flag.zip"),
+            entries = listOf(Triple(entryPath, "RIFFUTF8".toByteArray(), false)),
+            omitUtf8FlagNames = setOf(entryPath)
+        )
+        assertFalse(SafeZipExtractor.needsEntryLevelNameDecoding(zipFile))
+        val stage = tempFolder.newFolder("stage_utf8_no_flag")
+        val res = SafeZipExtractor.extractFromFile(
+            zipFile = zipFile,
+            stagingDir = stage,
+            entryFilter = { it.endsWith(".bank") }
+        )
+        assertEquals(1, res.extracted.size)
+        val extractedName = res.extracted[0].first
+        assertEquals(entryPath, extractedName)
+        assertFalse(extractedName.contains('\uFFFD'))
+        assertEquals("RIFFUTF8", res.extracted[0].second.readText())
+    }
+
+    @Test
+    fun `extracts mixed archive containing UTF-8 flagged and GBK unflagged Chinese entries`() {
+        val utf8Path = "新版语音/海战/voice_en.assets.bank"
+        val gbkPath = "旧版语音/陆战/voice_zh.assets.bank"
+        val gbk = Charset.forName("GBK")
+        val zipFile = buildSyntheticZip(
+            target = tempFolder.newFile("mixed_utf8_gbk.zip"),
+            entries = listOf(
+                Triple(utf8Path, "RIFF1".toByteArray(), false),
+                Triple(gbkPath, "RIFF2".toByteArray(), false)
+            ),
+            entryCharsets = mapOf(gbkPath to gbk),
+            omitUtf8FlagNames = setOf(gbkPath)
+        )
+        assertTrue(SafeZipExtractor.needsEntryLevelNameDecoding(zipFile))
+        val stage = tempFolder.newFolder("stage_mixed_charset")
+        val res = SafeZipExtractor.extractFromFile(
+            zipFile = zipFile,
+            stagingDir = stage,
+            entryFilter = { it.endsWith(".bank") }
+        )
+        assertEquals(2, res.extracted.size)
+        val byName = res.extracted.toMap()
+        assertEquals("RIFF1", byName[utf8Path]?.readText())
+        assertEquals("RIFF2", byName[gbkPath]?.readText())
+        assertTrue(byName.keys.none { it.contains('\uFFFD') })
     }
 }

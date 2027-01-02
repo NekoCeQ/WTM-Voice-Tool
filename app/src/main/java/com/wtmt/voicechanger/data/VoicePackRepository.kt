@@ -754,16 +754,20 @@ class VoicePackRepository(
         referencePreloadedBankSizes: Map<String, Long> = emptyMap()
     ): PcPackHint = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(uri) ?: "voice_pack.zip"
-        fun scanWithCharset(charset: java.nio.charset.Charset): PcPackHint {
+        fun scanWithCharset(charset: java.nio.charset.Charset): Pair<PcPackHint, Boolean> {
             val acc = PcSignatureAccumulator(displayName, referencePreloadedBankSizes)
+            var sawReplacementChar = false
             val ins = context.contentResolver.openInputStream(uri)
-                ?: return PcPackHint(displayName, isLikelyPcPack = false, reason = "")
+                ?: return PcPackHint(displayName, isLikelyPcPack = false, reason = "") to false
             ins.use { raw ->
                 ZipInputStream(BufferedInputStream(raw), charset).use { zis ->
                     val prefixBuf = ByteArray(256 * 1024)
                     val discardBuf = ByteArray(64 * 1024)
                     while (true) {
                         val entry = zis.nextEntry ?: break
+                        if (entry.name.contains('\uFFFD')) {
+                            sawReplacementChar = true
+                        }
                         val norm = entry.name.replace('\\', '/').lowercase()
                         val fileName = norm.substringAfterLast('/')
                         var headerSlice: ByteArray? = null
@@ -792,13 +796,19 @@ class VoicePackRepository(
                     }
                 }
             }
-            return acc.buildHint()
+            return acc.buildHint() to sawReplacementChar
         }
 
         try {
-            scanWithCharset(Charsets.UTF_8)
+            val (utf8Hint, sawReplacementChar) = scanWithCharset(Charsets.UTF_8)
+            if (sawReplacementChar) {
+                runCatching { scanWithCharset(java.nio.charset.Charset.forName("GBK")).first }
+                    .getOrDefault(utf8Hint)
+            } else {
+                utf8Hint
+            }
         } catch (_: IllegalArgumentException) {
-            runCatching { scanWithCharset(java.nio.charset.Charset.forName("GBK")) }
+            runCatching { scanWithCharset(java.nio.charset.Charset.forName("GBK")).first }
                 .getOrDefault(PcPackHint(displayName, isLikelyPcPack = false, reason = ""))
         } catch (_: Throwable) {
             PcPackHint(displayName, isLikelyPcPack = false, reason = "")

@@ -8,7 +8,10 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.util.concurrent.CancellationException
 import java.util.zip.CRC32
 import java.util.zip.Inflater
@@ -68,8 +71,9 @@ object SafeZipExtractor {
 
         // Detect encrypted entries once (including ZIP64 EOCD) and only block entries actually selected by entryFilter
         val encryptedEntryNames = findEncryptedEntryNames(zipFile)
-        if (encryptedEntryNames.isNotEmpty()) {
-            // OpenJDK 11+ / Android 11+ ZipFile rejects the entire archive during initCEN() if any entry has bit 0 set
+        if (encryptedEntryNames.isNotEmpty() || needsEntryLevelNameDecoding(zipFile)) {
+            // OpenJDK 11+ / Android 11+ ZipFile rejects the entire archive during initCEN() if any entry has bit 0 set,
+            // and ZipFile(file, UTF_8) silently replaces non-UTF-8 (e.g. GBK) bytes with U+FFFD without throwing.
             return extractViaCentralDirectory(zipFile, stagingDir, entryFilter, isCancelled)
         }
 
@@ -501,14 +505,67 @@ object SafeZipExtractor {
         return cd
     }
 
-    private fun decodeEntryName(cd: ByteArray, offset: Int, length: Int, flags: Int): String {
-        val charset = if ((flags and 0x0800) != 0) Charsets.UTF_8 else Charset.forName("GBK")
-        return runCatching {
-            String(cd, offset, length, charset)
-        }.getOrElse {
-            String(cd, offset, length, Charsets.UTF_8)
+    internal fun decodeEntryNameBytes(rawBytes: ByteArray, generalPurposeFlags: Int): String {
+        if ((generalPurposeFlags and 0x0800) != 0) {
+            return String(rawBytes, Charsets.UTF_8)
+        }
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(rawBytes))
+                .toString()
+        } catch (_: CharacterCodingException) {
+            runCatching {
+                String(rawBytes, Charset.forName("GBK"))
+            }.getOrElse {
+                String(rawBytes, Charsets.UTF_8)
+            }
         }
     }
+
+    internal fun needsEntryLevelNameDecoding(file: File): Boolean {
+        return runCatching {
+            val len = file.length()
+            if (len < 22L) return false
+            RandomAccessFile(file, "r").use { raf ->
+                val cd = readCentralDirectory(raf, len) ?: return false
+                var p = 0
+                while (p + 46 <= cd.size) {
+                    if (cd[p] != 0x50.toByte() || cd[p + 1] != 0x4B.toByte() ||
+                        cd[p + 2] != 0x01.toByte() || cd[p + 3] != 0x02.toByte()
+                    ) {
+                        break
+                    }
+                    val flags = u16(cd, p + 8)
+                    val nameLen = u16(cd, p + 28)
+                    val extraLen = u16(cd, p + 30)
+                    val commentLen = u16(cd, p + 32)
+                    val nameEnd = p + 46 + nameLen
+                    val nextP = nameEnd + extraLen + commentLen
+                    if (nameEnd > cd.size || nextP > cd.size) break
+                    if ((flags and 0x0800) == 0 && nameLen > 0) {
+                        val rawBytes = cd.copyOfRange(p + 46, nameEnd)
+                        val invalidUtf8 = try {
+                            Charsets.UTF_8.newDecoder()
+                                .onMalformedInput(CodingErrorAction.REPORT)
+                                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                                .decode(ByteBuffer.wrap(rawBytes))
+                            false
+                        } catch (_: CharacterCodingException) {
+                            true
+                        }
+                        if (invalidUtf8) return true
+                    }
+                    p = nextP
+                }
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun decodeEntryName(cd: ByteArray, offset: Int, length: Int, flags: Int): String =
+        decodeEntryNameBytes(cd.copyOfRange(offset, offset + length), flags)
 
     private fun u16(b: ByteArray, off: Int): Int =
         (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)

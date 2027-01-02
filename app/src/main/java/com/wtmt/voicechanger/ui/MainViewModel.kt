@@ -75,6 +75,7 @@ import com.wtmt.voicechanger.update.UpdateCheckOutcome
 import com.wtmt.voicechanger.update.UpdateChecker
 import com.wtmt.voicechanger.util.AppLogger
 import com.wtmt.voicechanger.util.DiagnosticLogStats
+import com.wtmt.voicechanger.util.ExternalImportHelper
 import com.wtmt.voicechanger.util.OemPermissionGuide
 import com.wtmt.voicechanger.util.PermissionDiagnosticsFormatter
 import com.wtmt.voicechanger.util.PermissionDiagnosticsSnapshot
@@ -238,8 +239,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _shareFileEvent = MutableSharedFlow<Pair<File, String>>(extraBufferCapacity = 4)
     val shareFileEvent: SharedFlow<Pair<File, String>> = _shareFileEvent.asSharedFlow()
 
+    private data class PendingExternalImport(
+        val originalUri: Uri,
+        val stagedFile: File? = null,
+        val displayName: String? = null
+    )
+
+    @Volatile
+    private var pendingExternalImport: PendingExternalImport? = null
+    private var pendingExternalStageJob: Job? = null
+
     init {
         WtLiveImageLoader.initDiskCache(app.cacheDir)
+        cleanupStalePendingExternalImports()
         viewModelScope.launch {
             repository.reloadAll()
             refreshStorageAndGameDir()
@@ -372,10 +384,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrNull() ?: (ArchiveFormat.UNKNOWN to false)
         }
 
-    fun smartImportZip(uri: Uri) {
+    private fun cleanupStalePendingExternalImports() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dir = File(app.cacheDir, "pending_external_import")
+                if (!dir.exists()) return@runCatching
+                val cutoff = System.currentTimeMillis() - 60L * 60L * 1000L
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.lastModified() < cutoff) {
+                        file.delete()
+                    }
+                }
+            }
+        }
+    }
+
+    fun hasPendingExternalImport(): Boolean = pendingExternalImport != null
+
+    fun handleExternalImportUri(uri: Uri) {
+        if (!ExternalImportHelper.validateExternalImportUri(app, uri)) {
+            toast("已拒绝不安全的外部文件来源")
+            return
+        }
+        if (config.value.disclaimerAccepted) {
+            _selectedTab.value = AppTab.HOME
+            smartImportZip(uri)
+            return
+        }
+        pendingExternalStageJob?.cancel()
+        pendingExternalImport?.stagedFile?.let { runCatching { it.delete() } }
+        val tokenItem = PendingExternalImport(originalUri = uri)
+        pendingExternalImport = tokenItem
+        pendingExternalStageJob = viewModelScope.launch(Dispatchers.IO) {
+            val displayName = queryDisplayName(uri)
+            val stageDir = File(app.cacheDir, "pending_external_import").apply { mkdirs() }
+            val stagedFile = File(stageDir, "ext_${System.nanoTime()}.bin")
+            val copySuccess = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(stagedFile).use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                error("文件体积超过安全上限")
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                } != null
+            }.getOrDefault(false)
+            if (copySuccess && stagedFile.exists() && stagedFile.length() > 0L) {
+                if (pendingExternalImport === tokenItem) {
+                    pendingExternalImport = tokenItem.copy(
+                        stagedFile = stagedFile,
+                        displayName = displayName
+                    )
+                } else {
+                    stagedFile.delete()
+                }
+            } else {
+                stagedFile.delete()
+            }
+        }
+    }
+
+    fun consumePendingExternalImportIfReady() {
+        if (!config.value.disclaimerAccepted || pendingExternalImport == null) return
+        viewModelScope.launch {
+            if (pendingExternalStageJob?.isActive == true) {
+                runCatching { pendingExternalStageJob?.join() }
+            }
+            val pending = pendingExternalImport ?: return@launch
+            pendingExternalImport = null
+            _selectedTab.value = AppTab.HOME
+            val staged = pending.stagedFile
+            if (staged != null && staged.exists() && staged.length() > 0L) {
+                smartImportZip(Uri.fromFile(staged), overrideDisplayName = pending.displayName)
+            } else {
+                smartImportZip(pending.originalUri)
+            }
+        }
+    }
+
+    fun smartImportZip(uri: Uri, overrideDisplayName: String? = null) {
         viewModelScope.launch {
             val (displayName, headerResult) = withContext(Dispatchers.IO) {
-                queryDisplayName(uri).orEmpty() to inspectUriFileHeader(uri)
+                val resolvedName = overrideDisplayName?.takeIf { it.isNotBlank() }
+                    ?: queryDisplayName(uri).orEmpty()
+                resolvedName to inspectUriFileHeader(uri)
             }
             val (format, isFmodAudio) = headerResult
             if (format == ArchiveFormat.UNKNOWN) {
@@ -391,10 +490,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 setBusyTask(token, BusyTask("检测压缩包结构", "正在识别语音包格式..."))
                 val hint = repository.detectPcPackSignature(uri, currentPreloadedReferenceSizes())
                 if (hint.isLikelyPcPack) {
-                    _pendingSmartZip.value = SmartZipPrompt(uri = uri, hint = hint)
+                    _pendingSmartZip.value = SmartZipPrompt(
+                        uri = uri,
+                        overrideDisplayName = overrideDisplayName ?: displayName.takeIf { it.isNotBlank() },
+                        hint = hint
+                    )
                 } else {
                     // Detection and import share the same exclusive token to avoid re-entering the lock.
-                    performImportZipPack(uri, token)
+                    performImportZipPack(uri, token, overrideDisplayName = overrideDisplayName)
                 }
             }
         }
@@ -418,7 +521,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val folderUri = prompt.folderUri
         val bankUris = prompt.bankUris
         when {
-            prompt.uri != null -> importZipPack(prompt.uri)
+            prompt.uri != null -> importZipPack(prompt.uri, overrideDisplayName = prompt.overrideDisplayName)
             folderUri != null -> runExclusiveTask { token ->
                 performImportFolderPack(folderUri, token)
             }
@@ -945,6 +1048,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun acceptDisclaimer() {
         configStore.update { it.copy(disclaimerAccepted = true) }
+        consumePendingExternalImportIfReady()
     }
 
     fun applyOnboardingQuizResult(
@@ -968,6 +1072,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         storageManager.selectExplicitMode(targetMode)
         refreshStorageAndGameDir()
+        if (markDisclaimerAccepted) {
+            consumePendingExternalImportIfReady()
+        }
     }
 
     fun dismissIntegrityBannerPermanently() {
@@ -1170,15 +1277,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== Voice Packs ====================
 
-    fun importZipPack(uri: Uri) {
+    fun importZipPack(uri: Uri, overrideDisplayName: String? = null) {
         runExclusiveTask { token ->
-            performImportZipPack(uri, token)
+            performImportZipPack(uri, token, overrideDisplayName = overrideDisplayName)
         }
     }
 
-    private suspend fun performImportZipPack(uri: Uri, token: ExclusiveTaskToken) {
+    private suspend fun performImportZipPack(
+        uri: Uri,
+        token: ExclusiveTaskToken,
+        overrideDisplayName: String? = null
+    ) {
         setBusyTask(token, BusyTask("导入语音包", "正在解析压缩包...", 0f))
-        val res = repository.importFromZipUri(uri) { p, msg ->
+        val customName = overrideDisplayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+        val res = repository.importFromZipUri(uri, customName = customName) { p, msg ->
             setBusyTask(token, BusyTask("导入语音包", msg, p))
         }
         res.onSuccess { pack ->

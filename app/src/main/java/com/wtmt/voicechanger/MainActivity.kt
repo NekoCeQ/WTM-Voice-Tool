@@ -144,6 +144,7 @@ import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.SpotlightGuideOverlay
 import com.wtmt.voicechanger.ui.components.SpotlightRegistry
 import com.wtmt.voicechanger.util.ARCHIVE_PICKER_MIME_TYPES
+import com.wtmt.voicechanger.util.ExternalImportHelper
 import com.wtmt.voicechanger.util.OpenDocumentInDownloads
 import com.wtmt.voicechanger.util.OpenDocumentTreeInDownloads
 import com.wtmt.voicechanger.util.OpenMultipleDocumentsInDownloads
@@ -344,8 +345,9 @@ class MainActivity : ComponentActivity() {
                                     viewModel.applyOnboardingQuizResult(quizResult, markDisclaimerAccepted = true)
                                 },
                                 onApplyAndEnter = { quizResult ->
+                                    val hasPendingImport = viewModel.hasPendingExternalImport()
                                     viewModel.applyOnboardingQuizResult(quizResult, markDisclaimerAccepted = true)
-                                    if (coldStartStorageOverview.isReady) {
+                                    if (!hasPendingImport && coldStartStorageOverview.isReady) {
                                         when (quizResult.packIntent) {
                                             OnboardingPackIntent.PC_PACK -> {
                                                 viewModel.selectWorkshopSubTab(WorkshopSubTab.PC_ADAPTER)
@@ -904,6 +906,10 @@ class MainActivity : ComponentActivity() {
             val tabIndex = intent.getIntExtra(com.wtmt.voicechanger.adb.AdbPairingService.EXTRA_MANUAL_ADB_TAB, 0)
             viewModel.selectTab(AppTab.SETTINGS)
             viewModel.openManualAdbSheet(modeIndex = tabIndex)
+        }
+        ExternalImportHelper.extractImportUriFromIntent(intent)?.let { importUri ->
+            ExternalImportHelper.consumeImportIntentExtras(intent)
+            viewModel.handleExternalImportUri(importUri)
         }
     }
 

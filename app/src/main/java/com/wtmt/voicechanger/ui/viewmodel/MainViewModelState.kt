@@ -125,6 +125,7 @@ data class SmartZipPrompt(
     val folderUri: Uri? = null,
     val bankUris: List<Uri> = emptyList(),
     val packName: String = "",
+    val overrideDisplayName: String? = null,
     val hint: PcPackHint
 )
 

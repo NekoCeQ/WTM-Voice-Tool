@@ -77,6 +77,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
@@ -558,6 +560,36 @@ internal fun ManualWirelessAdbSheet(
     var pairingPortText by remember { mutableStateOf("") }
     var pairingCodeText by remember { mutableStateOf("") }
     var connectPortText by remember { mutableStateOf("") }
+    val pairingPortFocusRequester = remember { FocusRequester() }
+    val connectPortFocusRequester = remember { FocusRequester() }
+    var focusPortTick by remember { mutableStateOf(0) }
+
+    LaunchedEffect(modeIndex, focusPortTick) {
+        if (focusPortTick > 0) {
+            runCatching {
+                if (modeIndex == 0) {
+                    pairingPortFocusRequester.requestFocus()
+                } else {
+                    connectPortFocusRequester.requestFocus()
+                }
+            }
+        }
+    }
+
+    val handleRecoveryAction: (AdbRecoveryAction) -> Unit = { action ->
+        when (action) {
+            AdbRecoveryAction.OPEN_WIRELESS_DEBUG -> onOpenDeveloperOptions()
+            AdbRecoveryAction.RE_PAIR -> {
+                if (modeIndex != 0) onSelectMode(0)
+                focusPortTick++
+            }
+            AdbRecoveryAction.ENTER_PORT -> {
+                val targetTab = if (sheetState.errorCategory == AdbErrorCategory.PAIRING_CODE_INVALID) 0 else 1
+                if (modeIndex != targetTab) onSelectMode(targetTab)
+                focusPortTick++
+            }
+        }
+    }
 
     NonDraggableBottomSheetDialog(
         onDismissRequest = onDismiss,
@@ -605,13 +637,27 @@ internal fun ManualWirelessAdbSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = WtmColors.AlertCrimson
                             )
-                            if (sheetState.recoveryAction == AdbRecoveryAction.OPEN_WIRELESS_DEBUG) {
-                                TextButton(
-                                    onClick = onOpenDeveloperOptions,
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(28.dp)
-                                ) {
-                                    Text("打开无线调试", style = WtmTextStyles.CompactLabel, color = WtmColors.TechYellow)
+                            if (sheetState.primaryAction != null || sheetState.secondaryAction != null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    sheetState.primaryAction?.let { primary ->
+                                        OutlinedButton(
+                                            onClick = { handleRecoveryAction(primary) },
+                                            shape = ObsidianShapes.ButtonCompact,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text(primary.label, style = WtmTextStyles.CompactLabel, color = WtmColors.TechYellow)
+                                        }
+                                    }
+                                    sheetState.secondaryAction?.let { secondary ->
+                                        TextButton(
+                                            onClick = { handleRecoveryAction(secondary) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text(secondary.label, style = WtmTextStyles.CompactLabel, color = WtmColors.TextSecondary)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -657,7 +703,9 @@ internal fun ManualWirelessAdbSheet(
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
                         colors = wtmOutlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(pairingPortFocusRequester)
                     )
                     OutlinedTextField(
                         value = pairingCodeText,
@@ -694,7 +742,9 @@ internal fun ManualWirelessAdbSheet(
                         singleLine = true,
                         shape = ObsidianShapes.InputField,
                         colors = wtmOutlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(connectPortFocusRequester)
                     )
                 }
             }

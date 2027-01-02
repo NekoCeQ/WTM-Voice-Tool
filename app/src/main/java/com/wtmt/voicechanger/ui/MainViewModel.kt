@@ -108,7 +108,9 @@ data class ManualAdbSheetUiState(
     val modeIndex: Int = 0, // 0 = 手动配对, 1 = 指定端口激活
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
-    val recoveryAction: AdbRecoveryAction? = null
+    val errorCategory: AdbErrorCategory? = null,
+    val primaryAction: AdbRecoveryAction? = null,
+    val secondaryAction: AdbRecoveryAction? = null
 )
 
 data class PermissionFailureTrackerState(
@@ -924,13 +926,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             modeIndex = targetMode.coerceIn(0, 1),
             isSubmitting = false,
             errorMessage = hintMessage,
-            recoveryAction = null
+            errorCategory = null,
+            primaryAction = null,
+            secondaryAction = null
         )
     }
 
     fun setManualAdbSheetMode(modeIndex: Int) {
         _manualAdbSheetState.update {
-            it.copy(modeIndex = modeIndex.coerceIn(0, 1), errorMessage = null, recoveryAction = null)
+            it.copy(
+                modeIndex = modeIndex.coerceIn(0, 1),
+                errorMessage = null,
+                errorCategory = null,
+                primaryAction = null,
+                secondaryAction = null
+            )
         }
     }
 
@@ -947,7 +957,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runExclusiveTask { token ->
             try {
                 _manualAdbSheetState.update {
-                    it.copy(isSubmitting = true, errorMessage = null, recoveryAction = null)
+                    it.copy(
+                        isSubmitting = true,
+                        errorMessage = null,
+                        errorCategory = null,
+                        primaryAction = null,
+                        secondaryAction = null
+                    )
                 }
                 setBusyTask(token, BusyTask("无线调试配对", "正在与本机 adbd 建立 TLS 配对..."))
                 val pairRes = storageManager.pairWirelessAdb(host, pairingPort, pairingCode)
@@ -969,7 +985,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             visible = true,
                             isSubmitting = false,
                             errorMessage = mapped.userMessage,
-                            recoveryAction = mapped.primaryAction
+                            errorCategory = mapped.category,
+                            primaryAction = mapped.primaryAction,
+                            secondaryAction = mapped.secondaryAction
                         )
                     }
                     toast(mapped.userMessage)
@@ -997,7 +1015,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             modeIndex = 1,
                             isSubmitting = false,
                             errorMessage = "配对已成功，但自动激活未完成：${mapped.userMessage}",
-                            recoveryAction = mapped.primaryAction
+                            errorCategory = mapped.category,
+                            primaryAction = mapped.primaryAction,
+                            secondaryAction = mapped.secondaryAction
                         )
                     }
                     toast("配对成功，但自动激活未完成：${mapped.userMessage}")
@@ -1024,7 +1044,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 if (fromSheet) {
                     _manualAdbSheetState.update {
-                        it.copy(isSubmitting = true, errorMessage = null, recoveryAction = null)
+                        it.copy(
+                            isSubmitting = true,
+                            errorMessage = null,
+                            errorCategory = null,
+                            primaryAction = null,
+                            secondaryAction = null
+                        )
                     }
                 }
                 setBusyTask(token, BusyTask("激活无线 ADB 保活", "正在连接本机无线调试并启动独立守护进程..."))
@@ -1052,7 +1078,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 visible = true,
                                 isSubmitting = false,
                                 errorMessage = mapped.userMessage,
-                                recoveryAction = mapped.primaryAction
+                                errorCategory = mapped.category,
+                                primaryAction = mapped.primaryAction,
+                                secondaryAction = mapped.secondaryAction
                             )
                         }
                     } else if (manualPort == null &&
@@ -1064,7 +1092,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             modeIndex = 1,
                             isSubmitting = false,
                             errorMessage = mapped.userMessage,
-                            recoveryAction = AdbRecoveryAction.OPEN_WIRELESS_DEBUG
+                            errorCategory = mapped.category,
+                            primaryAction = mapped.primaryAction,
+                            secondaryAction = mapped.secondaryAction
                         )
                     }
                     toast(mapped.userMessage)

@@ -7,6 +7,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.wtmt.voicechanger.data.ConfigStore
 import com.wtmt.voicechanger.data.PackSourceType
 import com.wtmt.voicechanger.data.PreloadedBankGuard
+import com.wtmt.voicechanger.data.SafeArchiveExtractor
 import com.wtmt.voicechanger.data.SafeZipExtractor
 import com.wtmt.voicechanger.data.VoicePack
 import com.wtmt.voicechanger.data.VoicePackRepository
@@ -104,10 +105,11 @@ class PcVoicePackAdapter(
             val ctx = currentCoroutineContext()
 
             val extractRes = ins.use { rawIn ->
-                SafeZipExtractor.extractFromStream(
+                SafeArchiveExtractor.extractFromStream(
                     inputStream = rawIn,
                     stagingDir = stagingDir,
                     entryFilter = { norm -> norm.lowercase().endsWith(".bank") },
+                    sourceName = sourceName,
                     isCancelled = { !ctx.isActive }
                 )
             }
@@ -141,10 +143,11 @@ class PcVoicePackAdapter(
             }
             val sourceName = displayName.trim().ifEmpty { zipFile.name.ifEmpty { "WT_Live.zip" } }
             val ctx = currentCoroutineContext()
-            val extractRes = SafeZipExtractor.extractFromFile(
-                zipFile = zipFile,
+            val extractRes = SafeArchiveExtractor.extractFromFile(
+                archiveFile = zipFile,
                 stagingDir = stagingDir,
                 entryFilter = { norm -> norm.lowercase().endsWith(".bank") },
+                sourceName = sourceName,
                 isCancelled = { !ctx.isActive }
             )
             currentCoroutineContext().ensureActive()

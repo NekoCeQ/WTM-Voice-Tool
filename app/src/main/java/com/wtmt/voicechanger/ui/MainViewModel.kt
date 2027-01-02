@@ -357,7 +357,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun isUnsupportedArchiveName(name: String): Boolean {
         val low = name.lowercase()
-        return low.endsWith(".rar") || low.endsWith(".7z")
+        return low.endsWith(".7z")
     }
 
     fun smartImportZip(uri: Uri) {
@@ -370,7 +370,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 if (isUnsupportedArchiveName(displayName)) {
-                    toast("当前选择的是 RAR/7z 压缩包，暂不支持直接解压；请先用解压软件解压后改用「导入文件夹」")
+                    toast("当前选择的是 7z 压缩包，暂不支持直接解压；请先用解压软件解压后改用「导入文件夹」")
                     return@launch
                 }
             }
@@ -1446,7 +1446,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 if (isUnsupportedArchiveName(displayName)) {
-                    toast("暂不支持直接解析 RAR/7z 压缩包，请先用解压软件解压后改用「选择文件夹」")
+                    toast("暂不支持直接解析 7z 压缩包，请先用解压软件解压后改用「选择文件夹」")
                     return@launch
                 }
             }
@@ -1849,7 +1849,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val lowerName = item.fileName.lowercase()
         if (!saveOnly && isUnsupportedArchiveName(lowerName)) {
-            toast("该资源为 RAR/7z 格式，请点「保存到下载目录」高速下载后解压，再使用文件夹导入")
+            toast("该资源为 7z 格式，请点「保存到下载目录」高速下载后解压，再使用文件夹导入")
             return
         }
         val dlDir = File(app.cacheDir, "wtlive_downloads").apply { mkdirs() }

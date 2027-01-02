@@ -80,6 +80,7 @@ object SafeZipExtractor {
         val canonicalRoot = stagingDir.canonicalPath + File.separator
         val extracted = mutableListOf<Pair<String, File>>()
         var skipped = 0
+        var visitedEntries = 0
         var totalBytes = 0L
         val buf = ByteArray(64 * 1024)
 
@@ -89,6 +90,10 @@ object SafeZipExtractor {
                 val entries = zip.entries()
                 while (entries.hasMoreElements()) {
                     if (isCancelled()) throw CancellationException("已取消解压")
+                    visitedEntries++
+                    if (visitedEntries > PathSafetyGuard.MAX_VISITED_ENTRIES) {
+                        error("安全熔断：压缩包内条目总数超过 ${PathSafetyGuard.MAX_VISITED_ENTRIES} 个上限，已停止解压")
+                    }
                     val entry = entries.nextElement()
                     if (entry.isDirectory) continue
 
@@ -98,6 +103,11 @@ object SafeZipExtractor {
                     }
                     val normName = PathSafetyGuard.sanitizeRelativePath(rawName)
                         ?: error("ZIP 中存在非法路径穿越条目: $rawName")
+
+                    val depth = normName.count { it == '/' }
+                    if (depth > PathSafetyGuard.MAX_SCAN_DEPTH) {
+                        error("安全熔断：压缩包内目录层级超过 ${PathSafetyGuard.MAX_SCAN_DEPTH} 层上限: $normName")
+                    }
 
                     if (!entryFilter(normName)) {
                         skipped++
@@ -202,7 +212,7 @@ object SafeZipExtractor {
         // Standard ZIP signatures: PK\x03\x04 (local header), PK\x05\x06 (empty), PK\x07\x08 (spanned)
         val isPk = head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()
         if (!isPk) {
-            error("所选文件不是标准的 ZIP 压缩包或已损坏，请确认文件格式或先解压后改用「导入文件夹」")
+            error(ArchiveFormatDetector.NOT_ARCHIVE_ERROR_MESSAGE)
         }
     }
 
@@ -259,6 +269,7 @@ object SafeZipExtractor {
         val canonicalRoot = stagingDir.canonicalPath + File.separator
         val extracted = mutableListOf<Pair<String, File>>()
         var skipped = 0
+        var visitedEntries = 0
         var totalBytes = 0L
         val buf = ByteArray(64 * 1024)
         val locHeader = ByteArray(30)
@@ -275,6 +286,10 @@ object SafeZipExtractor {
                 var p = 0
                 while (p + 46 <= cd.size) {
                     if (isCancelled()) throw CancellationException("已取消解压")
+                    visitedEntries++
+                    if (visitedEntries > PathSafetyGuard.MAX_VISITED_ENTRIES) {
+                        error("安全熔断：压缩包内条目总数超过 ${PathSafetyGuard.MAX_VISITED_ENTRIES} 个上限，已停止解压")
+                    }
                     if (cd[p] != 0x50.toByte() || cd[p + 1] != 0x4B.toByte() ||
                         cd[p + 2] != 0x01.toByte() || cd[p + 3] != 0x02.toByte()
                     ) {
@@ -306,6 +321,11 @@ object SafeZipExtractor {
                     }
                     val normName = PathSafetyGuard.sanitizeRelativePath(rawName)
                         ?: error("ZIP 中存在非法路径穿越条目: $rawName")
+
+                    val depth = normName.count { it == '/' }
+                    if (depth > PathSafetyGuard.MAX_SCAN_DEPTH) {
+                        error("安全熔断：压缩包内目录层级超过 ${PathSafetyGuard.MAX_SCAN_DEPTH} 层上限: $normName")
+                    }
 
                     if (!entryFilter(normName)) {
                         skipped++

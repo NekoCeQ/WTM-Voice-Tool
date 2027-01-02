@@ -105,6 +105,7 @@ android {
             excludes += "/META-INF/BC*.SF"
             excludes += "/META-INF/BC*.DSA"
             excludes += "/META-INF/BC*.RSA"
+            merges += listOf("META-INF/LICENSE", "META-INF/NOTICE")
         }
     }
 }
@@ -145,6 +146,7 @@ dependencies {
     implementation(libs.conscrypt.android)
     implementation(libs.bcpkix)
     implementation(libs.okhttp)
+    implementation(libs.unrar5j)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

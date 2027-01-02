@@ -16,6 +16,8 @@ import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
 import com.wtmt.voicechanger.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -176,10 +178,11 @@ class VoicePackRepository(
                     ?: error("无法打开所选 ZIP 文件")
 
                 val extractRes = ins.use { rawIn ->
-                    SafeZipExtractor.extractFromStream(
+                    SafeArchiveExtractor.extractFromStream(
                         inputStream = rawIn,
                         stagingDir = stagingDir,
-                        entryFilter = { normName -> PathSafetyGuard.isVoicePackAudioFile(normName) }
+                        entryFilter = { normName -> PathSafetyGuard.isVoicePackAudioFile(normName) },
+                        sourceName = displayName
                     )
                 }
                 val extracted = extractRes.extracted
@@ -754,6 +757,57 @@ class VoicePackRepository(
         referencePreloadedBankSizes: Map<String, Long> = emptyMap()
     ): PcPackHint = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(uri) ?: "voice_pack.zip"
+        val format = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { ArchiveFormatDetector.detect(it) }
+                ?: ArchiveFormat.UNKNOWN
+        }.getOrDefault(ArchiveFormat.UNKNOWN)
+
+        if (format == ArchiveFormat.UNKNOWN) {
+            return@withContext PcPackHint(displayName, isLikelyPcPack = false, reason = "")
+        }
+
+        if (format == ArchiveFormat.RAR4 || format == ArchiveFormat.RAR5) {
+            val tempRar = File(context.cacheDir, ".tmp_sig_${System.nanoTime()}.rar")
+            return@withContext try {
+                val ins = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext PcPackHint(displayName, isLikelyPcPack = false, reason = "")
+                var written = 0L
+                val buf = ByteArray(64 * 1024)
+                ins.use { raw ->
+                    FileOutputStream(tempRar).use { fos ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val r = raw.read(buf)
+                            if (r <= 0) break
+                            written += r
+                            if (written > PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES) {
+                                return@withContext PcPackHint(displayName, isLikelyPcPack = false, reason = "")
+                            }
+                            fos.write(buf, 0, r)
+                        }
+                    }
+                }
+                val acc = PcSignatureAccumulator(displayName, referencePreloadedBankSizes)
+                SafeRarExtractor.inspectEntriesForSignature(
+                    rarFile = tempRar,
+                    shouldReadPrefix = { norm ->
+                        val fileName = norm.replace('\\', '/').lowercase().substringAfterLast('/')
+                        fileName.endsWith(".bank") && acc.shouldInspectHeader(fileName)
+                    },
+                    onEntry = { name, unpackedSize, prefix ->
+                        acc.recordEntry(name, unpackedSize, prefix)
+                    }
+                )
+                acc.buildHint()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                PcPackHint(displayName, isLikelyPcPack = false, reason = "")
+            } finally {
+                runCatching { tempRar.delete() }
+            }
+        }
+
         fun scanWithCharset(charset: java.nio.charset.Charset): Pair<PcPackHint, Boolean> {
             val acc = PcSignatureAccumulator(displayName, referencePreloadedBankSizes)
             var sawReplacementChar = false

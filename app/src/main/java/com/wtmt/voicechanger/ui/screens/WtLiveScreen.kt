@@ -259,7 +259,7 @@ fun WtLiveScreen(
                             color = WtmColors.TextPrimary
                         )
                         Text(
-                            text = "1. 部分网络环境访问 WT Live 可能较慢或需要代理。\n2. 仅支持直接解压适配 ZIP 包；如遇 RAR/7z 可在帖子详情页点「保存到下载目录」下载至 Download/WTMVoiceTool/ 后解压再导入。\n3. 适配生成的语音包仅供个人本地学习与测试。",
+                            text = "1. 部分网络环境访问 WT Live 可能较慢或需要代理。\n2. 支持直接解压适配 ZIP / RAR 包；仅 7z 需在帖子详情页点「保存到下载目录」下载至 Download/WTMVoiceTool/ 后解压再导入。\n3. 适配生成的语音包仅供个人本地学习与测试。",
                             style = MaterialTheme.typography.bodySmall,
                             color = WtmColors.TextSecondary
                         )

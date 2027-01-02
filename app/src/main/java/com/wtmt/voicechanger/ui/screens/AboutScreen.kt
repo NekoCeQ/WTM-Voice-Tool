@@ -110,7 +110,8 @@ private val OPEN_SOURCE_CREDITS = listOf(
     OpenSourceCredit("libadb-android", "内置无线 ADB TLS 配对与调试协议", "GPL-3.0"),
     OpenSourceCredit("vgmstream / python-fsb5", "FMOD FSB5 Vorbis 码本与容器结构参考", "MIT / ISC"),
     OpenSourceCredit("stb_vorbis", "原生 C 高速 Ogg Vorbis 音频解码引擎", "Public Domain / MIT"),
-    OpenSourceCredit("BouncyCastle & Conscrypt", "TLS 证书生成与安全传输", "MIT / Apache-2.0")
+    OpenSourceCredit("BouncyCastle & Conscrypt", "TLS 证书生成与安全传输", "MIT / Apache-2.0"),
+    OpenSourceCredit("unrar5j", "纯 Java RAR4 / RAR5 压缩包解压支持（基于 libarchive 移植）", "Apache-2.0 / BSD-2-Clause")
 )
 
 @Composable

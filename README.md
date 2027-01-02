@@ -285,6 +285,7 @@ gradle assembleDebug assembleRelease
 - [libadb-android](https://github.com/MuntashirAkon/libadb-android) — Android 原生无线 ADB 配对与 TLS 通信库
 - [vgmstream](https://github.com/vgmstream/vgmstream)（ISC License）& [python-fsb5](https://github.com/HearthSim/python-fsb5)（MIT License）— 仓库内打包的 `app/src/main/res/raw/fsb_vorbis_codebooks.fvcbz` 为基于上述开源项目整理的 FSB5 Vorbis 编解码器初始化码本查表数据（gzip 压缩的 `FVCB` 索引表），仅包含标准 Vorbis setup 码本参数，不含任何游戏音频素材
 - [stb_vorbis](https://github.com/nothings/stb) — Public Domain / MIT 原生 C 高速 Ogg Vorbis 音频解码引擎
+- [unrar5j](https://github.com/realburst/unrar5j)（Apache-2.0 / BSD-2-Clause）— 基于 libarchive 移植的纯 Java RAR4 / RAR5 压缩包解压库
 - **Antigravity (Google DeepMind)** — 架构设计、界面实现与全流程代码构建协作
 
 ---

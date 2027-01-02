@@ -70,8 +70,25 @@ class AdbDaemonServer(
     private val allowedPackageName: String? = null,
     private val onShutdownRequested: (() -> Unit)? = null
 ) {
-    private val effectiveExpectedPackage: String?
-        get() = if (allowedRoots == null) allowedPackageName else null
+    private fun resolveAuthorizedFile(path: String, rejectSymlinkTarget: Boolean): Result<File> {
+        if (allowedRoots == null) {
+            val pkg = allowedPackageName?.trim()
+                ?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
+                ?: return Result.failure(SecurityException("daemon allowed package not configured"))
+            return PathSafetyGuard.resolveSafePrivilegedFile(
+                path,
+                allowedRoots = null,
+                rejectSymlinkTarget = rejectSymlinkTarget,
+                expectedPackageName = pkg
+            )
+        }
+        return PathSafetyGuard.resolveSafePrivilegedFile(
+            path,
+            allowedRoots = allowedRoots,
+            rejectSymlinkTarget = rejectSymlinkTarget,
+            expectedPackageName = null
+        )
+    }
     private val running = AtomicBoolean(false)
     private val pool = ThreadPoolExecutor(
         2,
@@ -165,12 +182,7 @@ class AdbDaemonServer(
 
                     AdbDaemonProtocol.CMD_EXISTS -> {
                         val path = args.getOrNull(0).orEmpty()
-                        val safe = PathSafetyGuard.resolveSafePrivilegedFile(
-                            path,
-                            allowedRoots = allowedRoots,
-                            rejectSymlinkTarget = true,
-                            expectedPackageName = effectiveExpectedPackage
-                        ).getOrNull()
+                        val safe = resolveAuthorizedFile(path, rejectSymlinkTarget = true).getOrNull()
                         val exists = safe != null && runCatching { safe.exists() }.getOrDefault(false)
                         out.writeBoolean(true)
                         AdbDaemonProtocol.writeString(out, if (exists) "1" else "0")
@@ -179,12 +191,7 @@ class AdbDaemonServer(
 
                     AdbDaemonProtocol.CMD_MKDIRS -> {
                         val path = args.getOrNull(0).orEmpty()
-                        val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
-                            path,
-                            allowedRoots = allowedRoots,
-                            rejectSymlinkTarget = true,
-                            expectedPackageName = effectiveExpectedPackage
-                        )
+                        val safeRes = resolveAuthorizedFile(path, rejectSymlinkTarget = true)
                         if (safeRes.isFailure) {
                             out.writeBoolean(false)
                             AdbDaemonProtocol.writeString(
@@ -211,11 +218,7 @@ class AdbDaemonServer(
                     AdbDaemonProtocol.CMD_LIST -> {
                         val dirPath = args.getOrNull(0).orEmpty()
                         val recursive = args.getOrNull(1) == "1"
-                        val safe = PathSafetyGuard.resolveSafePrivilegedFile(
-                            dirPath,
-                            allowedRoots = allowedRoots,
-                            expectedPackageName = effectiveExpectedPackage
-                        )
+                        val safe = resolveAuthorizedFile(dirPath, rejectSymlinkTarget = false)
                         if (safe.isFailure) {
                             out.writeBoolean(false)
                             AdbDaemonProtocol.writeString(out, safe.exceptionOrNull()?.message ?: "forbidden path")
@@ -240,16 +243,12 @@ class AdbDaemonServer(
                         out.writeBoolean(res.first)
                         AdbDaemonProtocol.writeString(out, res.second)
                         out.flush()
+                        runCatching { s.shutdownOutput() }
                     }
 
                     AdbDaemonProtocol.CMD_GET_FILE -> {
                         val srcPath = args.getOrNull(0).orEmpty()
-                        val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
-                            srcPath,
-                            allowedRoots = allowedRoots,
-                            rejectSymlinkTarget = true,
-                            expectedPackageName = effectiveExpectedPackage
-                        )
+                        val safeRes = resolveAuthorizedFile(srcPath, rejectSymlinkTarget = true)
                         val src = safeRes.getOrNull()
                         if (src == null) {
                             out.writeBoolean(false)
@@ -287,12 +286,7 @@ class AdbDaemonServer(
 
                     AdbDaemonProtocol.CMD_DELETE -> {
                         val target = args.getOrNull(0).orEmpty().trim()
-                        val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
-                            target,
-                            allowedRoots = allowedRoots,
-                            rejectSymlinkTarget = true,
-                            expectedPackageName = effectiveExpectedPackage
-                        )
+                        val safeRes = resolveAuthorizedFile(target, rejectSymlinkTarget = true)
                         val f = safeRes.getOrNull()
                         val ok = if (f != null && f.isAbsolute) {
                             runCatching {
@@ -313,12 +307,7 @@ class AdbDaemonServer(
 
                     AdbDaemonProtocol.CMD_SHA256 -> {
                         val path = args.getOrNull(0).orEmpty()
-                        val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
-                            path,
-                            allowedRoots = allowedRoots,
-                            rejectSymlinkTarget = true,
-                            expectedPackageName = effectiveExpectedPackage
-                        )
+                        val safeRes = resolveAuthorizedFile(path, rejectSymlinkTarget = true)
                         val safeFile = safeRes.getOrNull()
                         val hash = if (safeFile != null) computeSha256(safeFile.path) else ""
                         out.writeBoolean(hash.isNotBlank())
@@ -356,6 +345,7 @@ class AdbDaemonServer(
                     out.writeBoolean(false)
                     AdbDaemonProtocol.writeString(out, e.message ?: "daemon error")
                     out.flush()
+                    s.shutdownOutput()
                 }
             }
         }
@@ -377,13 +367,9 @@ class AdbDaemonServer(
     @SuppressLint("SetWorldReadable")
     private fun receiveFile(input: DataInputStream, destPath: String, size: Long): Pair<Boolean, String> {
         if (destPath.isBlank() || size < 0L) return false to "invalid dest or size"
+        // 单请求短连接无需排空超限流，避免 Slowloris DoS
         if (size > AdbDaemonProtocol.MAX_TRANSFER_FILE_BYTES) return false to "file too large ($size)"
-        val safeRes = PathSafetyGuard.resolveSafePrivilegedFile(
-            destPath,
-            allowedRoots = allowedRoots,
-            rejectSymlinkTarget = true,
-            expectedPackageName = effectiveExpectedPackage
-        )
+        val safeRes = resolveAuthorizedFile(destPath, rejectSymlinkTarget = true)
         val dest = safeRes.getOrElse { err ->
             drainInput(input, size)
             return false to (err.message ?: "forbidden path")
@@ -560,6 +546,9 @@ object AdbDaemonMain {
         val allowedPkg = System.getenv("WTMT_ALLOWED_PKG")?.trim()?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
         if (token.isBlank()) {
             exitProcess(2)
+        }
+        if (allowedPkg.isNullOrBlank()) {
+            exitProcess(3)
         }
         try {
             val server = AdbDaemonServer(

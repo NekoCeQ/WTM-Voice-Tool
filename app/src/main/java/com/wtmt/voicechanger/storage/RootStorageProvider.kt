@@ -12,6 +12,13 @@ class RootStorageProvider(
 
     override val mode: AccessMode = AccessMode.ROOT
 
+    private fun validateScopedPath(path: String): Result<String> {
+        val pkg = expectedPackageNameProvider()?.trim()
+            ?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
+            ?: return Result.failure(SecurityException("安全拦截：游戏包名配置无效"))
+        return PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = pkg)
+    }
+
     private fun quote(path: String): String {
         return "'" + path.replace("'", "'\\''") + "'"
     }
@@ -102,7 +109,7 @@ class RootStorageProvider(
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
-        val safePath = PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = expectedPackageNameProvider()).getOrNull() ?: return@withContext false
+        val safePath = validateScopedPath(path).getOrNull() ?: return@withContext false
         runCatching {
             val canonicalCheck = buildCanonicalContainmentCheck(safePath)
             Shell.cmd("$canonicalCheck\n[ ! -L ${quote(safePath)} ] && [ -e ${quote(safePath)} ]").exec().isSuccess
@@ -112,7 +119,7 @@ class RootStorageProvider(
     override suspend fun listFiles(dirPath: String, recursive: Boolean): Result<List<GameFileEntry>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val cleanRoot = PathSafetyGuard.validateGameSoundPath(dirPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val cleanRoot = validateScopedPath(dirPath).getOrThrow()
                 val canonicalCheck = buildCanonicalContainmentCheck(cleanRoot)
                 val maxDepthArg = if (recursive) "" else "-maxdepth 1"
                 val cmd = "$canonicalCheck\n" + """
@@ -158,7 +165,7 @@ class RootStorageProvider(
         withContext(Dispatchers.IO) {
             runCatching {
                 require(localSource.exists()) { "本地源文件不存在: ${localSource.absolutePath}" }
-                val safeDest = PathSafetyGuard.validateGameSoundPath(gameDestPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safeDest = validateScopedPath(gameDestPath).getOrThrow()
                 val canonicalCheck = buildCanonicalContainmentCheck(safeDest)
                 val destParent = File(safeDest).parent ?: error("无效目标路径: $safeDest")
                 val tmpPath = "$destParent/.tmp_wtmt_${System.nanoTime()}"
@@ -183,7 +190,7 @@ class RootStorageProvider(
     override suspend fun copyFromGame(gameSourcePath: String, localDest: File): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safeSrc = PathSafetyGuard.validateGameSoundPath(gameSourcePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safeSrc = validateScopedPath(gameSourcePath).getOrThrow()
                 val canonicalCheck = buildCanonicalContainmentCheck(safeSrc)
                 localDest.parentFile?.mkdirs()
                 val tmpLocal = File(localDest.parentFile, ".tmp_root_get_${System.nanoTime()}_${localDest.name}")
@@ -207,7 +214,7 @@ class RootStorageProvider(
     override suspend fun deleteGameFile(gamePath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safePath = validateScopedPath(gamePath).getOrThrow()
                 val canonicalCheck = buildCanonicalContainmentCheck(safePath)
                 val cmd = "$canonicalCheck\nif [ -L ${quote(safePath)} ] || [ -d ${quote(safePath)} ]; then exit 91; fi && rm -f ${quote(safePath)}"
                 val res = Shell.cmd(cmd).exec()
@@ -221,7 +228,7 @@ class RootStorageProvider(
     override suspend fun ensureDirectory(dirPath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safeDir = PathSafetyGuard.validateGameSoundPath(dirPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safeDir = validateScopedPath(dirPath).getOrThrow()
                 val canonicalCheck = buildCanonicalContainmentCheck(safeDir)
                 val cmd = "$canonicalCheck\nif [ -L ${quote(safeDir)} ]; then exit 91; fi && mkdir -p ${quote(safeDir)}"
                 val res = Shell.cmd(cmd).exec()
@@ -235,7 +242,7 @@ class RootStorageProvider(
     override suspend fun computeSha256(gamePath: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safePath = validateScopedPath(gamePath).getOrThrow()
                 val canonicalCheck = buildCanonicalContainmentCheck(safePath)
                 val res = Shell.cmd("$canonicalCheck\nsha256sum ${quote(safePath)}").exec()
                 if (!res.isSuccess || res.out.isEmpty()) {

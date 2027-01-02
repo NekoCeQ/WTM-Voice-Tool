@@ -10,6 +10,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -163,18 +164,34 @@ class AdbDaemonClient(
         withConnection(soTimeoutMs = 120_000) { input, out ->
             writeHeader(out, AdbDaemonProtocol.CMD_PUT_FILE, gameDestPath)
             out.writeLong(size)
-            FileInputStream(localSource).use { fis ->
-                val buf = ByteArray(64 * 1024)
-                var remaining = size
-                while (remaining > 0L) {
-                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
-                    val r = fis.read(buf, 0, toRead)
-                    if (r <= 0) error("本地源文件读取中断（剩余 $remaining 字节）")
-                    out.write(buf, 0, r)
-                    remaining -= r
+            var writeError: IOException? = null
+            try {
+                FileInputStream(localSource).use { fis ->
+                    val buf = ByteArray(64 * 1024)
+                    var remaining = size
+                    while (remaining > 0L) {
+                        val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                        val r = fis.read(buf, 0, toRead)
+                        if (r <= 0) error("本地源文件读取中断（剩余 $remaining 字节）")
+                        out.write(buf, 0, r)
+                        remaining -= r
+                    }
                 }
+                out.flush()
+            } catch (io: IOException) {
+                writeError = io
             }
-            out.flush()
+            if (writeError != null) {
+                val reply = runCatching {
+                    val ok = input.readBoolean()
+                    val msg = AdbDaemonProtocol.readString(input)
+                    ok to msg
+                }.getOrNull()
+                if (reply != null && !reply.first) {
+                    error("无线 ADB 写入失败: ${reply.second}")
+                }
+                throw writeError
+            }
             val ok = input.readBoolean()
             val msg = AdbDaemonProtocol.readString(input)
             if (!ok) error("无线 ADB 写入失败: $msg")

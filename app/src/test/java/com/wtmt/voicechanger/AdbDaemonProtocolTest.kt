@@ -180,4 +180,81 @@ class AdbDaemonProtocolTest {
             server.stop()
         }
     }
+
+    @Test
+    fun `production mode without allowedPackageName fails closed for all file ops`() {
+        val secret = "test_secret_token_fail_closed_0123456789abcdef"
+        val server = AdbDaemonServer(
+            requestedPort = 0,
+            secretToken = secret,
+            daemonVersion = 107,
+            allowedRoots = null,
+            allowedPackageName = null
+        )
+        server.startAsync()
+        try {
+            val client = AdbDaemonClient(portProvider = { server.boundPort }, tokenProvider = { secret })
+            val ping = client.ping()
+            assertNotNull(ping)
+            assertNull(ping!!.allowedPackage)
+
+            val gamePath = "/storage/emulated/0/Android/data/com.gaijingames.wtm/files/sound/mod.bank"
+            val srcFile = tempFolder.newFile("fail_closed_src.bank").apply { writeText("abc") }
+            val dstFile = File(tempFolder.root, "fail_closed_dst.bank")
+
+            assertFalse(client.exists(gamePath))
+            assertTrue(client.listFiles(gamePath, recursive = false).isFailure)
+            assertTrue(client.putFile(srcFile, gamePath).isFailure)
+            assertTrue(client.getFile(gamePath, dstFile).isFailure)
+            assertTrue(client.deletePath(gamePath).isFailure)
+            assertTrue(client.sha256(gamePath).isFailure)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `putFile surfaces server error reply even if client encounters write exception`() {
+        val secret = "test_secret_token_early_err_0123456789abcdef"
+        val mockServer = java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1"))
+        val clientDone = java.util.concurrent.CountDownLatch(1)
+        val serverThread = Thread {
+            runCatching {
+                mockServer.use { ss ->
+                    ss.accept().use { s ->
+                        val input = java.io.DataInputStream(java.io.BufferedInputStream(s.getInputStream()))
+                        val out = java.io.DataOutputStream(java.io.BufferedOutputStream(s.getOutputStream()))
+                        input.readInt() // magic
+                        AdbDaemonProtocol.readString(input) // token
+                        AdbDaemonProtocol.readString(input) // cmd
+                        val argCount = input.readInt()
+                        repeat(argCount) { AdbDaemonProtocol.readString(input) }
+                        input.readLong() // size
+                        out.writeBoolean(false)
+                        AdbDaemonProtocol.writeString(out, "file too large (mock)")
+                        out.flush()
+                        runCatching { s.shutdownOutput() }
+                        clientDone.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            val client = AdbDaemonClient(portProvider = { mockServer.localPort }, tokenProvider = { secret })
+            val srcFile = tempFolder.newFile("large_mock.bank").apply {
+                writeBytes(ByteArray(256 * 1024) { 1 })
+            }
+            val res = client.putFile(srcFile, "/storage/emulated/0/Android/data/com.gaijingames.wtm/files/sound/big.bank")
+            assertTrue(res.isFailure)
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            assertTrue("Expected server error message, got: $msg", msg.contains("file too large (mock)"))
+        } finally {
+            clientDone.countDown()
+            runCatching { mockServer.close() }
+            serverThread.join(1_000L)
+        }
+    }
 }

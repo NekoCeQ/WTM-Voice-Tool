@@ -100,21 +100,39 @@ class ShizukuStorageProvider(
      * Attempts to obtain the AIDL UserService. Returns null if UserService fails or times out
      * (cleaning up any stale binding so Shizuku never gets stuck).
      */
-    private fun syncAllowedPackageIfNeeded(svc: IFileService) {
-        val pkg = expectedPackageNameProvider()?.trim()?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
-        if (pkg != null && pkg != syncedAllowedPackage) {
-            runCatching {
-                svc.setAllowedPackage(pkg)
-                syncedAllowedPackage = pkg
-            }
-        }
+    private fun validateScopedPath(path: String): Result<String> {
+        val pkg = expectedPackageNameProvider()?.trim()
+            ?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
+            ?: return Result.failure(SecurityException("安全拦截：游戏包名配置无效"))
+        return PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = pkg)
+    }
+
+    private fun syncAllowedPackageIfNeeded(svc: IFileService): Boolean {
+        val pkg = expectedPackageNameProvider()?.trim()
+            ?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
+            ?: return false
+        if (pkg == syncedAllowedPackage) return true
+        return runCatching {
+            svc.setAllowedPackage(pkg)
+            syncedAllowedPackage = pkg
+            true
+        }.getOrDefault(false)
     }
 
     private suspend fun tryGetUserService(allowRetryBind: Boolean): IFileService? = bindMutex.withLock {
         val current = fileService
         if (current != null && current.asBinder().pingBinder()) {
-            syncAllowedPackageIfNeeded(current)
-            return@withLock current
+            if (syncAllowedPackageIfNeeded(current)) {
+                return@withLock current
+            }
+            fileService = null
+            syncedAllowedPackage = null
+            activeConnection?.let { old ->
+                activeConnection = null
+                withContext(Dispatchers.Main) {
+                    runCatching { Shizuku.unbindUserService(userServiceArgs, old, true) }
+                }
+            }
         }
         fileService = null
 
@@ -162,8 +180,16 @@ class ShizukuStorageProvider(
             val svc = withTimeout(USER_SERVICE_TIMEOUT_MS) {
                 deferred.await()
             }
+            if (!syncAllowedPackageIfNeeded(svc)) {
+                activeConnection = null
+                fileService = null
+                syncedAllowedPackage = null
+                withContext(Dispatchers.Main) {
+                    runCatching { Shizuku.unbindUserService(userServiceArgs, connection, true) }
+                }
+                return@withLock null
+            }
             useShellFallback = false
-            syncAllowedPackageIfNeeded(svc)
             svc
         } catch (_: Throwable) {
             // Always clean up timed-out or failed UserService binding to avoid stuck records
@@ -326,7 +352,7 @@ class ShizukuStorageProvider(
                 // Channel 1: Always retry UserService on explicit availability refresh so we can recover from shell fallback
                 val svc = tryGetUserService(allowRetryBind = true)
                 if (svc != null) {
-                    val dirExists = runCatching { svc.exists(targetDir) }.getOrDefault(false)
+                    val dirExists = validateScopedPath(targetDir).getOrNull()?.let { runCatching { svc.exists(it) }.getOrDefault(false) } ?: false
                     return@withContext ProviderStatus(
                         mode = mode,
                         state = ProviderState.READY,
@@ -370,14 +396,14 @@ class ShizukuStorageProvider(
     // ==================== Unified File Operations (Dual Channel) ====================
 
     private suspend fun existsViaShell(path: String): Boolean {
-        val safePath = PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = expectedPackageNameProvider()).getOrNull() ?: return false
+        val safePath = validateScopedPath(path).getOrNull() ?: return false
         return runCatching {
             execShell("[ ! -L ${quote(safePath)} ] && [ -e ${quote(safePath)} ]").exitCode == 0
         }.getOrDefault(false)
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
-        val safePath = PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = expectedPackageNameProvider()).getOrNull() ?: return@withContext false
+        val safePath = validateScopedPath(path).getOrNull() ?: return@withContext false
         val svc = tryGetUserService(allowRetryBind = false)
         if (svc != null) {
             return@withContext runCatching { svc.exists(safePath) }.getOrDefault(false)
@@ -388,7 +414,7 @@ class ShizukuStorageProvider(
     override suspend fun listFiles(dirPath: String, recursive: Boolean): Result<List<GameFileEntry>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safeDir = PathSafetyGuard.validateGameSoundPath(dirPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safeDir = validateScopedPath(dirPath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
                     val jsonStr = svc.listFilesJson(safeDir, recursive)
@@ -460,7 +486,7 @@ class ShizukuStorageProvider(
         withContext(Dispatchers.IO) {
             runCatching {
                 require(localSource.exists()) { "本地源文件不存在: ${localSource.absolutePath}" }
-                val safeDest = PathSafetyGuard.validateGameSoundPath(gameDestPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safeDest = validateScopedPath(gameDestPath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
                     ParcelFileDescriptor.open(localSource, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
@@ -526,7 +552,7 @@ class ShizukuStorageProvider(
     override suspend fun copyFromGame(gameSourcePath: String, localDest: File): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safeSrc = PathSafetyGuard.validateGameSoundPath(gameSourcePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safeSrc = validateScopedPath(gameSourcePath).getOrThrow()
                 localDest.parentFile?.mkdirs()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
@@ -597,7 +623,7 @@ class ShizukuStorageProvider(
     override suspend fun deleteGameFile(gamePath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safePath = validateScopedPath(gamePath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
                     val ok = svc.deletePath(safePath)
@@ -616,7 +642,7 @@ class ShizukuStorageProvider(
     override suspend fun ensureDirectory(dirPath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safeDir = PathSafetyGuard.validateGameSoundPath(dirPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safeDir = validateScopedPath(dirPath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
                     val ok = svc.mkdirs(safeDir)
@@ -635,7 +661,7 @@ class ShizukuStorageProvider(
     override suspend fun computeSha256(gamePath: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val safePath = validateScopedPath(gamePath).getOrThrow()
                 val svc = tryGetUserService(allowRetryBind = false)
                 if (svc != null) {
                     val hash = svc.sha256(safePath)

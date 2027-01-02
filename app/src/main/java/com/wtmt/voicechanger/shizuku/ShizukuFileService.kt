@@ -33,6 +33,9 @@ class ShizukuFileService : IFileService.Stub {
     @Volatile
     private var allowedPackageName: String? = null
 
+    private fun requireAllowedPackage(): String? =
+        allowedPackageName?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
+
     override fun setAllowedPackage(packageName: String?) {
         allowedPackageName = packageName?.trim()?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
     }
@@ -42,11 +45,12 @@ class ShizukuFileService : IFileService.Stub {
     }
 
     override fun exists(path: String): Boolean {
+        val pkg = requireAllowedPackage() ?: return false
         return try {
             val f = PathSafetyGuard.resolveSafePrivilegedFile(
                 path,
                 rejectSymlinkTarget = true,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull() ?: return false
             f.exists()
         } catch (_: Throwable) {
@@ -55,11 +59,12 @@ class ShizukuFileService : IFileService.Stub {
     }
 
     override fun isDirectory(path: String): Boolean {
+        val pkg = requireAllowedPackage() ?: return false
         return try {
             val f = PathSafetyGuard.resolveSafePrivilegedFile(
                 path,
                 rejectSymlinkTarget = true,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull() ?: return false
             f.isDirectory
         } catch (_: Throwable) {
@@ -68,11 +73,12 @@ class ShizukuFileService : IFileService.Stub {
     }
 
     override fun mkdirs(path: String): Boolean {
+        val pkg = requireAllowedPackage() ?: return false
         return try {
             val f = PathSafetyGuard.resolveSafePrivilegedFile(
                 path,
                 rejectSymlinkTarget = true,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull()
                 ?: return false
             f.exists() && f.isDirectory || f.mkdirs()
@@ -82,11 +88,12 @@ class ShizukuFileService : IFileService.Stub {
     }
 
     override fun listFilesJson(dirPath: String, recursive: Boolean): String {
+        val pkg = requireAllowedPackage() ?: return "__ERR__安全拦截：未设置允许访问的游戏包名"
         val array = JSONArray()
         try {
             val root = PathSafetyGuard.resolveSafePrivilegedFile(
                 dirPath,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull()
                 ?: return array.toString()
             if (!root.exists() || !root.isDirectory) return array.toString()
@@ -136,12 +143,13 @@ class ShizukuFileService : IFileService.Stub {
     @SuppressLint("SetWorldReadable")
     override fun copyFromFd(srcFd: ParcelFileDescriptor?, destPath: String): Boolean {
         if (srcFd == null) return false
+        val pkg = requireAllowedPackage() ?: return false
         var tmpFile: File? = null
         return try {
             val dest = PathSafetyGuard.resolveSafePrivilegedFile(
                 destPath,
                 rejectSymlinkTarget = true,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull()
                 ?: return false
             dest.parentFile?.let { parent ->
@@ -184,11 +192,12 @@ class ShizukuFileService : IFileService.Stub {
 
     override fun copyToFd(srcPath: String, destFd: ParcelFileDescriptor?): Boolean {
         if (destFd == null) return false
+        val pkg = requireAllowedPackage() ?: return false
         return try {
             val src = PathSafetyGuard.resolveSafePrivilegedFile(
                 srcPath,
                 rejectSymlinkTarget = true,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull()
                 ?: return false
             if (!src.exists() || !src.isFile) return false
@@ -212,11 +221,12 @@ class ShizukuFileService : IFileService.Stub {
     }
 
     override fun deletePath(path: String): Boolean {
+        val pkg = requireAllowedPackage() ?: return false
         return try {
             val f = PathSafetyGuard.resolveSafePrivilegedFile(
                 path,
                 rejectSymlinkTarget = true,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull()
                 ?: return false
             if (!f.exists()) return true
@@ -228,11 +238,12 @@ class ShizukuFileService : IFileService.Stub {
     }
 
     override fun sha256(path: String): String {
+        val pkg = requireAllowedPackage() ?: return ""
         return try {
             val f = PathSafetyGuard.resolveSafePrivilegedFile(
                 path,
                 rejectSymlinkTarget = true,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull() ?: return ""
             if (!f.exists() || !f.isFile) return ""
             val digest = MessageDigest.getInstance("SHA-256")
@@ -251,11 +262,12 @@ class ShizukuFileService : IFileService.Stub {
     }
 
     override fun fileSize(path: String): Long {
+        val pkg = requireAllowedPackage() ?: return -1L
         return try {
             val f = PathSafetyGuard.resolveSafePrivilegedFile(
                 path,
                 rejectSymlinkTarget = true,
-                expectedPackageName = allowedPackageName
+                expectedPackageName = pkg
             ).getOrNull() ?: return -1L
             if (f.exists() && f.isFile) f.length() else -1L
         } catch (_: Throwable) {

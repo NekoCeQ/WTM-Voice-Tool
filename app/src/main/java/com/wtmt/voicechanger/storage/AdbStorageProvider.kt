@@ -83,17 +83,31 @@ class AdbStorageProvider(
 
             val ping = client.ping(timeoutMs = 700)
             if (ping != null) {
+                val configuredPkg = configStore.current.packageName.trim()
+                if (ping.allowedPackage.isNullOrBlank()) {
+                    return@withContext ProviderStatus(
+                        mode = mode,
+                        state = ProviderState.NOT_RUNNING,
+                        message = "检测到旧版无线调试守护进程（未绑定游戏包名），请点击「一键激活」重新启动守护进程"
+                    )
+                }
+                if (!ping.allowedPackage.equals(configuredPkg, ignoreCase = true)) {
+                    return@withContext ProviderStatus(
+                        mode = mode,
+                        state = ProviderState.NOT_RUNNING,
+                        message = "无线调试守护进程绑定包名（${ping.allowedPackage}）与当前配置（$configuredPkg）不一致，请点击「一键激活」重新绑定"
+                    )
+                }
                 val dirExists = validatePath(targetDir).getOrNull()?.let { client.exists(it) } ?: false
                 val uidLabel = when (ping.uid) {
                     0 -> "Root/UID 0"
                     2000 -> "ADB/UID 2000"
                     else -> "UID ${ping.uid}"
                 }
-                val outdatedTag = when {
-                    ping.version != BuildConfig.VERSION_CODE -> " · 检测到旧版守护进程，建议重新激活升级"
-                    ping.allowedPackage != null && !ping.allowedPackage.equals(configStore.current.packageName, ignoreCase = true) ->
-                        " · 守护进程绑定包名与当前配置不一致，请重新激活无线调试"
-                    else -> " · 建议保持无线调试开启"
+                val outdatedTag = if (ping.version != BuildConfig.VERSION_CODE) {
+                    " · 检测到旧版守护进程，建议重新激活升级"
+                } else {
+                    " · 建议保持无线调试开启"
                 }
                 return@withContext ProviderStatus(
                     mode = mode,
@@ -121,8 +135,12 @@ class AdbStorageProvider(
             }
         }
 
-    private fun validatePath(path: String): Result<String> =
-        PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = configStore.current.packageName)
+    private fun validatePath(path: String): Result<String> {
+        val pkg = configStore.current.packageName.trim()
+            .takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
+            ?: return Result.failure(SecurityException("安全拦截：游戏包名配置无效"))
+        return PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = pkg)
+    }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
         val safePath = validatePath(path).getOrNull() ?: return@withContext false

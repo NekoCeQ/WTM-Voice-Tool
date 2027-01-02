@@ -87,16 +87,20 @@ class WtmAdbConnectionManager private constructor(
     ): Result<DaemonPingInfo> = withContext(Dispatchers.IO) {
         adbMutex.withLock {
         runCatching {
+            val safePkg = allowedPackageName?.trim()
+                ?.takeIf { com.wtmt.voicechanger.storage.PathSafetyGuard.isValidAndroidPackageName(it) }
+                ?: error("安全拦截：游戏包名配置无效，无法启动无线调试守护进程")
+
             val client = AdbDaemonClient(
                 portProvider = { daemonPort },
                 tokenProvider = { daemonToken }
             )
 
-            // If our daemon is already alive with the same token and current build version, reuse immediately
+            // If our daemon is already alive with the same token, version, and bound package, reuse immediately
             client.ping(timeoutMs = 500)?.let { existing ->
-                val pkgMatches = allowedPackageName.isNullOrBlank() ||
-                    existing.allowedPackage.equals(allowedPackageName, ignoreCase = true)
-                if (existing.version == BuildConfig.VERSION_CODE && pkgMatches) {
+                if (existing.version == BuildConfig.VERSION_CODE &&
+                    existing.allowedPackage.equals(safePkg, ignoreCase = true)
+                ) {
                     return@runCatching existing
                 }
             }
@@ -123,7 +127,6 @@ class WtmAdbConnectionManager private constructor(
                 error("未检测到本机无线调试服务，请确认已开启「无线调试」并已完成配对")
             }
 
-            val logPath = "/data/local/tmp/wtmt_daemon.log"
             try {
                 val apkPath = appContext.applicationInfo.sourceDir
                     ?: error("无法定位应用 APK 路径")
@@ -137,23 +140,20 @@ class WtmAdbConnectionManager private constructor(
                 val startCmd = buildString {
                     append("trap '' HUP\n")
                     append("umask 077\n")
-                    append("touch ").append(logPath).append(" && chmod 600 ").append(logPath).append(" 2>/dev/null || true\n")
+                    append("rm -f /data/local/tmp/wtmt_daemon.log 2>/dev/null || true\n")
                     append("pkill -f wtmt_adb_daemon 2>/dev/null || true\n")
                     append("sleep 0.2\n")
                     append("export CLASSPATH=").append(safeApk).append("\n")
                     append("export WTMT_DAEMON_TOKEN=").append(safeToken).append("\n")
                     append("export WTMT_DAEMON_VER=").append(BuildConfig.VERSION_CODE).append("\n")
-                    val safePkg = allowedPackageName?.trim()?.takeIf { com.wtmt.voicechanger.storage.PathSafetyGuard.isValidAndroidPackageName(it) }
-                    if (safePkg != null) {
-                        append("export WTMT_ALLOWED_PKG='").append(safePkg).append("'\n")
-                    }
+                    append("export WTMT_ALLOWED_PKG='").append(safePkg).append("'\n")
                     append("((if command -v setsid >/dev/null 2>&1; then setsid ")
                     append(appProcCmd)
                     append("; elif command -v nohup >/dev/null 2>&1; then nohup ")
                     append(appProcCmd)
                     append("; else ")
                     append(appProcCmd)
-                    append("; fi) >").append(logPath).append(" 2>&1 </dev/null &)\n")
+                    append("; fi) >/dev/null 2>&1 </dev/null &)\n")
                     append("sleep 0.45\n")
                     append("echo WTMT_LAUNCHED\n")
                     append("exit\n")

@@ -299,6 +299,9 @@ object WtLiveClient {
         if (!"https".equals(uri.scheme, ignoreCase = true)) {
             throw IllegalArgumentException("安全拦截：仅允许 HTTPS 下载链接")
         }
+        if (!uri.rawUserInfo.isNullOrEmpty()) {
+            throw IllegalArgumentException("安全拦截：下载链接禁止包含用户信息")
+        }
         val rawHost = uri.host ?: throw IllegalArgumentException("下载链接缺少主机名")
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").substringBefore('%').lowercase()
         if (host.isEmpty() || host == "localhost" || host.endsWith(".local")) {
@@ -308,6 +311,25 @@ object WtLiveClient {
             throw IllegalArgumentException("安全拦截：禁止向回环或内网地址发起下载请求")
         }
         return trimmed
+    }
+
+    internal fun validateWtLiveEntryUrl(rawUrl: String): String {
+        val safe = validateSafeHttpsUrl(rawUrl)
+        val host = URI(safe).host
+            ?.trim()
+            ?.removePrefix("[")
+            ?.removeSuffix("]")
+            ?.substringBefore('%')
+            ?.lowercase()
+            .orEmpty()
+        val allowed = host == "warthunder.com" ||
+            host.endsWith(".warthunder.com") ||
+            host == "gaijin.net" ||
+            host.endsWith(".gaijin.net")
+        if (!allowed) {
+            throw IllegalArgumentException("安全拦截：WT Live 下载入口仅允许官方域名（warthunder.com / gaijin.net）")
+        }
+        return safe
     }
 
     private fun isDisallowedLiteralIp(host: String): Boolean {
@@ -370,7 +392,7 @@ object WtLiveClient {
             val fileObj = obj["file"] as? JsonObject
             val downloadUrl = fileObj?.get("link").asStringOrNull()
                 ?.trim()
-                ?.let { raw -> runCatching { validateSafeHttpsUrl(raw) }.getOrNull() }
+                ?.let { raw -> runCatching { validateWtLiveEntryUrl(raw) }.getOrNull() }
                 ?: continue
             val fileName = fileObj?.get("name").asStringOrNull()
                 ?.trim()
@@ -493,7 +515,7 @@ object WtLiveClient {
         }
         val partFile = File(destFile.parentFile, "${destFile.name}.part")
         try {
-            val safeInitialUrl = validateSafeHttpsUrl(url)
+            val safeInitialUrl = validateWtLiveEntryUrl(url)
             if (expectedSize > MAX_ARCHIVE_DOWNLOAD_BYTES) {
                 error("安全熔断：文件超过 ${PathSafetyGuard.formatByteLimit(MAX_ARCHIVE_DOWNLOAD_BYTES)} 下载上限，已中止")
             }

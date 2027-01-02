@@ -337,11 +337,62 @@ class WtLiveClientTest {
             "http://live.warthunder.com/dl/abc/",
             "https://127.0.0.1/a.zip",
             "https://192.168.1.1/a.zip",
-            "https://localhost/a.zip"
+            "https://localhost/a.zip",
+            "https://live.warthunder.com@evil.example.com/a.zip"
         )
         for (url in rejected) {
             val res = runCatching { WtLiveClient.validateSafeHttpsUrl(url) }
             assertTrue("Expected failure for $url", res.isFailure)
         }
+    }
+
+    @Test
+    fun `validateWtLiveEntryUrl allows official domains and rejects third-party hosts and userinfo`() {
+        assertEquals(
+            "https://live.warthunder.com/dl/abc/",
+            WtLiveClient.validateWtLiveEntryUrl("https://live.warthunder.com/dl/abc/")
+        )
+        assertEquals(
+            "https://cdn.gaijin.net/wt/pack.zip",
+            WtLiveClient.validateWtLiveEntryUrl("https://cdn.gaijin.net/wt/pack.zip")
+        )
+
+        val rejected = listOf(
+            "https://evil.example.com/a.zip",
+            "https://live.warthunder.com@evil.example.com/a.zip"
+        )
+        for (url in rejected) {
+            val res = runCatching { WtLiveClient.validateWtLiveEntryUrl(url) }
+            assertTrue("Expected failure for $url", res.isFailure)
+        }
+
+        val sampleJson = """
+            {
+              "status": "ok",
+              "data": {
+                "list": [
+                  {
+                    "id": 40001,
+                    "file": {
+                      "name": "evil.zip",
+                      "link": "https://evil.example.com/evil.zip",
+                      "size": 1024
+                    }
+                  },
+                  {
+                    "id": 40002,
+                    "file": {
+                      "name": "official.zip",
+                      "link": "https://live.warthunder.com/dl/official/",
+                      "size": 1024
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val items = WtLiveClient.parseFeedResponse(sampleJson, page = 0).items
+        assertEquals(1, items.size)
+        assertEquals(40002L, items.single().id)
     }
 }

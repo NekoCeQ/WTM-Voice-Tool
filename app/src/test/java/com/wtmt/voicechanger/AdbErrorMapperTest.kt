@@ -26,16 +26,38 @@ class AdbErrorMapperTest {
     }
 
     @Test
-    fun mapsPairingRequiredFromSslAndMessage() {
+    fun mapsTransientTlsHandshakeWithoutForcingRepair() {
         val sslMapped = AdbErrorMapper.map(SSLHandshakeException("handshake failed"), isPairingStage = false)
-        assertEquals(AdbErrorCategory.PAIRING_REQUIRED, sslMapped.category)
-        assertEquals(AdbRecoveryAction.RE_PAIR, sslMapped.primaryAction)
+        assertEquals(AdbErrorCategory.TLS_HANDSHAKE_FAILED, sslMapped.category)
+        assertEquals(AdbRecoveryAction.ENTER_PORT, sslMapped.primaryAction)
+        assertEquals(AdbRecoveryAction.RE_PAIR, sslMapped.secondaryAction)
         assertFalse(sslMapped.userMessage.contains("handshake"))
+
+        val peerClosed = AdbErrorMapper.map(SSLHandshakeException("Connection closed by peer"), isPairingStage = false)
+        assertEquals(AdbErrorCategory.TLS_HANDSHAKE_FAILED, peerClosed.category)
+        assertEquals(AdbRecoveryAction.ENTER_PORT, peerClosed.primaryAction)
+        assertEquals(AdbRecoveryAction.RE_PAIR, peerClosed.secondaryAction)
+        assertFalse(peerClosed.userMessage.contains("Connection closed"))
+    }
+
+    @Test
+    fun mapsPairingRequiredFromExplicitCertRejectionAndUnauthorized() {
+        val badCert = AdbErrorMapper.map(SSLHandshakeException("SSLV3_ALERT_BAD_CERTIFICATE"), isPairingStage = false)
+        assertEquals(AdbErrorCategory.PAIRING_REQUIRED, badCert.category)
+        assertEquals(AdbRecoveryAction.RE_PAIR, badCert.primaryAction)
+
+        val unknownCa = AdbErrorMapper.map(SSLHandshakeException("TLSV1_ALERT_UNKNOWN_CA"), isPairingStage = false)
+        assertEquals(AdbErrorCategory.PAIRING_REQUIRED, unknownCa.category)
+        assertEquals(AdbRecoveryAction.RE_PAIR, unknownCa.primaryAction)
 
         val msgMapped = AdbErrorMapper.map(IllegalStateException("pairing required"), isPairingStage = false)
         assertEquals(AdbErrorCategory.PAIRING_REQUIRED, msgMapped.category)
         assertEquals(AdbRecoveryAction.RE_PAIR, msgMapped.primaryAction)
         assertFalse(msgMapped.userMessage.contains("pairing required"))
+
+        val unauthMapped = AdbErrorMapper.map(IllegalStateException("unauthorized"), isPairingStage = false)
+        assertEquals(AdbErrorCategory.PAIRING_REQUIRED, unauthMapped.category)
+        assertEquals(AdbRecoveryAction.RE_PAIR, unauthMapped.primaryAction)
     }
 
     @Test

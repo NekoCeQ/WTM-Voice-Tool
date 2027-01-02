@@ -6,12 +6,14 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.util.concurrent.TimeoutException
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLProtocolException
 
 enum class AdbErrorCategory {
     SERVICE_NOT_FOUND,
     PAIRING_REQUIRED,
+    TLS_HANDSHAKE_FAILED,
     CONNECTION_REFUSED,
     PAIRING_CODE_INVALID,
     NETWORK_ISSUE,
@@ -138,22 +140,30 @@ object AdbErrorMapper {
             )
         }
 
-        // 4. Pairing required / unauthorized / TLS auth failure (non-pairing stage)
+        // 4. Pairing required / explicit unauthorized / certificate rejected (non-pairing stage)
         if (chain.any { t ->
                 val className = t.javaClass.simpleName
                 className.contains("AdbPairingRequiredException", ignoreCase = true) ||
-                    t is SSLHandshakeException ||
-                    t is SSLProtocolException ||
-                    t is CertificateException ||
+                    className.contains("AuthenticationFailed", ignoreCase = true) ||
                     containsAnyIgnoreCase(
                         t.message,
                         "pairing required",
-                        "unauthor",
-                        "rejected",
-                        "bad_certificate",
-                        "handshake",
                         "not paired",
-                        "auth"
+                        "unauthorized",
+                        "unauthorised",
+                        "bad_certificate",
+                        "bad certificate",
+                        "certificate_unknown",
+                        "certificate unknown",
+                        "unknown_ca",
+                        "unknown ca",
+                        "cert_revoked",
+                        "certificate_revoked",
+                        "certificate_required",
+                        "access_denied",
+                        "certificate rejected",
+                        "public key rejected",
+                        "key rejected"
                     )
             }
         ) {
@@ -210,7 +220,25 @@ object AdbErrorMapper {
             )
         }
 
-        // 7. Unknown fallback
+        // 7. Transient TLS handshake failure (do not force re-pairing immediately)
+        if (chain.any { t ->
+                t is SSLHandshakeException ||
+                    t is SSLProtocolException ||
+                    t is SSLException ||
+                    t is CertificateException ||
+                    containsAnyIgnoreCase(t.message, "handshake", "ssl", "tls")
+            }
+        ) {
+            return AdbMappedError(
+                category = AdbErrorCategory.TLS_HANDSHAKE_FAILED,
+                userMessage = "TLS 安全握手失败，可能是无线调试端口刚刷新或连接临时中断。请确认「无线调试」仍开启后重试或手动填写当前端口；若已在系统设置中撤销授权，请点「重新配对」",
+                primaryAction = AdbRecoveryAction.ENTER_PORT,
+                secondaryAction = AdbRecoveryAction.RE_PAIR,
+                rawDetail = rawDetail
+            )
+        }
+
+        // 8. Unknown fallback
         return AdbMappedError(
             category = AdbErrorCategory.UNKNOWN,
             userMessage = "无线调试操作失败，请检查无线调试状态或改用手动填写端口重试",

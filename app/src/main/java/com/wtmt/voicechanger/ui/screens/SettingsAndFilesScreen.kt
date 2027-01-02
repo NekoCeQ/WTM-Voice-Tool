@@ -165,6 +165,7 @@ fun SettingsScreen(
     onClearDiagnosticLogs: () -> Unit,
     onOpenConfigWizard: () -> Unit = {},
     topBarCollapsePx: Float = 0f,
+    onExpandTopBar: () -> Unit = {},
     onTopScrollOffsetChanged: (Float) -> Unit = {},
     spotlightTarget: SpotlightTarget? = null
 ) {

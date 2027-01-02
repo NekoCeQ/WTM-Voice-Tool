@@ -730,7 +730,8 @@ fun PacksScreen(
                         actionLabel = if (packSearchQuery.isNotBlank()) "清空搜索" else "查看全部",
                         onActionClick = {
                             packSearchQuery = ""
-                            packFilter = PackFilter.ALL
+                            packCategoryFilter = 0
+                            onExpandTopBar()
                         }
                     )
                 }

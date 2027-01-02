@@ -546,6 +546,7 @@ class MainActivity : ComponentActivity() {
                                         hasOverlayPermission = hasOverlayPermission,
                                         contentPadding = screenInsets,
                                         topBarCollapsePx = topBarHeightPx,
+                                        onExpandTopBar = expandTopBar,
                                         onTopScrollOffsetChanged = reportTopScrollOffset,
                                         spotlightTarget = activeSpotlightStep?.target,
                                         onOpenAbout = { showAboutScreen = true },
@@ -1218,6 +1219,7 @@ private fun SettingsTabHost(
     hasOverlayPermission: Boolean,
     contentPadding: PaddingValues,
     topBarCollapsePx: Float,
+    onExpandTopBar: () -> Unit,
     onTopScrollOffsetChanged: (Float) -> Unit,
     spotlightTarget: SpotlightTarget?,
     onOpenAbout: () -> Unit,
@@ -1277,6 +1279,7 @@ private fun SettingsTabHost(
         onClearDiagnosticLogs = { viewModel.clearDiagnosticLogs() },
         onOpenConfigWizard = onOpenConfigWizard,
         topBarCollapsePx = topBarCollapsePx,
+        onExpandTopBar = onExpandTopBar,
         onTopScrollOffsetChanged = onTopScrollOffsetChanged,
         spotlightTarget = spotlightTarget
     )

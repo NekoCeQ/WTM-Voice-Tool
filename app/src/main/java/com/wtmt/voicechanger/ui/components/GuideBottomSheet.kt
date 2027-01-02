@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.ui.theme.ObsidianShapes
 import com.wtmt.voicechanger.ui.theme.WtmColors
+import com.wtmt.voicechanger.util.OemPermissionGuide
 
 private data class GuideStepSpec(
     val number: String,
@@ -75,17 +76,18 @@ fun QuickGuideBottomSheet(
 ) {
     var selectedSection by remember { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
+    val oemChecklist = remember { OemPermissionGuide.forCurrentDevice() }
 
     LaunchedEffect(selectedSection) {
         scrollState.scrollTo(0)
     }
 
-    val steps = remember {
+    val steps = remember(oemChecklist) {
         listOf(
             GuideStepSpec(
                 number = "1",
                 title = "配置目录读写权限（选一种即可）",
-                description = "前往「设置 → 权限引擎」，按手机情况任选一种：默认推荐「Shizuku」，其次可选「内置无线 ADB（离线保活）」；已 Root 直接选「Root」。配置成功后右上角状态胶囊会变绿。"
+                description = "前往「设置 → 权限引擎」，按手机情况任选一种：默认推荐「Shizuku」，其次可选「内置无线 ADB（离线保活）」；已 Root 直接选「Root」。配置成功后右上角状态胶囊会变绿。\n当前机型（${oemChecklist.displayName}）注意：${oemChecklist.activationFailureTip}"
             ),
             GuideStepSpec(
                 number = "2",
@@ -112,7 +114,7 @@ fun QuickGuideBottomSheet(
         )
     }
 
-    val faqs = remember {
+    val faqs = remember(oemChecklist) {
         listOf(
             GuideFaqSpec(
                 question = "为什么替换成功了，进对局还是原版语音或没声音？",
@@ -140,7 +142,11 @@ fun QuickGuideBottomSheet(
             ),
             GuideFaqSpec(
                 question = "内置无线 ADB 激活后可以关闭无线调试和 Wi-Fi 吗？",
-                answer = "断 Wi-Fi 切移动流量通常可以继续离线使用；但 Android 14/15/16 及小米 HyperOS、OPPO ColorOS、vivo OriginOS 等系统在手动关闭「无线调试」总开关时会连带杀掉所有 ADB 子进程（与 Shizuku 相同）。因此建议保持「无线调试」开关开启（未连 Wi-Fi 时不会耗电），直接切换移动数据即可。"
+                answer = "断 Wi-Fi 切移动流量通常可以继续离线使用；但 Android 14/15/16 及小米 HyperOS、OPPO ColorOS、vivo OriginOS 等系统在手动关闭「无线调试」总开关时会连带杀掉所有 ADB 子进程（与 Shizuku 相同）。因此建议保持「无线调试」开关开启（未连 Wi-Fi 时不会耗电），直接切换移动数据即可。\n\n当前机型（${oemChecklist.displayName}）重点：${oemChecklist.activationFailureTip}"
+            ),
+            GuideFaqSpec(
+                question = "${oemChecklist.displayName} 配置权限有哪些必做项？",
+                answer = oemChecklist.items.mapIndexed { idx, item -> "${idx + 1}. $item" }.joinToString("\n")
             ),
             GuideFaqSpec(
                 question = "悬浮按钮挡住了按键怎么移动或隐藏？",

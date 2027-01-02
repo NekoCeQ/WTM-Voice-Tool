@@ -1,6 +1,7 @@
 package com.wtmt.voicechanger.storage
 
 import android.content.Context
+import android.os.Build
 import com.wtmt.voicechanger.data.ConfigStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,9 +38,14 @@ class StorageManager(
     private val refreshMutex = Mutex()
 
     private fun resolveExplicitMode(raw: AccessMode): AccessMode {
+        val isWirelessAdbSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        if (raw == AccessMode.WIRELESS_ADB && !isWirelessAdbSupported) {
+            configStore.update { it.copy(preferredAccessMode = AccessMode.SHIZUKU) }
+            return AccessMode.SHIZUKU
+        }
         if (raw != AccessMode.AUTO && raw in providers) return raw
         // One-time migration for legacy configs that stored AUTO
-        val migrated = if (configStore.current.adbPairedOnce) {
+        val migrated = if (configStore.current.adbPairedOnce && isWirelessAdbSupported) {
             AccessMode.WIRELESS_ADB
         } else {
             AccessMode.SHIZUKU
@@ -59,11 +65,19 @@ class StorageManager(
     )
     val overview: StateFlow<StorageOverview> = _overview.asStateFlow()
 
+    private val _shizukuSnapshot = MutableStateFlow(shizukuProvider.captureSnapshot())
+    val shizukuSnapshot: StateFlow<ShizukuSnapshot> = _shizukuSnapshot.asStateFlow()
+
+    fun refreshShizukuSnapshot(): ShizukuSnapshot {
+        return shizukuProvider.captureSnapshot().also { _shizukuSnapshot.value = it }
+    }
+
     suspend fun refreshStatuses(): StorageOverview = refreshMutex.withLock {
         val cfg = configStore.current
         val selectedMode = resolveExplicitMode(cfg.preferredAccessMode)
         val targetDir = cfg.resolvedSoundDir
         val statuses = linkedMapOf<AccessMode, ProviderStatus>()
+        refreshShizukuSnapshot()
 
         // Always perform full availability check on the user's selected mode.
         // For unselected Shizuku, do a lightweight non-blocking check so it never stalls other modes.
@@ -112,32 +126,49 @@ class StorageManager(
         }
     }
 
-    suspend fun isActiveProviderStillAlive(): Boolean = refreshMutex.withLock {
-        val current = _overview.value
-        val activeMode = current.activeProviderMode ?: return@withLock false
-        val targetDir = current.targetDir
-        val provider = providers[activeMode] ?: return@withLock false
-        val status = runCatching {
-            kotlinx.coroutines.withTimeout(5_000L) {
+    suspend fun verifySelectedProviderOnResume(): StorageOverview = refreshMutex.withLock {
+        refreshShizukuSnapshot()
+        val cfg = configStore.current
+        val selectedMode = resolveExplicitMode(cfg.preferredAccessMode)
+        val targetDir = cfg.resolvedSoundDir
+        val provider = providers.getValue(selectedMode)
+        val checkedStatus = runCatching {
+            kotlinx.coroutines.withTimeout(6_000L) {
                 provider.checkAvailability(targetDir)
             }
-        }.getOrNull()
-        val alive = status?.isReady == true
-        if (!alive && _overview.value.activeProviderMode == activeMode) {
-            _overview.value = _overview.value.copy(
-                activeProviderMode = null,
-                statuses = if (status != null) {
-                    _overview.value.statuses + (activeMode to status)
-                } else {
-                    _overview.value.statuses
-                }
+        }.getOrElse { err ->
+            if (err is kotlinx.coroutines.CancellationException && err !is kotlinx.coroutines.TimeoutCancellationException) throw err
+            ProviderStatus(
+                mode = selectedMode,
+                state = ProviderState.UNAVAILABLE,
+                message = "${selectedMode.shortLabel} 检测超时或服务已停止，请重新启动后重试"
             )
         }
-        alive
+        val updatedStatuses = _overview.value.statuses.toMutableMap()
+        updatedStatuses[selectedMode] = checkedStatus
+        if (selectedMode != AccessMode.SHIZUKU) {
+            updatedStatuses[AccessMode.SHIZUKU] = shizukuProvider.checkLightweightStatus()
+        }
+        val activeMode: AccessMode? = selectedMode.takeIf { checkedStatus.isReady }
+        val dirExists = activeMode?.let { providers[it]?.exists(targetDir) == true } ?: false
+        val result = StorageOverview(
+            selectedMode = selectedMode,
+            activeProviderMode = activeMode,
+            statuses = updatedStatuses,
+            targetDir = targetDir,
+            targetDirExists = dirExists
+        )
+        if (resolveExplicitMode(configStore.current.preferredAccessMode) == selectedMode) {
+            _overview.value = result
+        }
+        return@withLock _overview.value
     }
+
+    suspend fun isActiveProviderStillAlive(): Boolean = verifySelectedProviderOnResume().isReady
 
     fun selectExplicitMode(mode: AccessMode) {
         if (mode == AccessMode.AUTO || mode !in providers) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && mode == AccessMode.WIRELESS_ADB) return
         configStore.update { it.copy(preferredAccessMode = mode) }
         // Invalidate stale active provider immediately so callers never hit the previous engine before refresh
         _overview.value = _overview.value.copy(
@@ -152,13 +183,16 @@ class StorageManager(
         return refreshStatuses()
     }
 
-    fun requestShizukuPermission() {
+    fun requestShizukuPermission(): Boolean {
         selectExplicitMode(AccessMode.SHIZUKU)
-        shizukuProvider.requestPermission()
+        val launched = shizukuProvider.requestPermission()
+        refreshShizukuSnapshot()
+        return launched
     }
 
     fun onShizukuBinderDead() {
         shizukuProvider.resetConnection()
+        refreshShizukuSnapshot()
     }
 
     suspend fun pairWirelessAdb(host: String, port: Int, code: String): Result<Unit> {

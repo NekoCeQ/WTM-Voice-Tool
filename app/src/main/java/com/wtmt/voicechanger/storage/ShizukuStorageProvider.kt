@@ -24,6 +24,13 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.lang.reflect.Method
 
+data class ShizukuSnapshot(
+    val isInstalled: Boolean = false,
+    val isBinderAlive: Boolean = false,
+    val isPreV11: Boolean = false,
+    val isPermissionGranted: Boolean = false
+)
+
 class ShizukuStorageProvider(
     private val context: Context,
     private val expectedPackageNameProvider: () -> String? = { null }
@@ -251,10 +258,36 @@ class ShizukuStorageProvider(
         return "'" + path.replace("'", "'\\''") + "'"
     }
 
-    fun requestPermission(requestCode: Int = SHIZUKU_PERMISSION_REQUEST_CODE) {
-        if (Shizuku.pingBinder() && !Shizuku.isPreV11()) {
-            Shizuku.requestPermission(requestCode)
+    fun captureSnapshot(): ShizukuSnapshot {
+        val installed = isShizukuAppInstalled()
+        val binderAlive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        val preV11 = if (binderAlive) {
+            runCatching { Shizuku.isPreV11() }.getOrDefault(false)
+        } else {
+            false
         }
+        val permissionGranted = if (binderAlive && !preV11) {
+            runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }
+                .getOrDefault(false)
+        } else {
+            false
+        }
+        return ShizukuSnapshot(
+            isInstalled = installed,
+            isBinderAlive = binderAlive,
+            isPreV11 = preV11,
+            isPermissionGranted = permissionGranted
+        )
+    }
+
+    fun requestPermission(requestCode: Int = SHIZUKU_PERMISSION_REQUEST_CODE): Boolean {
+        val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        val preV11 = if (alive) runCatching { Shizuku.isPreV11() }.getOrDefault(false) else false
+        if (alive && !preV11) {
+            Shizuku.requestPermission(requestCode)
+            return true
+        }
+        return false
     }
 
     fun checkLightweightStatus(): ProviderStatus {

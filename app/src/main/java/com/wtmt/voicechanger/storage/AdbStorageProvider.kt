@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import com.wtmt.voicechanger.BuildConfig
 import com.wtmt.voicechanger.adb.AdbDaemonClient
+import com.wtmt.voicechanger.adb.AdbErrorCategory
+import com.wtmt.voicechanger.adb.AdbErrorMapper
 import com.wtmt.voicechanger.adb.WtmAdbConnectionManager
 import com.wtmt.voicechanger.data.ConfigStore
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +58,11 @@ class AdbStorageProvider(
             manualHost = manualHost,
             manualConnectPort = manualConnectPort,
             allowedPackageName = configStore.current.packageName
-        ).map { ping ->
+        ).onFailure { e ->
+            if (AdbErrorMapper.map(e, isPairingStage = false).category == AdbErrorCategory.PAIRING_REQUIRED) {
+                configStore.update { it.copy(adbPairedOnce = false) }
+            }
+        }.map { ping ->
             configStore.update { it.copy(adbPairedOnce = true) }
             val uidLabel = when (ping.uid) {
                 0 -> "Root/UID 0"
@@ -77,7 +83,7 @@ class AdbStorageProvider(
                 return@withContext ProviderStatus(
                     mode = mode,
                     state = ProviderState.UNAVAILABLE,
-                    message = "内置无线调试需要 Android 11 及以上系统"
+                    message = "需要 Android 11 及以上，请改用 Shizuku 或 Root"
                 )
             }
 

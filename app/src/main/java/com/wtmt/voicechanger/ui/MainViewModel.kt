@@ -1,16 +1,26 @@
 package com.wtmt.voicechanger.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wtmt.voicechanger.BuildConfig
 import com.wtmt.voicechanger.WtmVoiceApp
+import com.wtmt.voicechanger.adb.AdbErrorCategory
+import com.wtmt.voicechanger.adb.AdbErrorMapper
+import com.wtmt.voicechanger.adb.AdbMappedError
+import com.wtmt.voicechanger.adb.AdbNetworkGuard
 import com.wtmt.voicechanger.adb.AdbPairingService
 import com.wtmt.voicechanger.adb.AdbPairingUiState
+import com.wtmt.voicechanger.adb.AdbRecoveryAction
 import com.wtmt.voicechanger.adapter.LanguageTarget
 import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcAdaptSession
@@ -52,6 +62,7 @@ import com.wtmt.voicechanger.service.HotSwapStatus
 import com.wtmt.voicechanger.storage.AccessMode
 import com.wtmt.voicechanger.storage.GameFileEntry
 import com.wtmt.voicechanger.storage.PathSafetyGuard
+import com.wtmt.voicechanger.storage.ShizukuSnapshot
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.studio.ReplacedSlotAudio
 import com.wtmt.voicechanger.studio.StudioDraftStore
@@ -62,6 +73,9 @@ import com.wtmt.voicechanger.update.UpdateCheckOutcome
 import com.wtmt.voicechanger.update.UpdateChecker
 import com.wtmt.voicechanger.util.AppLogger
 import com.wtmt.voicechanger.util.DiagnosticLogStats
+import com.wtmt.voicechanger.util.OemPermissionGuide
+import com.wtmt.voicechanger.util.PermissionDiagnosticsFormatter
+import com.wtmt.voicechanger.util.PermissionDiagnosticsSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
@@ -82,6 +96,20 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+data class ManualAdbSheetUiState(
+    val visible: Boolean = false,
+    val modeIndex: Int = 0, // 0 = 手动配对, 1 = 指定端口激活
+    val isSubmitting: Boolean = false,
+    val errorMessage: String? = null,
+    val recoveryAction: AdbRecoveryAction? = null
+)
+
+data class PermissionFailureTrackerState(
+    val consecutiveFailures: Int = 0,
+    val lastFailedStep: String = "",
+    val lastRawException: String? = null
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as WtmVoiceApp
@@ -96,10 +124,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val config: StateFlow<AppConfig> = configStore.config
     val storageOverview: StateFlow<StorageOverview> = storageManager.overview
+    val shizukuSnapshot: StateFlow<ShizukuSnapshot> = storageManager.shizukuSnapshot
     val packs: StateFlow<List<VoicePack>> = repository.packs
     val backupManifest: StateFlow<BackupManifest> = repository.backupManifest
     val hotSwapStatus: StateFlow<HotSwapStatus> = HotSwapService.status
     val adbPairingState: StateFlow<AdbPairingUiState> = AdbPairingService.state
+
+    private val _shizukuPermissionDenied = MutableStateFlow(false)
+    val shizukuPermissionDenied: StateFlow<Boolean> = _shizukuPermissionDenied.asStateFlow()
+
+    private val _adbLastError = MutableStateFlow<AdbMappedError?>(null)
+    val adbLastError: StateFlow<AdbMappedError?> = _adbLastError.asStateFlow()
+
+    private val _manualAdbSheetState = MutableStateFlow(ManualAdbSheetUiState())
+    val manualAdbSheetState: StateFlow<ManualAdbSheetUiState> = _manualAdbSheetState.asStateFlow()
+
+    private val _permissionFailureState = MutableStateFlow(PermissionFailureTrackerState())
+    val permissionFailureState: StateFlow<PermissionFailureTrackerState> = _permissionFailureState.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(AppTab.HOME)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -207,6 +248,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "检测到上次尚有未还原的语音包修改文件，如进游戏校验异常请先点「还原原版」",
                     ToastLevel.WARNING
                 )
+            }
+        }
+        viewModelScope.launch {
+            var lastTimedOut = false
+            var lastStartError: String? = null
+            adbPairingState.collect { st ->
+                if (st.isTimedOut && !lastTimedOut) {
+                    recordPermissionFailure("mDNS 配对端口发现超时", st.lastRawException ?: st.statusMessage)
+                }
+                if (!st.startError.isNullOrBlank() && st.startError != lastStartError) {
+                    recordPermissionFailure("mDNS 配对端口发现启动失败", st.lastRawException ?: st.startError)
+                }
+                lastTimedOut = st.isTimedOut
+                lastStartError = st.startError
             }
         }
         if (configStore.current.autoCheckUpdates) {
@@ -360,6 +415,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun notifyToast(msg: String) {
+        toast(msg)
+    }
+
     private fun toast(msg: String, level: ToastLevel? = null) {
         val resolved = level ?: inferToastLevel(msg)
         AppLogger.i("UI", msg)
@@ -391,18 +450,100 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== Storage & Permissions ====================
 
-    fun verifyStorageOnResume() {
-        if (!storageOverview.value.isReady) {
-            refreshStorageAndGameDir()
-            return
+    private fun recordPermissionFailure(step: String, rawException: String?) {
+        _permissionFailureState.update {
+            it.copy(
+                consecutiveFailures = it.consecutiveFailures + 1,
+                lastFailedStep = step,
+                lastRawException = rawException ?: it.lastRawException
+            )
         }
-        viewModelScope.launch {
-            val alive = storageManager.isActiveProviderStillAlive()
-            if (!alive) {
-                _gameFiles.value = emptyList()
-                AppLogger.w("Storage", "active provider went offline on resume")
+    }
+
+    private fun resetPermissionFailures() {
+        _permissionFailureState.value = PermissionFailureTrackerState()
+    }
+
+    fun buildPermissionDiagnosticsText(): String {
+        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED &&
+                NotificationManagerCompat.from(app).areNotificationsEnabled()
+        } else {
+            NotificationManagerCompat.from(app).areNotificationsEnabled()
+        }
+        val shizuku = storageManager.refreshShizukuSnapshot()
+        val pairing = adbPairingState.value
+        val failure = permissionFailureState.value
+        val rawException = failure.lastRawException
+            ?: _adbLastError.value?.rawDetail
+            ?: pairing.lastRawException
+        val snapshot = PermissionDiagnosticsSnapshot(
+            deviceModel = Build.MODEL.orEmpty(),
+            manufacturer = Build.MANUFACTURER.orEmpty(),
+            androidVersion = Build.VERSION.RELEASE.orEmpty(),
+            sdkInt = Build.VERSION.SDK_INT,
+            currentEngine = storageOverview.value.selectedMode.shortLabel,
+            failedStep = failure.lastFailedStep,
+            notificationPermissionGranted = notifGranted,
+            wifiConnected = AdbNetworkGuard.isWifiConnected(app),
+            mdnsPortDiscovered = pairing.hasDiscoveredPortEver || pairing.discoveredPort > 0,
+            shizukuInstalled = shizuku.isInstalled,
+            shizukuRunning = shizuku.isBinderAlive,
+            shizukuAuthorized = shizuku.isPermissionGranted,
+            shizukuBinderAlive = shizuku.isBinderAlive,
+            lastRawException = rawException
+        )
+        val secrets = listOfNotNull(configStore.current.adbDaemonToken.takeIf { it.isNotBlank() })
+        return PermissionDiagnosticsFormatter.format(snapshot, sensitiveValues = secrets)
+    }
+
+    fun verifyStorageOnResume() {
+        val generation = synchronized(refreshStorageLock) {
+            refreshStorageGeneration += 1
+            refreshStorageJob?.cancel()
+            refreshStorageGeneration
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val overview = storageManager.verifySelectedProviderOnResume()
+                val isLatest = synchronized(refreshStorageLock) { refreshStorageGeneration == generation }
+                if (!isLatest) return@launch
+                if (shizukuSnapshot.value.isPermissionGranted) {
+                    _shizukuPermissionDenied.value = false
+                }
+                if (overview.statuses[AccessMode.WIRELESS_ADB]?.isReady == true) {
+                    _adbLastError.value = null
+                }
+                if (overview.isReady) {
+                    resetPermissionFailures()
+                    if (_gameFiles.value.isEmpty()) {
+                        scanGameSoundDir(silent = true)
+                    }
+                } else {
+                    _gameFiles.value = emptyList()
+                    AppLogger.w(
+                        "Storage",
+                        "selected provider unavailable on resume: mode=${overview.selectedMode}, state=${overview.selectedStatus?.state}"
+                    )
+                }
+            } finally {
+                synchronized(refreshStorageLock) {
+                    if (refreshStorageGeneration == generation) {
+                        refreshStorageJob = null
+                    }
+                }
             }
         }
+        val shouldStart = synchronized(refreshStorageLock) {
+            if (refreshStorageGeneration == generation) {
+                refreshStorageJob = job
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldStart) job.start() else job.cancel()
     }
 
     fun refreshStorageAndGameDir() {
@@ -422,7 +563,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "refreshStatuses: selected=${overview.selectedMode.name}, ready=${overview.isReady}, " +
                         "state=${selectedStatus?.state}, msg=${selectedStatus?.message}"
                 )
+                if (shizukuSnapshot.value.isPermissionGranted) {
+                    _shizukuPermissionDenied.value = false
+                }
+                if (overview.statuses[AccessMode.WIRELESS_ADB]?.isReady == true) {
+                    _adbLastError.value = null
+                }
                 if (overview.isReady) {
+                    resetPermissionFailures()
                     scanGameSoundDir(silent = true)
                 } else {
                     _gameFiles.value = emptyList()
@@ -452,16 +600,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val overview = storageManager.requestRootAndRefresh()
             clearBusyTask(token)
             if (overview.statuses[AccessMode.ROOT]?.isReady == true) {
+                resetPermissionFailures()
                 toast("Root 权限已获取")
                 scanGameSoundDir(silent = true)
             } else {
-                toast(overview.statuses[AccessMode.ROOT]?.message ?: "Root 授权失败")
+                val msg = overview.statuses[AccessMode.ROOT]?.message ?: "Root 授权失败"
+                recordPermissionFailure("Root 授权", msg)
+                toast(msg)
             }
         }
     }
 
     fun requestShizukuPermission() {
-        storageManager.requestShizukuPermission()
+        val launched = storageManager.requestShizukuPermission()
+        if (!launched) {
+            recordPermissionFailure("Shizuku 申请授权（服务未启动）", "Shizuku binder unavailable")
+            refreshStorageAndGameDir()
+            toast("Shizuku 服务尚未启动，请先打开 Shizuku 启动服务")
+        }
+    }
+
+    fun onShizukuPermissionGranted() {
+        _shizukuPermissionDenied.value = false
+        resetPermissionFailures()
+        storageManager.refreshShizukuSnapshot()
+        refreshStorageAndGameDir()
+        toast("Shizuku 授权成功")
+    }
+
+    fun onShizukuPermissionDenied() {
+        _shizukuPermissionDenied.value = true
+        recordPermissionFailure("Shizuku 授权被拒", "PERMISSION_DENIED")
+        storageManager.refreshShizukuSnapshot()
+        refreshStorageAndGameDir()
+        toast("已拒绝 Shizuku 授权，可点击「授权」重新申请")
     }
 
     fun onShizukuBinderDead() {
@@ -469,9 +641,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshStorageAndGameDir()
     }
 
-    fun startWirelessAdbNotificationPairing() {
+    fun startWirelessAdbNotificationPairing(): Boolean {
+        if (!AdbNetworkGuard.isWifiConnected(app)) {
+            val mapped = AdbErrorMapper.map(IllegalStateException("请先连接 Wi-Fi"), isPairingStage = true)
+            _adbLastError.value = mapped
+            recordPermissionFailure("无线 ADB 通知栏配对", "Wi-Fi not connected")
+            toast("请先连接 Wi-Fi")
+            return false
+        }
         AdbPairingService.startPairingSearch(app)
         toast("已开启通知栏配对监听，请在系统「无线调试」中点「使用配对码配对设备」")
+        return true
+    }
+
+    fun onNotificationPermissionDeniedForPairing() {
+        recordPermissionFailure("通知权限被拒导致配对中止", "POST_NOTIFICATIONS denied")
+        toast("未授予通知权限，无法在通知栏输入配对码，已为你打开手动配对")
+        openManualAdbSheet(
+            modeIndex = 0,
+            hintMessage = "未授予通知权限，请直接在此填写系统无线调试的配对端口与 6 位配对码"
+        )
+    }
+
+    fun openManualAdbSheet(modeIndex: Int? = null, hintMessage: String? = null) {
+        val targetMode = modeIndex ?: if (config.value.adbPairedOnce) 1 else 0
+        _manualAdbSheetState.value = ManualAdbSheetUiState(
+            visible = true,
+            modeIndex = targetMode.coerceIn(0, 1),
+            isSubmitting = false,
+            errorMessage = hintMessage,
+            recoveryAction = null
+        )
+    }
+
+    fun setManualAdbSheetMode(modeIndex: Int) {
+        _manualAdbSheetState.update {
+            it.copy(modeIndex = modeIndex.coerceIn(0, 1), errorMessage = null, recoveryAction = null)
+        }
+    }
+
+    fun dismissManualAdbSheet() {
+        _manualAdbSheetState.value = ManualAdbSheetUiState()
     }
 
     fun stopWirelessAdbNotificationPairing() {
@@ -481,35 +691,132 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pairAndActivateWirelessAdbManual(host: String, pairingPort: Int, pairingCode: String) {
         runExclusiveTask { token ->
-            setBusyTask(token, BusyTask("无线调试配对", "正在与本机 adbd 建立 TLS 配对..."))
-            val pairRes = storageManager.pairWirelessAdb(host, pairingPort, pairingCode)
-            if (pairRes.isFailure) {
+            try {
+                _manualAdbSheetState.update {
+                    it.copy(isSubmitting = true, errorMessage = null, recoveryAction = null)
+                }
+                setBusyTask(token, BusyTask("无线调试配对", "正在与本机 adbd 建立 TLS 配对..."))
+                val pairRes = storageManager.pairWirelessAdb(host, pairingPort, pairingCode)
+                if (pairRes.isFailure) {
+                    clearBusyTask(token)
+                    val mapped = pairRes.exceptionOrNull()?.let {
+                        AdbErrorMapper.map(it, isPairingStage = true)
+                    } ?: AdbMappedError(
+                        category = AdbErrorCategory.PAIRING_CODE_INVALID,
+                        userMessage = "配对失败：配对码可能输入有误，或配对端口已过期，请重新打开系统配对弹窗后填写新端口",
+                        primaryAction = AdbRecoveryAction.ENTER_PORT,
+                        secondaryAction = AdbRecoveryAction.OPEN_WIRELESS_DEBUG,
+                        rawDetail = "unknown pair failure"
+                    )
+                    _adbLastError.value = mapped
+                    recordPermissionFailure("无线 ADB 手动配对", mapped.rawDetail)
+                    _manualAdbSheetState.update {
+                        it.copy(
+                            visible = true,
+                            isSubmitting = false,
+                            errorMessage = mapped.userMessage,
+                            recoveryAction = mapped.primaryAction
+                        )
+                    }
+                    toast(mapped.userMessage)
+                    return@runExclusiveTask
+                }
+                setBusyTask(token, BusyTask("激活离线保活", "配对成功，正在启动独立离线守护进程..."))
+                val actRes = storageManager.activateWirelessAdbDaemon()
                 clearBusyTask(token)
-                toast("配对失败: ${pairRes.exceptionOrNull()?.message ?: "未知错误"}")
-                return@runExclusiveTask
-            }
-            setBusyTask(token, BusyTask("激活离线保活", "配对成功，正在启动独立离线守护进程..."))
-            val actRes = storageManager.activateWirelessAdbDaemon()
-            clearBusyTask(token)
-            actRes.onSuccess { msg ->
-                toast(msg)
-                scanGameSoundDir(silent = true)
-            }.onFailure { e ->
-                toast("配对成功，但自动激活未完成: ${e.message}（可手动点「一键激活保活」）")
+                actRes.onSuccess { msg ->
+                    _adbLastError.value = null
+                    resetPermissionFailures()
+                    dismissManualAdbSheet()
+                    if (adbPairingState.value.isSearching || adbPairingState.value.startError != null) {
+                        AdbPairingService.stopPairingSearch(app)
+                    }
+                    toast(msg)
+                    scanGameSoundDir(silent = true)
+                }.onFailure { e ->
+                    val mapped = withOemActivationTip(AdbErrorMapper.map(e, isPairingStage = false))
+                    _adbLastError.value = mapped
+                    recordPermissionFailure("无线 ADB 配对后自动激活", mapped.rawDetail)
+                    _manualAdbSheetState.update {
+                        it.copy(
+                            visible = true,
+                            modeIndex = 1,
+                            isSubmitting = false,
+                            errorMessage = "配对已成功，但自动激活未完成：${mapped.userMessage}",
+                            recoveryAction = mapped.primaryAction
+                        )
+                    }
+                    toast("配对成功，但自动激活未完成：${mapped.userMessage}")
+                }
+            } finally {
+                _manualAdbSheetState.update { if (it.isSubmitting) it.copy(isSubmitting = false) else it }
             }
         }
     }
 
+    private fun withOemActivationTip(mapped: AdbMappedError): AdbMappedError {
+        return if (mapped.category != AdbErrorCategory.NETWORK_ISSUE &&
+            mapped.category != AdbErrorCategory.SECURITY_BLOCKED
+        ) {
+            mapped.copy(userMessage = OemPermissionGuide.appendActivationTip(mapped.userMessage))
+        } else {
+            mapped
+        }
+    }
+
     fun activateWirelessAdbDaemon(manualHost: String? = null, manualPort: Int? = null) {
+        val fromSheet = _manualAdbSheetState.value.visible
         runExclusiveTask { token ->
-            setBusyTask(token, BusyTask("激活无线 ADB 保活", "正在连接本机无线调试并启动独立守护进程..."))
-            val res = storageManager.activateWirelessAdbDaemon(manualHost, manualPort)
-            clearBusyTask(token)
-            res.onSuccess { msg ->
-                toast(msg)
-                scanGameSoundDir(silent = true)
-            }.onFailure { e ->
-                toast("激活失败: ${e.message}")
+            try {
+                if (fromSheet) {
+                    _manualAdbSheetState.update {
+                        it.copy(isSubmitting = true, errorMessage = null, recoveryAction = null)
+                    }
+                }
+                setBusyTask(token, BusyTask("激活无线 ADB 保活", "正在连接本机无线调试并启动独立守护进程..."))
+                val res = storageManager.activateWirelessAdbDaemon(manualHost, manualPort)
+                clearBusyTask(token)
+                res.onSuccess { msg ->
+                    _adbLastError.value = null
+                    resetPermissionFailures()
+                    if (fromSheet) dismissManualAdbSheet()
+                    if (adbPairingState.value.isSearching || adbPairingState.value.startError != null) {
+                        AdbPairingService.stopPairingSearch(app)
+                    }
+                    toast(msg)
+                    scanGameSoundDir(silent = true)
+                }.onFailure { e ->
+                    val mapped = withOemActivationTip(AdbErrorMapper.map(e, isPairingStage = false))
+                    _adbLastError.value = mapped
+                    recordPermissionFailure(
+                        if (fromSheet || manualPort != null) "无线 ADB 手动端口激活" else "无线 ADB 一键激活",
+                        mapped.rawDetail
+                    )
+                    if (fromSheet) {
+                        _manualAdbSheetState.update {
+                            it.copy(
+                                visible = true,
+                                isSubmitting = false,
+                                errorMessage = mapped.userMessage,
+                                recoveryAction = mapped.primaryAction
+                            )
+                        }
+                    } else if (manualPort == null &&
+                        mapped.category != AdbErrorCategory.PAIRING_REQUIRED &&
+                        mapped.category != AdbErrorCategory.NETWORK_ISSUE
+                    ) {
+                        _manualAdbSheetState.value = ManualAdbSheetUiState(
+                            visible = true,
+                            modeIndex = 1,
+                            isSubmitting = false,
+                            errorMessage = mapped.userMessage,
+                            recoveryAction = AdbRecoveryAction.OPEN_WIRELESS_DEBUG
+                        )
+                    }
+                    toast(mapped.userMessage)
+                }
+            } finally {
+                _manualAdbSheetState.update { if (it.isSubmitting) it.copy(isSubmitting = false) else it }
             }
         }
     }

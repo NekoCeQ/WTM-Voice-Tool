@@ -90,7 +90,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.BuildConfig
+import com.wtmt.voicechanger.adb.AdbErrorCategory
+import com.wtmt.voicechanger.adb.AdbMappedError
 import com.wtmt.voicechanger.adb.AdbPairingUiState
+import com.wtmt.voicechanger.adb.AdbRecoveryAction
+import com.wtmt.voicechanger.ui.ManualAdbSheetUiState
+import com.wtmt.voicechanger.storage.ShizukuSnapshot
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.ThemeAccent
@@ -100,6 +105,7 @@ import com.wtmt.voicechanger.storage.ProviderState
 import com.wtmt.voicechanger.storage.ProviderStatus
 import com.wtmt.voicechanger.storage.StorageOverview
 import com.wtmt.voicechanger.ui.UpdateUiState
+import com.wtmt.voicechanger.util.OemPermissionChecklist
 import com.wtmt.voicechanger.ui.components.GlassCard
 import com.wtmt.voicechanger.ui.components.LocalSpotlightRegistry
 import com.wtmt.voicechanger.ui.components.NonDraggableBottomSheetDialog
@@ -234,6 +240,9 @@ internal fun WirelessAdbProviderCard(
     isSelected: Boolean,
     isPairedOnce: Boolean,
     pairingState: AdbPairingUiState,
+    lastError: AdbMappedError? = null,
+    isSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+    onHandleRecoveryAction: (AdbRecoveryAction) -> Unit = {},
     onSelect: () -> Unit,
     onStartNotificationPairing: () -> Unit,
     onStopNotificationPairing: () -> Unit,
@@ -243,6 +252,52 @@ internal fun WirelessAdbProviderCard(
     onOpenDeveloperOptions: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (!isSupported) {
+        GlassCard(
+            containerColor = WtmColors.SurfaceElevated,
+            borderColor = WtmColors.BorderGlass,
+            shape = ObsidianShapes.CardMedium,
+            modifier = modifier.alpha(0.68f)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = WtmColors.TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "内置无线 ADB（离线保活）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WtmColors.TextMuted
+                        )
+                    }
+                    StatusPill(text = "仅 Android 11+", color = WtmColors.TextMuted)
+                }
+                Text(
+                    text = "需要 Android 11 及以上，请改用 Shizuku 或 Root",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = WtmColors.TextMuted
+                )
+            }
+        }
+        return
+    }
+
     val isReady = status?.isReady == true
     val isSelectedUnavailable = isSelected && !isReady
 
@@ -356,6 +411,44 @@ internal fun WirelessAdbProviderCard(
                 )
             }
 
+            if (!isReady && lastError != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ObsidianShapes.ButtonCompact)
+                        .background(WtmColors.AlertCrimson.copy(alpha = if (WtmColors.IsLight) 0.08f else 0.14f))
+                        .border(0.75.dp, WtmColors.AlertCrimson.copy(alpha = 0.45f), ObsidianShapes.ButtonCompact)
+                        .padding(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = lastError.userMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.AlertCrimson
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { onHandleRecoveryAction(lastError.primaryAction) },
+                                modifier = Modifier.height(32.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                shape = ObsidianShapes.Pill
+                            ) {
+                                Text(lastError.primaryAction.label, style = WtmTextStyles.CompactLabel)
+                            }
+                            lastError.secondaryAction?.let { secondary ->
+                                TextButton(
+                                    onClick = { onHandleRecoveryAction(secondary) },
+                                    modifier = Modifier.height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) {
+                                    Text(secondary.label, style = WtmTextStyles.CompactLabel, color = WtmColors.TextSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(WtmSpacing.sm),
@@ -429,8 +522,9 @@ internal fun WirelessAdbProviderCard(
                     }
 
                     else -> {
+                        val needsRePair = lastError?.category == AdbErrorCategory.PAIRING_REQUIRED
                         ObsidianGradientButton(
-                            text = "通知栏配对",
+                            text = if (needsRePair) "重新配对" else "通知栏配对",
                             onClick = onStartNotificationPairing,
                             height = 40.dp,
                             modifier = Modifier.weight(1f)
@@ -452,13 +546,14 @@ internal fun WirelessAdbProviderCard(
 
 @Composable
 internal fun ManualWirelessAdbSheet(
-    isPairedOnce: Boolean,
+    sheetState: ManualAdbSheetUiState,
+    onSelectMode: (Int) -> Unit,
     onDismiss: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
     onPairManual: (String, Int, String) -> Unit,
     onActivateManual: (String?, Int?) -> Unit
 ) {
-    var modeIndex by remember { mutableStateOf(if (isPairedOnce) 1 else 0) }
+    val modeIndex = sheetState.modeIndex
     var hostText by remember { mutableStateOf("127.0.0.1") }
     var pairingPortText by remember { mutableStateOf("") }
     var pairingCodeText by remember { mutableStateOf("") }
@@ -482,7 +577,7 @@ internal fun ManualWirelessAdbSheet(
                         onClick = onOpenDeveloperOptions,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                     ) {
-                        Text("开发者选项", style = MaterialTheme.typography.labelMedium, color = WtmColors.TechYellow)
+                        Text("打开无线调试", style = MaterialTheme.typography.labelMedium, color = WtmColors.TechYellow)
                     }
                 },
                 onClose = onDismiss
@@ -495,6 +590,34 @@ internal fun ManualWirelessAdbSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (sheetState.errorMessage != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ObsidianShapes.ButtonCompact)
+                            .background(WtmColors.AlertCrimson.copy(alpha = if (WtmColors.IsLight) 0.08f else 0.14f))
+                            .border(0.75.dp, WtmColors.AlertCrimson.copy(alpha = 0.50f), ObsidianShapes.ButtonCompact)
+                            .padding(horizontal = WtmSpacing.md, vertical = WtmSpacing.sm)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = sheetState.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WtmColors.AlertCrimson
+                            )
+                            if (sheetState.recoveryAction == AdbRecoveryAction.OPEN_WIRELESS_DEBUG) {
+                                TextButton(
+                                    onClick = onOpenDeveloperOptions,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Text("打开无线调试", style = WtmTextStyles.CompactLabel, color = WtmColors.TechYellow)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .consumeHorizontalOverscroll()
@@ -503,7 +626,7 @@ internal fun ManualWirelessAdbSheet(
                 ) {
                     FilterChip(
                         selected = modeIndex == 0,
-                        onClick = { modeIndex = 0 },
+                        onClick = { onSelectMode(0) },
                         shape = ObsidianShapes.Pill,
                         colors = wtmFilterChipColors(inSheetOrCard = true),
                         border = wtmFilterChipBorder(selected = modeIndex == 0),
@@ -511,7 +634,7 @@ internal fun ManualWirelessAdbSheet(
                     )
                     FilterChip(
                         selected = modeIndex == 1,
-                        onClick = { modeIndex = 1 },
+                        onClick = { onSelectMode(1) },
                         shape = ObsidianShapes.Pill,
                         colors = wtmFilterChipColors(inSheetOrCard = true),
                         border = wtmFilterChipBorder(selected = modeIndex == 1),
@@ -579,8 +702,8 @@ internal fun ManualWirelessAdbSheet(
             if (modeIndex == 0) {
                 val portInt = pairingPortText.toIntOrNull()
                 ObsidianGradientButton(
-                    text = "立即配对并激活保活",
-                    enabled = portInt != null && portInt in 1..65535 && pairingCodeText.length == 6,
+                    text = if (sheetState.isSubmitting) "正在配对并激活..." else "立即配对并激活保活",
+                    enabled = !sheetState.isSubmitting && portInt != null && portInt in 1..65535 && pairingCodeText.length == 6,
                     onClick = {
                         if (portInt != null) {
                             onPairManual(hostText, portInt, pairingCodeText)
@@ -592,8 +715,8 @@ internal fun ManualWirelessAdbSheet(
                 val connectPortInt = connectPortText.toIntOrNull()
                 val portValid = connectPortText.isBlank() || (connectPortInt != null && connectPortInt in 1..65535)
                 ObsidianGradientButton(
-                    text = "激活离线保活守护进程",
-                    enabled = portValid,
+                    text = if (sheetState.isSubmitting) "正在激活守护进程..." else "激活离线保活守护进程",
+                    enabled = !sheetState.isSubmitting && portValid,
                     onClick = {
                         if (portValid) {
                             onActivateManual(hostText.ifBlank { null }, connectPortInt)
@@ -642,6 +765,72 @@ internal fun SettingsSwitchRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+@Composable
+internal fun ShizukuStatusCard(
+    snapshot: ShizukuSnapshot,
+    status: ProviderStatus?,
+    isSelected: Boolean,
+    permissionDenied: Boolean,
+    onSelect: () -> Unit,
+    onInstallShizuku: () -> Unit,
+    onLaunchShizuku: () -> Unit,
+    onRequestShizuku: () -> Unit,
+    onRefreshAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val actionLabel: String
+    val actionHandler: () -> Unit
+    val hintText: String?
+
+    when {
+        !snapshot.isInstalled && !snapshot.isBinderAlive -> {
+            actionLabel = "安装 Shizuku"
+            actionHandler = onInstallShizuku
+            hintText = "Shizuku 是开源系统权限助手，用于免 Root 安全访问游戏语音目录。"
+        }
+        snapshot.isInstalled && !snapshot.isBinderAlive -> {
+            actionLabel = "打开 Shizuku 启动服务"
+            actionHandler = onLaunchShizuku
+            hintText = "在 Shizuku 里通过无线调试启动，启动后返回本应用会自动刷新。"
+        }
+        snapshot.isBinderAlive && snapshot.isPreV11 -> {
+            actionLabel = "更新 Shizuku"
+            actionHandler = onInstallShizuku
+            hintText = "当前 Shizuku 版本过低，请更新至最新版。"
+        }
+        snapshot.isBinderAlive && !snapshot.isPermissionGranted -> {
+            actionLabel = "授权"
+            actionHandler = onRequestShizuku
+            hintText = if (permissionDenied) {
+                "上次授权已被拒绝，请点击下方「授权」再次申请并在弹窗中允许。"
+            } else {
+                "Shizuku 服务已运行，点击下方按钮完成授权。"
+            }
+        }
+        status?.isReady == true -> {
+            actionLabel = "重新检测"
+            actionHandler = onRefreshAll
+            hintText = null
+        }
+        else -> {
+            actionLabel = "重新连接"
+            actionHandler = if (isSelected) onRefreshAll else onSelect
+            hintText = "已获得授权但服务未连接，点击重试连接。"
+        }
+    }
+
+    ProviderStatusCard(
+        modifier = modifier,
+        title = "Shizuku（推荐）",
+        status = status,
+        isSelected = isSelected,
+        hint = hintText,
+        onSelect = onSelect,
+        actionLabel = actionLabel,
+        onAction = actionHandler
+    )
 }
 
 @Composable
@@ -822,5 +1011,79 @@ internal fun UnavailableReasonBanner(reason: String) {
             style = MaterialTheme.typography.bodySmall,
             color = WtmColors.AlertCrimson
         )
+    }
+}
+
+@Composable
+internal fun OemPermissionChecklistCard(
+    checklist: OemPermissionChecklist,
+    defaultExpanded: Boolean,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember(checklist.family) { mutableStateOf(defaultExpanded) }
+    LaunchedEffect(defaultExpanded) {
+        if (!defaultExpanded) {
+            expanded = false
+        }
+    }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "oemChecklistArrowRotation"
+    )
+    GlassCard(
+        modifier = modifier,
+        containerColor = WtmColors.SurfaceDark,
+        shape = ObsidianShapes.CardMedium
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(ObsidianShapes.CardMedium)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = checklist.checklistTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = WtmColors.TextPrimary
+                    )
+                    Text(
+                        text = "共 ${checklist.items.size} 条",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WtmColors.TextSecondary
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "收起" else "展开",
+                    tint = WtmColors.TextSecondary,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = arrowRotation }
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    checklist.items.forEachIndexed { index, item ->
+                        Text(
+                            text = "${index + 1}. $item",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WtmColors.TextSecondary
+                        )
+                    }
+                }
+            }
+        }
     }
 }

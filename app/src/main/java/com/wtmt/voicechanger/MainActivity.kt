@@ -186,14 +186,26 @@ class MainActivity : ComponentActivity() {
 
     private var pendingStudioSlotIndex: Int = -1
     private var hasOverlayPermission by mutableStateOf(false)
+    private var pendingAdbNotificationPairingAfterPermission = false
 
     private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (pendingAdbNotificationPairingAfterPermission) {
+                pendingAdbNotificationPairingAfterPermission = false
+                if (granted) {
+                    launchWirelessAdbNotificationPairingFlow()
+                } else {
+                    viewModel.onNotificationPermissionDeniedForPairing()
+                }
+            }
+        }
 
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuStorageProvider.SHIZUKU_PERMISSION_REQUEST_CODE) {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                viewModel.refreshStorageAndGameDir()
+                viewModel.onShizukuPermissionGranted()
+            } else {
+                viewModel.onShizukuPermissionDenied()
             }
         }
     }
@@ -248,6 +260,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingStudioSlotIndex = savedInstanceState?.getInt(KEY_PENDING_STUDIO_SLOT, -1) ?: -1
+        handleExternalIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -554,10 +567,10 @@ class MainActivity : ComponentActivity() {
                                         onOpenDeveloperOptions = { openDeveloperOptionsSettings() },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                         onStartAdbNotificationPairing = {
-                                            ensureNotificationPermission()
-                                            viewModel.startWirelessAdbNotificationPairing()
-                                            openDeveloperOptionsSettings()
-                                        }
+                                            startAdbNotificationPairingWithPermissionGate()
+                                        },
+                                        onInstallShizuku = { openShizukuDownloadPage() },
+                                        onLaunchShizuku = { launchShizukuApp() }
                                     )
                                 }
                                 }
@@ -873,6 +886,68 @@ class MainActivity : ComponentActivity() {
             }
             startActivity(intent)
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleExternalIntent(intent)
+    }
+
+    private fun handleExternalIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.wtmt.voicechanger.adb.AdbPairingService.EXTRA_OPEN_MANUAL_ADB_SHEET, false) == true) {
+            intent.removeExtra(com.wtmt.voicechanger.adb.AdbPairingService.EXTRA_OPEN_MANUAL_ADB_SHEET)
+            val tabIndex = intent.getIntExtra(com.wtmt.voicechanger.adb.AdbPairingService.EXTRA_MANUAL_ADB_TAB, 0)
+            viewModel.selectTab(AppTab.SETTINGS)
+            viewModel.openManualAdbSheet(modeIndex = tabIndex)
+        }
+    }
+
+    private fun openShizukuDownloadPage() {
+        val marketOpened = runCatching {
+            val marketIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("market://details?id=moe.shizuku.privileged.api")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(marketIntent)
+        }.isSuccess
+        if (!marketOpened) {
+            openExternalUrl("https://github.com/RikkaApps/Shizuku/releases")
+        }
+    }
+
+    private fun launchShizukuApp() {
+        val opened = runCatching {
+            val launchIntent = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                ?: return@runCatching false
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            true
+        }.getOrDefault(false)
+        if (!opened) {
+            viewModel.notifyToast("无法拉起 Shizuku，请手动打开 Shizuku 并通过无线调试启动服务")
+        }
+    }
+
+    private fun launchWirelessAdbNotificationPairingFlow() {
+        if (viewModel.startWirelessAdbNotificationPairing()) {
+            openDeveloperOptionsSettings()
+        }
+    }
+
+    private fun startAdbNotificationPairingWithPermissionGate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingAdbNotificationPairingAfterPermission = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        launchWirelessAdbNotificationPairingFlow()
     }
 
     private fun ensureNotificationPermission() {
@@ -1226,21 +1301,34 @@ private fun SettingsTabHost(
     onOpenConfigWizard: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
-    onStartAdbNotificationPairing: () -> Unit
+    onStartAdbNotificationPairing: () -> Unit,
+    onInstallShizuku: () -> Unit,
+    onLaunchShizuku: () -> Unit
 ) {
     val storageOverview by viewModel.storageOverview.collectAsStateWithLifecycle()
+    val shizukuSnapshot by viewModel.shizukuSnapshot.collectAsStateWithLifecycle()
+    val shizukuPermissionDenied by viewModel.shizukuPermissionDenied.collectAsStateWithLifecycle()
     val backupManifest by viewModel.backupManifest.collectAsStateWithLifecycle()
     val adbPairingState by viewModel.adbPairingState.collectAsStateWithLifecycle()
+    val adbLastError by viewModel.adbLastError.collectAsStateWithLifecycle()
+    val manualAdbSheetState by viewModel.manualAdbSheetState.collectAsStateWithLifecycle()
+    val permissionFailureState by viewModel.permissionFailureState.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val logStats by viewModel.logStats.collectAsStateWithLifecycle()
     val logPreviewText by viewModel.logPreviewText.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     SettingsScreen(
         config = config,
         storageOverview = storageOverview,
+        shizukuSnapshot = shizukuSnapshot,
+        shizukuPermissionDenied = shizukuPermissionDenied,
         backupManifest = backupManifest,
         hasOverlayPermission = hasOverlayPermission,
         adbPairingState = adbPairingState,
+        adbLastError = adbLastError,
+        manualAdbSheetState = manualAdbSheetState,
+        permissionFailureState = permissionFailureState,
         updateState = updateState,
         logStats = logStats,
         logPreviewText = logPreviewText,
@@ -1249,8 +1337,13 @@ private fun SettingsTabHost(
         onSelectAccessMode = { viewModel.setPreferredAccessMode(it) },
         onRequestRoot = { viewModel.requestRootAccess() },
         onRequestShizuku = { viewModel.requestShizukuPermission() },
+        onInstallShizuku = onInstallShizuku,
+        onLaunchShizuku = onLaunchShizuku,
         onStartAdbNotificationPairing = onStartAdbNotificationPairing,
         onStopAdbNotificationPairing = { viewModel.stopWirelessAdbNotificationPairing() },
+        onOpenManualAdbSheet = { modeIndex -> viewModel.openManualAdbSheet(modeIndex) },
+        onSelectManualAdbMode = { viewModel.setManualAdbSheetMode(it) },
+        onDismissManualAdbSheet = { viewModel.dismissManualAdbSheet() },
         onPairAdbManual = { host, port, code ->
             viewModel.pairAndActivateWirelessAdbManual(host, port, code)
         },
@@ -1259,6 +1352,12 @@ private fun SettingsTabHost(
         },
         onStopAdbDaemon = { viewModel.stopWirelessAdbDaemon() },
         onOpenDeveloperOptions = onOpenDeveloperOptions,
+        onCopyPermissionDiagnostics = {
+            val text = viewModel.buildPermissionDiagnosticsText()
+            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("WTMVoiceTool 权限诊断信息", text))
+            viewModel.notifyToast("已复制权限诊断信息（不含敏感令牌）")
+        },
         onRequestOverlayPermission = onRequestOverlayPermission,
         onToggleFloatingOverlay = { viewModel.setEnableFloatingOverlay(it) },
         onToggleAutoRestoreBeforeLaunch = { viewModel.setAutoRestoreBeforeLaunch(it) },

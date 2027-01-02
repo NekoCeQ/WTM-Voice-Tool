@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.ui.components
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -685,17 +686,19 @@ private fun WelcomeQuizStep(
                                 }
                             )
                         )
-                        add(
-                            QuizOptionItem(
-                                title = "内置无线 ADB",
-                                subtitle = "不装第三方工具，配对无线调试即可",
-                                selected = result.accessMode == AccessMode.WIRELESS_ADB,
-                                onClick = {
-                                    onUpdateResult(result.copy(accessMode = AccessMode.WIRELESS_ADB))
-                                    onSelectSubStep(1)
-                                }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            add(
+                                QuizOptionItem(
+                                    title = "内置无线 ADB",
+                                    subtitle = "不装第三方工具，配对无线调试即可",
+                                    selected = result.accessMode == AccessMode.WIRELESS_ADB,
+                                    onClick = {
+                                        onUpdateResult(result.copy(accessMode = AccessMode.WIRELESS_ADB))
+                                        onSelectSubStep(1)
+                                    }
+                                )
                             )
-                        )
+                        }
                         add(
                             QuizOptionItem(
                                 title = "不太懂这些，帮我选最稳的",

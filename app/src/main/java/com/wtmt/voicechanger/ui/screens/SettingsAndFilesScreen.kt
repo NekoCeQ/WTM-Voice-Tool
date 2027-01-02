@@ -88,7 +88,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wtmt.voicechanger.BuildConfig
+import com.wtmt.voicechanger.util.OemPermissionGuide
+import com.wtmt.voicechanger.adb.AdbErrorCategory
+import com.wtmt.voicechanger.adb.AdbMappedError
 import com.wtmt.voicechanger.adb.AdbPairingUiState
+import com.wtmt.voicechanger.adb.AdbRecoveryAction
+import com.wtmt.voicechanger.storage.ShizukuSnapshot
+import com.wtmt.voicechanger.ui.ManualAdbSheetUiState
+import com.wtmt.voicechanger.ui.PermissionFailureTrackerState
 import com.wtmt.voicechanger.data.AppConfig
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.ThemeAccent
@@ -128,9 +135,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 fun SettingsScreen(
     config: AppConfig,
     storageOverview: StorageOverview,
+    shizukuSnapshot: ShizukuSnapshot,
+    shizukuPermissionDenied: Boolean,
     backupManifest: BackupManifest,
     hasOverlayPermission: Boolean,
     adbPairingState: AdbPairingUiState,
+    adbLastError: AdbMappedError?,
+    manualAdbSheetState: ManualAdbSheetUiState,
+    permissionFailureState: PermissionFailureTrackerState = PermissionFailureTrackerState(),
     updateState: UpdateUiState,
     logStats: DiagnosticLogStats,
     logPreviewText: String?,
@@ -139,12 +151,18 @@ fun SettingsScreen(
     onSelectAccessMode: (AccessMode) -> Unit,
     onRequestRoot: () -> Unit,
     onRequestShizuku: () -> Unit,
+    onInstallShizuku: () -> Unit,
+    onLaunchShizuku: () -> Unit,
     onStartAdbNotificationPairing: () -> Unit,
     onStopAdbNotificationPairing: () -> Unit,
+    onOpenManualAdbSheet: (Int?) -> Unit,
+    onSelectManualAdbMode: (Int) -> Unit,
+    onDismissManualAdbSheet: () -> Unit,
     onPairAdbManual: (String, Int, String) -> Unit,
     onActivateAdbDaemon: (String?, Int?) -> Unit,
     onStopAdbDaemon: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
+    onCopyPermissionDiagnostics: () -> Unit = {},
     onRequestOverlayPermission: () -> Unit,
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onToggleAutoRestoreBeforeLaunch: (Boolean) -> Unit,
@@ -180,9 +198,19 @@ fun SettingsScreen(
         customOverrideText = config.customSoundRootOverride.orEmpty()
     }
     var showPathEditor by remember { mutableStateOf(false) }
-    var showManualAdbSheet by remember { mutableStateOf(false) }
     var confirmClearBackup by remember { mutableStateOf(false) }
+    val handleAdbRecoveryAction: (AdbRecoveryAction) -> Unit = { action ->
+        when (action) {
+            AdbRecoveryAction.OPEN_WIRELESS_DEBUG -> onOpenDeveloperOptions()
+            AdbRecoveryAction.RE_PAIR -> onStartAdbNotificationPairing()
+            AdbRecoveryAction.ENTER_PORT -> {
+                val tab = if (adbLastError?.category == AdbErrorCategory.PAIRING_CODE_INVALID) 0 else 1
+                onOpenManualAdbSheet(tab)
+            }
+        }
+    }
     var showOtherEngines by remember { mutableStateOf(false) }
+    val oemChecklist = remember { OemPermissionGuide.forCurrentDevice() }
     LaunchedEffect(storageOverview.selectedMode, storageOverview.isReady) {
         if (storageOverview.isReady) {
             showOtherEngines = false
@@ -360,22 +388,22 @@ fun SettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Active selected engine card pinned at top
                 when (pinnedMode) {
-                    AccessMode.AUTO, AccessMode.SHIZUKU -> ProviderStatusCard(
+                    AccessMode.AUTO, AccessMode.SHIZUKU -> ShizukuStatusCard(
                         modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
-                        title = "Shizuku（推荐）",
+                        snapshot = shizukuSnapshot,
                         status = shizukuStatus,
                         isSelected = pinnedSelected,
-                        hint = if (shizukuStatus?.isReady != true) {
-                            "请先在 Shizuku 内启动服务；若授权列表未刷新，点下方申请按钮后重启 Shizuku 重试。"
-                        } else null,
+                        permissionDenied = shizukuPermissionDenied,
                         onSelect = {
                             if (!pinnedSelected) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectAccessMode(pinnedMode)
                             }
                         },
-                        actionLabel = "申请 Shizuku 授权",
-                        onAction = onRequestShizuku
+                        onInstallShizuku = onInstallShizuku,
+                        onLaunchShizuku = onLaunchShizuku,
+                        onRequestShizuku = onRequestShizuku,
+                        onRefreshAll = onRefreshAll
                     )
                     AccessMode.WIRELESS_ADB -> WirelessAdbProviderCard(
                         modifier = Modifier.spotlightTarget(SpotlightTarget.SETTINGS_SHIZUKU_CARD),
@@ -383,6 +411,8 @@ fun SettingsScreen(
                         isSelected = pinnedSelected,
                         isPairedOnce = config.adbPairedOnce,
                         pairingState = adbPairingState,
+                        lastError = adbLastError,
+                        onHandleRecoveryAction = handleAdbRecoveryAction,
                         onSelect = {
                             if (!pinnedSelected) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -392,7 +422,7 @@ fun SettingsScreen(
                         onStartNotificationPairing = onStartAdbNotificationPairing,
                         onStopNotificationPairing = onStopAdbNotificationPairing,
                         onActivateAuto = { onActivateAdbDaemon(null, null) },
-                        onOpenManualSheet = { showManualAdbSheet = true },
+                        onOpenManualSheet = { onOpenManualAdbSheet(null) },
                         onStopDaemon = onStopAdbDaemon,
                         onOpenDeveloperOptions = onOpenDeveloperOptions
                     )
@@ -409,6 +439,57 @@ fun SettingsScreen(
                         },
                         actionLabel = "申请 / 检测 Root",
                         onAction = onRequestRoot
+                    )
+                }
+
+                if (permissionFailureState.consecutiveFailures >= 2 && !storageOverview.isReady) {
+                    GlassCard(
+                        containerColor = WtmColors.AlertCrimson.copy(alpha = if (WtmColors.IsLight) 0.06f else 0.12f),
+                        borderColor = WtmColors.AlertCrimson.copy(alpha = 0.45f),
+                        shape = ObsidianShapes.CardMedium
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = WtmColors.AlertCrimson,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "已连续失败 ${permissionFailureState.consecutiveFailures} 次",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WtmColors.AlertCrimson
+                                )
+                                Text(
+                                    text = "可复制不含敏感令牌的诊断信息用于排查",
+                                    style = WtmTextStyles.CompactLabel,
+                                    color = WtmColors.TextSecondary
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCopyPermissionDiagnostics,
+                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                shape = ObsidianShapes.Pill
+                            ) {
+                                Text("复制诊断信息", style = WtmTextStyles.CompactLabel)
+                            }
+                        }
+                    }
+                }
+
+                if (pinnedMode != AccessMode.ROOT) {
+                    OemPermissionChecklistCard(
+                        checklist = oemChecklist,
+                        defaultExpanded = !storageOverview.isReady
                     )
                 }
 
@@ -462,17 +543,19 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (pinnedMode != AccessMode.SHIZUKU) {
-                                    ProviderStatusCard(
-                                        title = "Shizuku（推荐）",
+                                    ShizukuStatusCard(
+                                        snapshot = shizukuSnapshot,
                                         status = shizukuStatus,
                                         isSelected = false,
-                                        hint = null,
+                                        permissionDenied = shizukuPermissionDenied,
                                         onSelect = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSelectAccessMode(AccessMode.SHIZUKU)
                                         },
-                                        actionLabel = "申请 Shizuku 授权",
-                                        onAction = onRequestShizuku
+                                        onInstallShizuku = onInstallShizuku,
+                                        onLaunchShizuku = onLaunchShizuku,
+                                        onRequestShizuku = onRequestShizuku,
+                                        onRefreshAll = onRefreshAll
                                     )
                                 }
                                 if (pinnedMode != AccessMode.WIRELESS_ADB) {
@@ -481,6 +564,8 @@ fun SettingsScreen(
                                         isSelected = false,
                                         isPairedOnce = config.adbPairedOnce,
                                         pairingState = adbPairingState,
+                                        lastError = adbLastError,
+                                        onHandleRecoveryAction = handleAdbRecoveryAction,
                                         onSelect = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSelectAccessMode(AccessMode.WIRELESS_ADB)
@@ -488,7 +573,7 @@ fun SettingsScreen(
                                         onStartNotificationPairing = onStartAdbNotificationPairing,
                                         onStopNotificationPairing = onStopAdbNotificationPairing,
                                         onActivateAuto = { onActivateAdbDaemon(null, null) },
-                                        onOpenManualSheet = { showManualAdbSheet = true },
+                                        onOpenManualSheet = { onOpenManualAdbSheet(null) },
                                         onStopDaemon = onStopAdbDaemon,
                                         onOpenDeveloperOptions = onOpenDeveloperOptions
                                     )
@@ -1082,19 +1167,14 @@ fun SettingsScreen(
         )
     }
 
-    if (showManualAdbSheet) {
+    if (manualAdbSheetState.visible) {
         ManualWirelessAdbSheet(
-            isPairedOnce = config.adbPairedOnce,
-            onDismiss = { showManualAdbSheet = false },
+            sheetState = manualAdbSheetState,
+            onSelectMode = onSelectManualAdbMode,
+            onDismiss = onDismissManualAdbSheet,
             onOpenDeveloperOptions = onOpenDeveloperOptions,
-            onPairManual = { host, port, code ->
-                showManualAdbSheet = false
-                onPairAdbManual(host, port, code)
-            },
-            onActivateManual = { host, port ->
-                showManualAdbSheet = false
-                onActivateAdbDaemon(host, port)
-            }
+            onPairManual = onPairAdbManual,
+            onActivateManual = onActivateAdbDaemon
         )
     }
 

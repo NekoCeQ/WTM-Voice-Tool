@@ -3,7 +3,9 @@ package com.wtmt.voicechanger.adb
 import android.content.Context
 import android.os.Build
 import com.wtmt.voicechanger.BuildConfig
+import com.wtmt.voicechanger.util.AppLogger
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
@@ -59,7 +61,7 @@ class WtmAdbConnectionManager private constructor(
     suspend fun pairWireless(host: String, port: Int, pairingCode: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             adbMutex.withLock {
-                runCatching {
+                try {
                     val cleanHost = host.trim().ifEmpty { "127.0.0.1" }
                     require(isLocalDeviceHost(cleanHost)) {
                         "安全拦截：无线调试仅允许连接本机地址（127.0.0.1 或本机当前局域网 IP），已拒绝「$cleanHost」"
@@ -67,8 +69,17 @@ class WtmAdbConnectionManager private constructor(
                     val cleanCode = pairingCode.trim().filter { it.isDigit() }
                     require(port in 1..65535) { "配对端口号无效 ($port)" }
                     require(cleanCode.length == 6) { "请输入 6 位数字配对码" }
+                    if (!AdbNetworkGuard.isWifiConnected(appContext)) {
+                        error("请先连接 Wi-Fi")
+                    }
                     val ok = pair(cleanHost, port, cleanCode)
                     if (!ok) error("无线调试配对未通过，请核对端口与 6 位配对码")
+                    Result.success(Unit)
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    val mapped = AdbErrorMapper.map(e, isPairingStage = true)
+                    AppLogger.e("WirelessADB", "pairWireless failed: ${mapped.rawDetail}")
+                    Result.failure(AdbMappedException(mapped, e))
                 }
             }
         }
@@ -105,6 +116,10 @@ class WtmAdbConnectionManager private constructor(
                 }
             }
 
+            if (!AdbNetworkGuard.isWifiConnected(appContext)) {
+                error("请先连接 Wi-Fi")
+            }
+
             // Always disconnect stale ADB connection before connecting
             runCatching { disconnect() }
 
@@ -118,7 +133,12 @@ class WtmAdbConnectionManager private constructor(
                 // Auto-discover local Wireless Debugging TLS / TCP port via mDNS
                 try {
                     connectTls(appContext, 6_000L)
-                } catch (_: Throwable) {
+                } catch (tlsErr: Throwable) {
+                    if (tlsErr is CancellationException) throw tlsErr
+                    val tlsMapped = AdbErrorMapper.map(tlsErr, isPairingStage = false)
+                    if (tlsMapped.category == AdbErrorCategory.PAIRING_REQUIRED) {
+                        throw AdbMappedException(tlsMapped, tlsErr)
+                    }
                     autoConnect(appContext, 4_000L)
                 }
             }
@@ -205,7 +225,15 @@ class WtmAdbConnectionManager private constructor(
             }
 
             error("守护进程在断开无线调试后未能保活，请确认系统未限制后台进程并重试")
-        }
+        }.fold(
+            onSuccess = { Result.success(it) },
+            onFailure = { e ->
+                if (e is CancellationException) throw e
+                val mapped = AdbErrorMapper.map(e, isPairingStage = false)
+                AppLogger.e("WirelessADB", "activateOfflineDaemon failed: ${mapped.rawDetail}")
+                Result.failure(AdbMappedException(mapped, e))
+            }
+        )
         }
     }
 

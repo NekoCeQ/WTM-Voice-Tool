@@ -6,12 +6,45 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class RootStorageProvider : StorageProvider {
+class RootStorageProvider(
+    private val expectedPackageNameProvider: () -> String? = { null }
+) : StorageProvider {
 
     override val mode: AccessMode = AccessMode.ROOT
 
     private fun quote(path: String): String {
         return "'" + path.replace("'", "'\\''") + "'"
+    }
+
+    private fun buildCanonicalContainmentCheck(safePath: String): String {
+        val pkg = PathSafetyGuard.extractAndroidDataPackage(safePath)
+            ?: error("安全拦截：无法从路径提取有效游戏包名 ($safePath)")
+        val qSafe = quote(safePath)
+        val qPkg = quote(pkg)
+        return """
+            wtmt_p=$qSafe
+            while [ "${'$'}wtmt_p" != "/" ] && [ ! -e "${'$'}wtmt_p" ] && [ ! -L "${'$'}wtmt_p" ]; do
+                wtmt_p=${'$'}(dirname "${'$'}wtmt_p")
+            done
+            if [ -L "${'$'}wtmt_p" ]; then exit 91; fi
+            wtmt_rp=${'$'}(readlink -f "${'$'}wtmt_p" 2>/dev/null || realpath "${'$'}wtmt_p" 2>/dev/null || echo "${'$'}wtmt_p")
+            wtmt_rp=${'$'}(printf '%s' "${'$'}wtmt_rp" | tr 'A-Z' 'a-z')
+            wtmt_ok=0
+            for wtmt_droot in "/storage/emulated/0/Android/data" "/sdcard/Android/data" "/storage/self/primary/Android/data"; do
+                if [ -L "${'$'}{wtmt_droot}/"$qPkg ]; then exit 91; fi
+                if [ -e "${'$'}wtmt_droot" ]; then
+                    wtmt_dr=${'$'}(readlink -f "${'$'}wtmt_droot" 2>/dev/null || realpath "${'$'}wtmt_droot" 2>/dev/null || echo "${'$'}wtmt_droot")
+                    wtmt_dr=${'$'}(printf '%s' "${'$'}wtmt_dr" | tr 'A-Z' 'a-z')
+                    case "${'$'}wtmt_rp" in
+                        "${'$'}wtmt_dr/"$qPkg|"${'$'}wtmt_dr/"$qPkg/*) wtmt_ok=1 ;;
+                        "${'$'}wtmt_dr")
+                            if [ ! -e "${'$'}{wtmt_droot}/"$qPkg ]; then wtmt_ok=1; fi
+                            ;;
+                    esac
+                fi
+            done
+            if [ "${'$'}wtmt_ok" -ne 1 ]; then exit 91; fi
+        """.trimIndent()
     }
 
     override suspend fun checkAvailability(targetDir: String): ProviderStatus =
@@ -69,16 +102,17 @@ class RootStorageProvider : StorageProvider {
     }
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
-        val safePath = PathSafetyGuard.validateGameSoundPath(path).getOrNull() ?: return@withContext false
+        val safePath = PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = expectedPackageNameProvider()).getOrNull() ?: return@withContext false
         Shell.cmd("[ -e ${quote(safePath)} ]").exec().isSuccess
     }
 
     override suspend fun listFiles(dirPath: String, recursive: Boolean): Result<List<GameFileEntry>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val cleanRoot = PathSafetyGuard.validateGameSoundPath(dirPath).getOrThrow()
+                val cleanRoot = PathSafetyGuard.validateGameSoundPath(dirPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val canonicalCheck = buildCanonicalContainmentCheck(cleanRoot)
                 val maxDepthArg = if (recursive) "" else "-maxdepth 1"
-                val cmd = """
+                val cmd = "$canonicalCheck\n" + """
                     if [ -d ${quote(cleanRoot)} ]; then
                         find ${quote(cleanRoot)} -mindepth 1 $maxDepthArg | while IFS= read -r p; do
                             if [ -d "${'$'}p" ]; then
@@ -92,6 +126,9 @@ class RootStorageProvider : StorageProvider {
                     fi
                 """.trimIndent()
                 val res = Shell.cmd(cmd).exec()
+                if (!res.isSuccess && res.code == 91) {
+                    error("安全拦截：目录祖先路径存在符号链接逃逸 ($cleanRoot)")
+                }
                 val prefix = "$cleanRoot/"
                 res.out.mapNotNull { line ->
                     val parts = line.split("|", limit = 4)
@@ -118,10 +155,11 @@ class RootStorageProvider : StorageProvider {
         withContext(Dispatchers.IO) {
             runCatching {
                 require(localSource.exists()) { "本地源文件不存在: ${localSource.absolutePath}" }
-                val safeDest = PathSafetyGuard.validateGameSoundPath(gameDestPath).getOrThrow()
+                val safeDest = PathSafetyGuard.validateGameSoundPath(gameDestPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val canonicalCheck = buildCanonicalContainmentCheck(safeDest)
                 val destParent = File(safeDest).parent ?: error("无效目标路径: $safeDest")
                 val tmpPath = "$destParent/.tmp_wtmt_${System.nanoTime()}"
-                val cmd = """
+                val cmd = "$canonicalCheck\n" + """
                     if [ -L ${quote(safeDest)} ] || [ -L ${quote(destParent)} ]; then exit 91; fi &&
                     mkdir -p ${quote(destParent)} &&
                     cp -f ${quote(localSource.absolutePath)} ${quote(tmpPath)} &&
@@ -142,11 +180,12 @@ class RootStorageProvider : StorageProvider {
     override suspend fun copyFromGame(gameSourcePath: String, localDest: File): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safeSrc = PathSafetyGuard.validateGameSoundPath(gameSourcePath).getOrThrow()
+                val safeSrc = PathSafetyGuard.validateGameSoundPath(gameSourcePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val canonicalCheck = buildCanonicalContainmentCheck(safeSrc)
                 localDest.parentFile?.mkdirs()
                 val tmpLocal = File(localDest.parentFile, ".tmp_root_get_${System.nanoTime()}_${localDest.name}")
                 val uid = Process.myUid()
-                val cmd = """
+                val cmd = "$canonicalCheck\n" + """
                     if [ -L ${quote(safeSrc)} ]; then exit 91; fi &&
                     cp -f ${quote(safeSrc)} ${quote(tmpLocal.absolutePath)} &&
                     (chown $uid:$uid ${quote(tmpLocal.absolutePath)} 2>/dev/null || true) &&
@@ -165,8 +204,9 @@ class RootStorageProvider : StorageProvider {
     override suspend fun deleteGameFile(gamePath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath).getOrThrow()
-                val cmd = "if [ -L ${quote(safePath)} ] || [ -d ${quote(safePath)} ]; then exit 91; fi && rm -f ${quote(safePath)}"
+                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val canonicalCheck = buildCanonicalContainmentCheck(safePath)
+                val cmd = "$canonicalCheck\nif [ -L ${quote(safePath)} ] || [ -d ${quote(safePath)} ]; then exit 91; fi && rm -f ${quote(safePath)}"
                 val res = Shell.cmd(cmd).exec()
                 if (!res.isSuccess) {
                     if (res.code == 91) error("安全拦截：拒绝删除目录或符号链接 ($safePath)")
@@ -178,8 +218,9 @@ class RootStorageProvider : StorageProvider {
     override suspend fun ensureDirectory(dirPath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safeDir = PathSafetyGuard.validateGameSoundPath(dirPath).getOrThrow()
-                val cmd = "if [ -L ${quote(safeDir)} ]; then exit 91; fi && mkdir -p ${quote(safeDir)}"
+                val safeDir = PathSafetyGuard.validateGameSoundPath(dirPath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val canonicalCheck = buildCanonicalContainmentCheck(safeDir)
+                val cmd = "$canonicalCheck\nif [ -L ${quote(safeDir)} ]; then exit 91; fi && mkdir -p ${quote(safeDir)}"
                 val res = Shell.cmd(cmd).exec()
                 if (!res.isSuccess) {
                     if (res.code == 91) error("安全拦截：禁止操作符号链接目录 ($safeDir)")
@@ -191,9 +232,11 @@ class RootStorageProvider : StorageProvider {
     override suspend fun computeSha256(gamePath: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath).getOrThrow()
-                val res = Shell.cmd("sha256sum ${quote(safePath)}").exec()
+                val safePath = PathSafetyGuard.validateGameSoundPath(gamePath, expectedPackageName = expectedPackageNameProvider()).getOrThrow()
+                val canonicalCheck = buildCanonicalContainmentCheck(safePath)
+                val res = Shell.cmd("$canonicalCheck\nsha256sum ${quote(safePath)}").exec()
                 if (!res.isSuccess || res.out.isEmpty()) {
+                    if (res.code == 91) error("安全拦截：禁止对符号链接逃逸路径计算哈希 ($safePath)")
                     error("计算 SHA-256 失败: ${res.err.joinToString("\n")}")
                 }
                 res.out.first().trim().substringBefore(' ').lowercase()

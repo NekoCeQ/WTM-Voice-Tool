@@ -1,7 +1,9 @@
 package com.wtmt.voicechanger
 
 import com.wtmt.voicechanger.adb.AdbDaemonClient
+import com.wtmt.voicechanger.adb.AdbDaemonProtocol
 import com.wtmt.voicechanger.adb.AdbDaemonServer
+import com.wtmt.voicechanger.adb.WtmAdbConnectionManager
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,6 +89,66 @@ class AdbDaemonProtocolTest {
             // Delete file
             goodClient.deletePath(destFile.absolutePath).getOrThrow()
             assertFalse(goodClient.exists(destFile.absolutePath))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `isLocalDeviceHost allows loopback and rejects remote hosts`() {
+        assertTrue(WtmAdbConnectionManager.isLocalDeviceHost("127.0.0.1"))
+        assertTrue(WtmAdbConnectionManager.isLocalDeviceHost("localhost"))
+        assertTrue(WtmAdbConnectionManager.isLocalDeviceHost("::1"))
+        assertTrue(WtmAdbConnectionManager.isLocalDeviceHost("[::1]"))
+        assertFalse(WtmAdbConnectionManager.isLocalDeviceHost(""))
+        assertFalse(WtmAdbConnectionManager.isLocalDeviceHost("198.51.100.42"))
+        assertFalse(WtmAdbConnectionManager.isLocalDeviceHost("example.com"))
+    }
+
+    @Test
+    fun `daemon rejects oversized upload and malformed request without crashing`() {
+        val secret = "test_secret_token_256bit_hex_fedcba9876543210"
+        val allowedRoot = tempFolder.newFolder("allowed_root_guard")
+        val server = AdbDaemonServer(
+            requestedPort = 0,
+            secretToken = secret,
+            daemonVersion = 105,
+            allowedRoots = listOf(allowedRoot.canonicalPath)
+        )
+        server.startAsync()
+        try {
+            val port = server.boundPort
+            val client = AdbDaemonClient(portProvider = { port }, tokenProvider = { secret })
+
+            // Send PUT_FILE declaring size > MAX_TRANSFER_FILE_BYTES
+            java.net.Socket("127.0.0.1", port).use { s ->
+                s.soTimeout = 3_000
+                val out = java.io.DataOutputStream(s.getOutputStream())
+                val input = java.io.DataInputStream(s.getInputStream())
+                out.writeInt(AdbDaemonProtocol.MAGIC)
+                AdbDaemonProtocol.writeString(out, secret)
+                AdbDaemonProtocol.writeString(out, AdbDaemonProtocol.CMD_PUT_FILE)
+                out.writeInt(1)
+                AdbDaemonProtocol.writeString(out, File(allowedRoot, "huge.bank").absolutePath)
+                out.writeLong(AdbDaemonProtocol.MAX_TRANSFER_FILE_BYTES + 1L)
+                out.flush()
+                assertFalse(input.readBoolean())
+                assertTrue(AdbDaemonProtocol.readString(input).contains("too large"))
+            }
+
+            // Send truncated/malformed request
+            java.net.Socket("127.0.0.1", port).use { s ->
+                s.soTimeout = 3_000
+                val out = java.io.DataOutputStream(s.getOutputStream())
+                out.writeInt(AdbDaemonProtocol.MAGIC)
+                out.writeInt(-1)
+                out.flush()
+            }
+
+            // Subsequent normal ping must still succeed
+            val ping = client.ping()
+            assertNotNull(ping)
+            assertEquals(105, ping!!.version)
         } finally {
             server.stop()
         }

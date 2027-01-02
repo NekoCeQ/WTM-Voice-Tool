@@ -24,8 +24,8 @@ class StorageManager(
     context: Context,
     private val configStore: ConfigStore
 ) {
-    val rootProvider = RootStorageProvider()
-    val shizukuProvider = ShizukuStorageProvider(context)
+    val rootProvider = RootStorageProvider(expectedPackageNameProvider = { configStore.current.packageName })
+    val shizukuProvider = ShizukuStorageProvider(context, expectedPackageNameProvider = { configStore.current.packageName })
     val adbProvider = AdbStorageProvider(context, configStore)
 
     private val providers = mapOf(

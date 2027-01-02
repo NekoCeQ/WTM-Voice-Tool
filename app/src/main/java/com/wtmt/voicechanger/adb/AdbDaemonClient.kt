@@ -183,6 +183,9 @@ class AdbDaemonClient(
                 val msg = AdbDaemonProtocol.readString(input)
                 if (!ok) error("无线 ADB 读取失败: $msg")
                 val size = input.readLong()
+                require(size in 0L..AdbDaemonProtocol.MAX_TRANSFER_FILE_BYTES) {
+                    "无线 ADB 返回文件大小异常 ($size)"
+                }
                 FileOutputStream(tmp).use { fos ->
                     val buf = ByteArray(64 * 1024)
                     var remaining = size
@@ -193,6 +196,7 @@ class AdbDaemonClient(
                         fos.write(buf, 0, r)
                         remaining -= r
                     }
+                    require(remaining == 0L) { "无线 ADB 读取文件不完整 (剩余 $remaining B)" }
                     fos.flush()
                 }
             }

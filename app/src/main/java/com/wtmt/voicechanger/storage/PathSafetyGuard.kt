@@ -121,9 +121,27 @@ object PathSafetyGuard {
         return segments.joinToString("/")
     }
 
+    private val ANDROID_PACKAGE_NAME_REGEX = Regex(
+        "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$"
+    )
+
     private val ANDROID_DATA_GAME_SUBPATH_REGEX = Regex(
         "^/(?:storage/emulated/0|sdcard|storage/self/primary)/android/data/([a-z0-9_]+(?:\\.[a-z0-9_]+)+)/(.+)$"
     )
+
+    fun isValidAndroidPackageName(pkg: String): Boolean {
+        val trimmed = pkg.trim()
+        return trimmed.isNotEmpty() && ANDROID_PACKAGE_NAME_REGEX.matches(trimmed)
+    }
+
+    fun extractAndroidDataPackage(rawPath: String): String? {
+        val trimmed = rawPath.trim()
+        if (!trimmed.startsWith("/")) return null
+        val segments = trimmed.split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty() || segments.any { it == "." || it == ".." }) return null
+        val lower = ("/" + segments.joinToString("/")).lowercase()
+        return ANDROID_DATA_GAME_SUBPATH_REGEX.find(lower)?.groupValues?.getOrNull(1)
+    }
 
     val DEFAULT_PRIVILEGED_ROOTS: List<String> = listOf(
         "/storage/emulated/0/Android/data",

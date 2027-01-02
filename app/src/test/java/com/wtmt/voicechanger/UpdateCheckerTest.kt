@@ -3,6 +3,7 @@ package com.wtmt.voicechanger
 import com.wtmt.voicechanger.update.UpdateCheckOutcome
 import com.wtmt.voicechanger.update.UpdateChecker
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,12 +31,12 @@ class UpdateCheckerTest {
                 {
                   "name": "WTMVoiceTool-debug-2.3.0.apk",
                   "size": 12000000,
-                  "browser_download_url": "https://example.com/debug.apk"
+                  "browser_download_url": "https://github.com/NekoCeQ/WTM-Voice-Tool/releases/download/v2.3.0/WTMVoiceTool-debug-2.3.0.apk"
                 },
                 {
                   "name": "WTMVoiceTool-release-2.3.0.apk",
                   "size": 10500000,
-                  "browser_download_url": "https://example.com/release.apk"
+                  "browser_download_url": "https://github.com/NekoCeQ/WTM-Voice-Tool/releases/download/v2.3.0/WTMVoiceTool-release-2.3.0.apk"
                 }
               ]
             }
@@ -46,7 +47,10 @@ class UpdateCheckerTest {
         val release = (outcome as UpdateCheckOutcome.UpdateAvailable).release
         assertEquals("2.3.0", release.versionName)
         assertEquals("WTMVoiceTool-release-2.3.0.apk", release.apkFileName)
-        assertEquals("https://example.com/release.apk", release.apkDownloadUrl)
+        assertEquals(
+            "https://github.com/NekoCeQ/WTM-Voice-Tool/releases/download/v2.3.0/WTMVoiceTool-release-2.3.0.apk",
+            release.apkDownloadUrl
+        )
         assertEquals("2026-12-10", release.publishedAt)
     }
 
@@ -67,5 +71,30 @@ class UpdateCheckerTest {
 
         val newerLocalOutcome = UpdateChecker.parseAndCompare(sampleJson, "2.3.0")
         assertTrue(newerLocalOutcome is UpdateCheckOutcome.UpToDate)
+    }
+
+    @Test
+    fun `parseAndCompare rejects untrusted or http release urls`() {
+        val sampleJson = """
+            {
+              "tag_name": "v2.4.0",
+              "name": "WTMVoiceTool v2.4.0",
+              "body": "Security test",
+              "html_url": "https://evil.example.com/release",
+              "assets": [
+                {
+                  "name": "WTMVoiceTool-release-2.4.0.apk",
+                  "size": 10500000,
+                  "browser_download_url": "http://github.com/NekoCeQ/WTM-Voice-Tool/releases/download/v2.4.0/app.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val outcome = UpdateChecker.parseAndCompare(sampleJson, "2.3.0")
+        assertTrue(outcome is UpdateCheckOutcome.UpdateAvailable)
+        val release = (outcome as UpdateCheckOutcome.UpdateAvailable).release
+        assertEquals(UpdateChecker.RELEASES_PAGE_URL, release.htmlUrl)
+        assertNull(release.apkDownloadUrl)
     }
 }

@@ -69,6 +69,31 @@ class PathSafetyGuardTest {
     }
 
     @Test
+    fun `validates android package names and extracts package from data paths`() {
+        assertTrue(PathSafetyGuard.isValidAndroidPackageName("com.gaijingames.wtm"))
+        assertTrue(PathSafetyGuard.isValidAndroidPackageName("com.gaijingames.wtm_beta"))
+        assertFalse(PathSafetyGuard.isValidAndroidPackageName(""))
+        assertFalse(PathSafetyGuard.isValidAndroidPackageName("notapackage"))
+        assertFalse(PathSafetyGuard.isValidAndroidPackageName("com.gaijin..wtm"))
+        assertFalse(PathSafetyGuard.isValidAndroidPackageName("com.gaijin;rm -rf /"))
+
+        assertEquals(
+            "com.gaijingames.wtm",
+            PathSafetyGuard.extractAndroidDataPackage("/storage/emulated/0/Android/data/com.gaijingames.wtm/files/sound")
+        )
+        assertEquals(
+            "com.gaijingames.wtm",
+            PathSafetyGuard.extractAndroidDataPackage("/sdcard/Android/data/com.gaijingames.wtm/files/sound/")
+        )
+        assertNull(
+            PathSafetyGuard.extractAndroidDataPackage("/storage/emulated/0/Download/files/sound")
+        )
+        assertNull(
+            PathSafetyGuard.extractAndroidDataPackage("/storage/emulated/0/Android/data/com.gaijingames.wtm/../other/files")
+        )
+    }
+
+    @Test
     fun `verifies backup file existence, size, and SHA-256 before restore`() {
         val backupFile = tempFolder.newFile("orig.bank")
         val content = "original-fmod-bank-bytes".toByteArray()

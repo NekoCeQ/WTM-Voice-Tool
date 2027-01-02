@@ -939,8 +939,10 @@ private fun WtLiveSoundCard(
         initialValue = thumbnailUrl?.let { WtLiveImageLoader.getCached(it) },
         key1 = thumbnailUrl
     ) {
-        if (thumbnailUrl != null && value == null) {
-            value = WtLiveImageLoader.load(thumbnailUrl)
+        value = if (thumbnailUrl == null) {
+            null
+        } else {
+            value ?: WtLiveImageLoader.load(thumbnailUrl)
         }
     }
 

@@ -531,6 +531,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateGamePathConfig(packageName: String, soundSubPath: String, customOverride: String): Boolean {
         val newPackageName = packageName.trim().ifEmpty { AppConfig.DEFAULT_PACKAGE_NAME }
+        if (!PathSafetyGuard.isValidAndroidPackageName(newPackageName)) {
+            toast("游戏包名格式无效，请检查（例如 com.gaijingames.wtm）")
+            return false
+        }
         val newSoundSubPath = soundSubPath.trim().trim('/')
         val newCustomOverride = customOverride.trim().ifEmpty { null }
         val candidate = configStore.current.copy(
@@ -538,7 +542,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             soundSubPath = newSoundSubPath,
             customSoundRootOverride = newCustomOverride
         )
-        val validation = PathSafetyGuard.validateGameSoundPath(candidate.resolvedSoundDir)
+        val validation = PathSafetyGuard.validateGameSoundPath(
+            candidate.resolvedSoundDir,
+            expectedPackageName = newPackageName
+        )
         if (validation.isFailure) {
             toast(validation.exceptionOrNull()?.message ?: "目标游戏路径未通过安全校验")
             return false

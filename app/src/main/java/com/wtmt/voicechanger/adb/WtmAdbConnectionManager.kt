@@ -14,6 +14,7 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
+import java.net.NetworkInterface
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
@@ -60,6 +61,9 @@ class WtmAdbConnectionManager private constructor(
             adbMutex.withLock {
                 runCatching {
                     val cleanHost = host.trim().ifEmpty { "127.0.0.1" }
+                    require(isLocalDeviceHost(cleanHost)) {
+                        "安全拦截：无线调试仅允许连接本机地址（127.0.0.1 或本机当前局域网 IP），已拒绝「$cleanHost」"
+                    }
                     val cleanCode = pairingCode.trim().filter { it.isDigit() }
                     require(port in 1..65535) { "配对端口号无效 ($port)" }
                     require(cleanCode.length == 6) { "请输入 6 位数字配对码" }
@@ -99,6 +103,9 @@ class WtmAdbConnectionManager private constructor(
 
             val connected = if (manualConnectPort != null && manualConnectPort in 1..65535) {
                 val host = manualHost?.trim()?.takeIf { it.isNotEmpty() } ?: "127.0.0.1"
+                require(isLocalDeviceHost(host)) {
+                    "安全拦截：无线调试仅允许连接本机地址（127.0.0.1 或本机当前局域网 IP），已拒绝「$host」"
+                }
                 connect(host, manualConnectPort)
             } else {
                 // Auto-discover local Wireless Debugging TLS / TCP port via mDNS
@@ -126,6 +133,8 @@ class WtmAdbConnectionManager private constructor(
                 // Pass daemon token via environment variable instead of CLI args to keep it out of /proc/cmdline
                 val startCmd = buildString {
                     append("trap '' HUP\n")
+                    append("umask 077\n")
+                    append("touch ").append(logPath).append(" && chmod 600 ").append(logPath).append(" 2>/dev/null || true\n")
                     append("pkill -f wtmt_adb_daemon 2>/dev/null || true\n")
                     append("sleep 0.2\n")
                     append("export CLASSPATH=").append(safeApk).append("\n")
@@ -207,6 +216,33 @@ class WtmAdbConnectionManager private constructor(
             val bytes = ByteArray(24)
             SecureRandom().nextBytes(bytes)
             return bytes.joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun isLocalDeviceHost(host: String): Boolean {
+            val normalized = host.trim()
+                .removePrefix("[")
+                .removeSuffix("]")
+                .substringBefore('%')
+                .lowercase()
+            if (normalized.isEmpty()) return false
+            if (normalized == "127.0.0.1" || normalized == "localhost" || normalized == "::1") {
+                return true
+            }
+            return runCatching {
+                val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching false
+                while (interfaces.hasMoreElements()) {
+                    val nif = interfaces.nextElement()
+                    val addrs = nif.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val addrHost = addrs.nextElement().hostAddress
+                            ?.substringBefore('%')
+                            ?.lowercase()
+                            ?: continue
+                        if (addrHost == normalized) return@runCatching true
+                    }
+                }
+                false
+            }.getOrDefault(false)
         }
 
         private fun loadOrCreateKeyPair(context: Context): Pair<PrivateKey, Certificate> {

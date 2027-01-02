@@ -98,15 +98,16 @@ internal class ExclusiveTaskRunner(
             }
         }
         token.job?.cancel()
-        // Safety timeout: if a blocking native/IO call ignores cancellation, unlock UI after 2.5s.
-        // Ownership is checked by token so the old task's finally can never release a newer lock.
+        // If a blocking native/IO call ignores cancellation, keep the lock held until its finally
+        // releases it so concurrent operations can never corrupt files or native buffers.
         scope.launch {
             delay(2500L)
             synchronized(lock) {
-                if (activeToken === token) {
-                    activeToken = null
-                    token.released = true
-                    busyTask.value = null
+                if (activeToken === token && !token.released) {
+                    busyTask.value = busyTask.value?.copy(
+                        message = "后台原生/读写操作仍在安全收尾，请稍候，完成后自动解锁...",
+                        cancellable = false
+                    )
                 }
             }
         }

@@ -864,8 +864,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openExternalUrl(url: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(intent)
@@ -1354,11 +1356,13 @@ private fun UpdateSheetHost(
             onDismiss = { viewModel.dismissUpdateSheet() },
             onDownloadApk = { url ->
                 viewModel.dismissUpdateSheet()
-                onOpenUrl(url)
+                val target = url.takeIf { UpdateChecker.isTrustedReleaseUrl(it) } ?: UpdateChecker.RELEASES_PAGE_URL
+                onOpenUrl(target)
             },
             onOpenReleasePage = { url ->
                 viewModel.dismissUpdateSheet()
-                onOpenUrl(url)
+                val target = url.takeIf { UpdateChecker.isTrustedReleaseUrl(it) } ?: UpdateChecker.RELEASES_PAGE_URL
+                onOpenUrl(target)
             }
         )
     }

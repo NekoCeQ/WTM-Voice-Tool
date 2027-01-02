@@ -192,11 +192,9 @@ app/src/main/
     │   └── AdbStorageProvider.kt      # 内置无线 ADB 离线保活引擎实现
     ├── update/
     │   └── UpdateChecker.kt           # GitHub Releases 版本比对与更新检查引擎
-    ├── wtlive/
+    ├── network/
     │   ├── WtLiveClient.kt            # OkHttp 网络客户端、列表/详情请求与 4 线程分片下载
-    │   ├── WtLiveFeedDiskCache.kt     # 社区列表冷启动磁盘缓存与过期刷新管理
-    │   ├── WtLiveImageLoader.kt       # 缩略图/原图分离加载与 30 MB 图片缓存
-    │   └── WtLiveModels.kt            # WT Live 帖子、筛选、排序与下载状态模型
+    │   └── WtLiveFeedDiskCache.kt     # 社区列表冷启动磁盘缓存与过期刷新管理
     ├── util/
     │   ├── AppIntegrityVerifier.kt    # 官方构建签名 SHA-256 验真工具
     │   └── AppLogger.kt               # 可选本地诊断日志（自动限容轮转）与闪退堆栈捕获

@@ -119,38 +119,48 @@ class AdbStorageProvider(
             }
         }
 
+    private fun validatePath(path: String): Result<String> =
+        PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = configStore.current.packageName)
+
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
-        client.exists(path)
+        val safePath = validatePath(path).getOrNull() ?: return@withContext false
+        client.exists(safePath)
     }
 
     override suspend fun listFiles(dirPath: String, recursive: Boolean): Result<List<GameFileEntry>> =
         withContext(Dispatchers.IO) {
-            client.listFiles(dirPath, recursive)
+            val safeDir = validatePath(dirPath).getOrElse { return@withContext Result.failure(it) }
+            client.listFiles(safeDir, recursive)
         }
 
     override suspend fun copyToGame(localSource: File, gameDestPath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            client.putFile(localSource, gameDestPath)
+            val safeDest = validatePath(gameDestPath).getOrElse { return@withContext Result.failure(it) }
+            client.putFile(localSource, safeDest)
         }
 
     override suspend fun copyFromGame(gameSourcePath: String, localDest: File): Result<Unit> =
         withContext(Dispatchers.IO) {
-            client.getFile(gameSourcePath, localDest)
+            val safeSrc = validatePath(gameSourcePath).getOrElse { return@withContext Result.failure(it) }
+            client.getFile(safeSrc, localDest)
         }
 
     override suspend fun deleteGameFile(gamePath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            client.deletePath(gamePath)
+            val safePath = validatePath(gamePath).getOrElse { return@withContext Result.failure(it) }
+            client.deletePath(safePath)
         }
 
     override suspend fun ensureDirectory(dirPath: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            client.mkdirs(dirPath)
+            val safeDir = validatePath(dirPath).getOrElse { return@withContext Result.failure(it) }
+            client.mkdirs(safeDir)
         }
 
     override suspend fun computeSha256(gamePath: String): Result<String> =
         withContext(Dispatchers.IO) {
-            client.sha256(gamePath)
+            val safePath = validatePath(gamePath).getOrElse { return@withContext Result.failure(it) }
+            client.sha256(safePath)
         }
 
     override suspend fun isProcessRunning(packageName: String): Boolean? =

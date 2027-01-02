@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.util.concurrent.CancellationException
 
@@ -55,6 +56,25 @@ object UpdateChecker {
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
     const val RELEASES_PAGE_URL = "$REPO_URL/releases"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
+
+    internal fun isTrustedReleaseUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com") {
+            return true
+        }
+        if (host == "github.com") {
+            val path = uri.normalize().path?.lowercase() ?: return false
+            if (path.contains("..")) return false
+            return path == "/nekoceq/wtm-voice-tool" ||
+                path.startsWith("/nekoceq/wtm-voice-tool/") ||
+                path == "/nekoqura/wtm-voice-tool" ||
+                path.startsWith("/nekoqura/wtm-voice-tool/")
+        }
+        return false
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -139,8 +159,8 @@ object UpdateChecker {
                 versionName = remoteVersion,
                 releaseTitle = dto.name.ifBlank { "WTMVoiceTool v$remoteVersion" },
                 releaseNotes = dto.body.trim().ifBlank { "包含功能优化与问题修复。" },
-                htmlUrl = dto.htmlUrl.ifBlank { RELEASES_PAGE_URL },
-                apkDownloadUrl = preferredApk?.browserDownloadUrl?.takeIf { it.isNotBlank() },
+                htmlUrl = dto.htmlUrl.trim().takeIf { isTrustedReleaseUrl(it) } ?: RELEASES_PAGE_URL,
+                apkDownloadUrl = preferredApk?.browserDownloadUrl?.trim()?.takeIf { isTrustedReleaseUrl(it) },
                 apkFileName = preferredApk?.name?.takeIf { it.isNotBlank() },
                 apkSizeBytes = preferredApk?.size ?: 0L,
                 publishedAt = dto.publishedAt.take(10)

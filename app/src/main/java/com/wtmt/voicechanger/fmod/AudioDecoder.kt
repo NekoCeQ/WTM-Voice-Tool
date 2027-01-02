@@ -30,19 +30,50 @@ import kotlin.math.roundToInt
 
 object AudioDecoder {
 
+    const val MAX_STUDIO_AUDIO_FILE_BYTES: Long = 64L * 1024L * 1024L
+    const val MAX_DECODED_PCM_SAMPLES: Int = 64 * 1024 * 1024
+
     /**
      * Decodes a WAV/MP3/OGG/M4A/FLAC/AAC audio Uri into 16-bit signed interleaved PCM.
      */
     suspend fun decodeUri(context: Context, uri: Uri): Result<DecodedAudio> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val declaredSize = runCatching {
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(android.provider.OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                            if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx) else -1L
+                        } else -1L
+                    } ?: -1L
+                }.getOrDefault(-1L)
+                if (declaredSize > MAX_STUDIO_AUDIO_FILE_BYTES) {
+                    error("所选音频文件超过 64 MB 安全上限，请压缩或裁剪后重试")
+                }
+
                 val tempFile = File(context.cacheDir, "decode_${System.nanoTime()}.audio")
                 try {
                     val ins = context.contentResolver.openInputStream(uri)
                         ?: error("无法读取所选音频文件")
                     ins.use { input ->
                         tempFile.outputStream().use { output ->
-                            input.copyTo(output, 64 * 1024)
+                            val buf = ByteArray(64 * 1024)
+                            var copied = 0L
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                copied += r
+                                if (copied > MAX_STUDIO_AUDIO_FILE_BYTES) {
+                                    error("所选音频文件超过 64 MB 安全上限，请压缩或裁剪后重试")
+                                }
+                                output.write(buf, 0, r)
+                            }
                         }
                     }
                     decodeFile(tempFile).getOrThrow()
@@ -135,7 +166,10 @@ object AudioDecoder {
                 else -> return null
             }
             val totalSamplesLong = dataLen / bytesPerSample
-            if (totalSamplesLong <= 0L || totalSamplesLong > Int.MAX_VALUE / 2) return null
+            if (totalSamplesLong <= 0L) return null
+            if (totalSamplesLong > MAX_DECODED_PCM_SAMPLES.toLong()) {
+                error("音频文件过长，解码后采样数超过安全上限，请裁剪后重试")
+            }
             val totalSamples = totalSamplesLong.toInt()
             val pcm = ShortArray(totalSamples)
             val bufSamples = 16 * 1024
@@ -253,6 +287,9 @@ object AudioDecoder {
                                 }
                                 outBuf.get(scratch, 0, byteCount)
                                 val shortCount = byteCount / 2
+                                if (totalShorts.toLong() + shortCount.toLong() > MAX_DECODED_PCM_SAMPLES.toLong()) {
+                                    error("音频文件过长，解码后采样数超过安全上限，请裁剪后重试")
+                                }
                                 val chunk = ShortArray(shortCount)
                                 var bi = 0
                                 for (si in 0 until shortCount) {

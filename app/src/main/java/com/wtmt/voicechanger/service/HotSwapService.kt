@@ -242,7 +242,7 @@ class HotSwapService : Service() {
                     } else {
                         updateState(
                             HotSwapStage.WAITING_FOR_LOBBY,
-                            "未找到游戏启动入口，请手动打开游戏进入主界面后点替换"
+                            "未找到游戏启动入口（包名 ${cfg.packageName}），请手动打开游戏进入主界面后点替换，或检查设置中的游戏包名"
                         )
                     }
                 } else {

@@ -14,6 +14,10 @@
 #define FADPCM_FRAME_BYTES       140
 #define FADPCM_SAMPLES_PER_FRAME 256
 
+#define WTM_MAX_CHANNELS      16
+#define WTM_MAX_TOTAL_SAMPLES (128 * 1024 * 1024)
+#define WTM_MAX_OUTPUT_BYTES  (256 * 1024 * 1024)
+
 static const int32_t FADPCM_COEF1[8] = { 0, 60, 122, 115, 98, 0, 0, 0 };
 static const int32_t FADPCM_COEF2[8] = { 0,  0,  60,  52, 55, 0, 0, 0 };
 
@@ -27,12 +31,12 @@ static const float LIMITER_THRESHOLD      = 0.78f;
 static const float LIMITER_CEILING        = 0.90f;  // ~ -0.92 dBFS headroom to prevent post-FADPCM clipping
 static const float LIMITER_HEADROOM       = 0.12f;
 
-static inline void write_s16_le(uint8_t *dst, int offset, int32_t v) {
+static inline void write_s16_le(uint8_t *dst, size_t offset, int32_t v) {
     dst[offset]     = (uint8_t)(v & 0xFF);
     dst[offset + 1] = (uint8_t)((v >> 8) & 0xFF);
 }
 
-static inline void write_u32_le(uint8_t *dst, int offset, uint32_t v) {
+static inline void write_u32_le(uint8_t *dst, size_t offset, uint32_t v) {
     dst[offset]     = (uint8_t)(v & 0xFF);
     dst[offset + 1] = (uint8_t)((v >> 8) & 0xFF);
     dst[offset + 2] = (uint8_t)((v >> 16) & 0xFF);
@@ -40,7 +44,7 @@ static inline void write_u32_le(uint8_t *dst, int offset, uint32_t v) {
 }
 
 static float compute_auto_gain(const int16_t *pcm, int total_samples) {
-    if (total_samples <= 0) return 1.0f;
+    if (total_samples <= 0 || total_samples > WTM_MAX_TOTAL_SAMPLES) return 1.0f;
     double active_sum_sq = 0.0;
     int64_t active_count = 0;
     double total_sum_sq = 0.0;
@@ -82,10 +86,11 @@ static void apply_loudness_inplace(
     int auto_normalize,
     int suppress_noise
 ) {
-    if (total_samples <= 0) return;
+    if (total_samples <= 0 || total_samples > WTM_MAX_TOTAL_SAMPLES) return;
     if (!auto_normalize && fabsf(gain_db) < 0.01f) return;
 
     int ch = (channels > 0) ? channels : 1;
+    if (ch > WTM_MAX_CHANNELS) return;
     int sr = (sample_rate > 0) ? sample_rate : 44100;
     int total_frames = total_samples / ch;
     if (total_frames <= 0) return;
@@ -135,9 +140,9 @@ static void apply_loudness_inplace(
                 int64_t cnt = 0;
                 if (prev_x && prev_y) {
                     for (int f = f_start; f < f_end; f++) {
-                        int base = f * ch;
+                        size_t base = (size_t)f * (size_t)ch;
                         for (int c = 0; c < ch; c++) {
-                            float x = (float)pcm[base + c] * inv_32768;
+                            float x = (float)pcm[base + (size_t)c] * inv_32768;
                             float y = hp_alpha * (prev_y[c] + x - prev_x[c]);
                             prev_x[c] = x;
                             prev_y[c] = y;
@@ -148,9 +153,9 @@ static void apply_loudness_inplace(
                     }
                 } else {
                     for (int f = f_start; f < f_end; f++) {
-                        int base = f * ch;
+                        size_t base = (size_t)f * (size_t)ch;
                         for (int c = 0; c < ch; c++) {
-                            double s = (double)((float)pcm[base + c] * inv_32768);
+                            double s = (double)((float)pcm[base + (size_t)c] * inv_32768);
                             sum_sq += s * s;
                             cnt++;
                         }
@@ -218,9 +223,9 @@ static void apply_loudness_inplace(
             env_gain = coeff * env_gain + (1.0f - coeff) * target_g;
 
             float eff_gain = linear_gain * env_gain;
-            int base = f * ch;
+            size_t base = (size_t)f * (size_t)ch;
             for (int c = 0; c < ch; c++) {
-                float x = (float)pcm[base + c] * inv_32768;
+                float x = (float)pcm[base + (size_t)c] * inv_32768;
                 float y;
                 if (prev_x && prev_y) {
                     y = hp_alpha * (prev_y[c] + x - prev_x[c]);
@@ -243,7 +248,7 @@ static void apply_loudness_inplace(
                 int32_t out_i = (int32_t)lrintf(limited * 32767.0f);
                 if (out_i < -32768) out_i = -32768;
                 else if (out_i > 32767) out_i = 32767;
-                pcm[base + c] = (int16_t)out_i;
+                pcm[base + (size_t)c] = (int16_t)out_i;
             }
         }
         if (ch > 8) {
@@ -282,10 +287,15 @@ static int16_t *convert_pcm_format(
     int dst_sr,
     int *out_frames
 ) {
+    if (src_frames <= 0) return NULL;
     if (src_ch <= 0) src_ch = 1;
     if (dst_ch <= 0) dst_ch = src_ch;
     if (src_sr <= 0) src_sr = 44100;
     if (dst_sr <= 0) dst_sr = src_sr;
+    if (src_ch > WTM_MAX_CHANNELS || dst_ch > WTM_MAX_CHANNELS) return NULL;
+    if (src_sr > 384000 || dst_sr > 384000) return NULL;
+    if ((int64_t)src_frames * (int64_t)src_ch > WTM_MAX_TOTAL_SAMPLES ||
+        (int64_t)src_frames * (int64_t)dst_ch > WTM_MAX_TOTAL_SAMPLES) return NULL;
 
     // Step 1: channel remap if needed
     const int16_t *ch_buf = src;
@@ -294,16 +304,18 @@ static int16_t *convert_pcm_format(
         ch_alloc = (int16_t *)malloc((size_t)src_frames * (size_t)dst_ch * sizeof(int16_t));
         if (!ch_alloc) return NULL;
         for (int f = 0; f < src_frames; f++) {
+            size_t src_base = (size_t)f * (size_t)src_ch;
+            size_t dst_base = (size_t)f * (size_t)dst_ch;
             if (dst_ch == 1) {
                 int32_t sum = 0;
-                for (int c = 0; c < src_ch; c++) sum += src[f * src_ch + c];
+                for (int c = 0; c < src_ch; c++) sum += src[src_base + (size_t)c];
                 ch_alloc[f] = (int16_t)(sum / src_ch);
             } else if (src_ch == 1) {
                 int16_t v = src[f];
-                for (int c = 0; c < dst_ch; c++) ch_alloc[f * dst_ch + c] = v;
+                for (int c = 0; c < dst_ch; c++) ch_alloc[dst_base + (size_t)c] = v;
             } else {
                 for (int c = 0; c < dst_ch; c++) {
-                    ch_alloc[f * dst_ch + c] = (c < src_ch) ? src[f * src_ch + c] : src[f * src_ch];
+                    ch_alloc[dst_base + (size_t)c] = (c < src_ch) ? src[src_base + (size_t)c] : src[src_base];
                 }
             }
         }
@@ -319,8 +331,13 @@ static int16_t *convert_pcm_format(
         return copy;
     }
 
-    int new_frames = (int)((int64_t)src_frames * (int64_t)dst_sr / (int64_t)src_sr);
-    if (new_frames < 1) new_frames = 1;
+    int64_t new_frames64 = ((int64_t)src_frames * (int64_t)dst_sr) / (int64_t)src_sr;
+    if (new_frames64 < 1) new_frames64 = 1;
+    if (new_frames64 > INT_MAX || new_frames64 * (int64_t)dst_ch > WTM_MAX_TOTAL_SAMPLES) {
+        free(ch_alloc);
+        return NULL;
+    }
+    int new_frames = (int)new_frames64;
     int16_t *res = (int16_t *)malloc((size_t)new_frames * (size_t)dst_ch * sizeof(int16_t));
     if (!res) {
         free(ch_alloc);
@@ -352,26 +369,29 @@ static int16_t *convert_pcm_format(
                 if (dist >= 1.0) continue;
                 double w = 0.5 * (1.0 + cos(pi * dist));
                 w_sum += w;
-                int base = k * dst_ch;
+                size_t base = (size_t)k * (size_t)dst_ch;
                 for (int c = 0; c < ch_cap; c++) {
-                    acc[c] += (double)ch_buf[base + c] * w;
+                    acc[c] += (double)ch_buf[base + (size_t)c] * w;
                 }
             }
+            size_t out_base = (size_t)f * (size_t)dst_ch;
             if (w_sum <= 1e-9) {
                 int idx = center_idx;
                 if (idx < 0) idx = 0;
                 if (idx >= src_frames) idx = src_frames - 1;
+                size_t idx_base = (size_t)idx * (size_t)dst_ch;
                 for (int c = 0; c < dst_ch; c++) {
-                    res[f * dst_ch + c] = ch_buf[idx * dst_ch + c];
+                    res[out_base + (size_t)c] = ch_buf[idx_base + (size_t)c];
                 }
             } else {
                 double inv_w = 1.0 / w_sum;
+                size_t ks_base = (size_t)k_start * (size_t)dst_ch;
                 for (int c = 0; c < dst_ch; c++) {
-                    double val = (c < ch_cap) ? (acc[c] * inv_w) : (double)ch_buf[k_start * dst_ch + c];
+                    double val = (c < ch_cap) ? (acc[c] * inv_w) : (double)ch_buf[ks_base + (size_t)c];
                     int32_t v = (int32_t)llround(val);
                     if (v < -32768) v = -32768;
                     else if (v > 32767) v = 32767;
-                    res[f * dst_ch + c] = (int16_t)v;
+                    res[out_base + (size_t)c] = (int16_t)v;
                 }
             }
         }
@@ -383,13 +403,16 @@ static int16_t *convert_pcm_format(
             if (idx0 >= src_frames) idx0 = src_frames - 1;
             if (idx1 >= src_frames) idx1 = src_frames - 1;
             double frac = src_pos - (double)idx0;
+            size_t out_base = (size_t)f * (size_t)dst_ch;
+            size_t b0 = (size_t)idx0 * (size_t)dst_ch;
+            size_t b1 = (size_t)idx1 * (size_t)dst_ch;
             for (int c = 0; c < dst_ch; c++) {
-                double s0 = (double)ch_buf[idx0 * dst_ch + c];
-                double s1 = (double)ch_buf[idx1 * dst_ch + c];
+                double s0 = (double)ch_buf[b0 + (size_t)c];
+                double s1 = (double)ch_buf[b1 + (size_t)c];
                 int32_t v = (int32_t)llround(s0 + (s1 - s0) * frac);
                 if (v < -32768) v = -32768;
                 else if (v > 32767) v = 32767;
-                res[f * dst_ch + c] = (int16_t)v;
+                res[out_base + (size_t)c] = (int16_t)v;
             }
         }
     }
@@ -404,7 +427,7 @@ static void encode_fadpcm_single_frame(
     int32_t *hist1_ptr,
     int32_t *hist2_ptr,
     uint8_t *dst,
-    int dst_offset
+    size_t dst_offset
 ) {
     uint32_t coefs_word = 0;
     uint32_t shifts_word = 0;
@@ -414,7 +437,7 @@ static void encode_fadpcm_single_frame(
     write_s16_le(dst, dst_offset + 8, hist1);
     write_s16_le(dst, dst_offset + 10, hist2);
 
-    int data_pos = dst_offset + 12;
+    size_t data_pos = dst_offset + 12;
 
     for (int group = 0; group < 8; group++) {
         int group_start = group * 32;
@@ -542,24 +565,35 @@ static void encode_fadpcm_single_frame(
 }
 
 static uint8_t *encode_pcm_to_fsb(const int16_t *pcm, int num_frames, int channels, int output_mode, int *out_len) {
+    if (num_frames <= 0) return NULL;
     int ch = (channels > 0) ? channels : 1;
+    if (ch > WTM_MAX_CHANNELS) return NULL;
     if (output_mode == WTM_MODE_PCM16) {
-        int total_samples = num_frames * ch;
-        int byte_len = total_samples * 2;
-        uint8_t *out = (uint8_t *)malloc((size_t)(byte_len > 0 ? byte_len : 1));
+        int64_t total_samples64 = (int64_t)num_frames * (int64_t)ch;
+        int64_t byte_len64 = total_samples64 * 2;
+        if (total_samples64 <= 0 || total_samples64 > WTM_MAX_TOTAL_SAMPLES ||
+            byte_len64 <= 0 || byte_len64 > WTM_MAX_OUTPUT_BYTES || byte_len64 > INT_MAX) {
+            return NULL;
+        }
+        uint8_t *out = (uint8_t *)malloc((size_t)byte_len64);
         if (!out) return NULL;
-        for (int i = 0; i < total_samples; i++) {
+        size_t total_samples = (size_t)total_samples64;
+        for (size_t i = 0; i < total_samples; i++) {
             write_s16_le(out, i * 2, pcm[i]);
         }
-        *out_len = byte_len;
+        *out_len = (int)byte_len64;
         return out;
     }
 
     // FADPCM encoding
-    int num_blocks = (num_frames + FADPCM_SAMPLES_PER_FRAME - 1) / FADPCM_SAMPLES_PER_FRAME;
-    if (num_blocks < 1) num_blocks = 1;
-    int byte_len = num_blocks * ch * FADPCM_FRAME_BYTES;
-    uint8_t *out = (uint8_t *)malloc((size_t)byte_len);
+    int64_t num_blocks64 = ((int64_t)num_frames + FADPCM_SAMPLES_PER_FRAME - 1) / FADPCM_SAMPLES_PER_FRAME;
+    if (num_blocks64 < 1) num_blocks64 = 1;
+    int64_t byte_len64 = num_blocks64 * (int64_t)ch * (int64_t)FADPCM_FRAME_BYTES;
+    if (byte_len64 <= 0 || byte_len64 > WTM_MAX_OUTPUT_BYTES || byte_len64 > INT_MAX) {
+        return NULL;
+    }
+    int num_blocks = (int)num_blocks64;
+    uint8_t *out = (uint8_t *)malloc((size_t)byte_len64);
     if (!out) return NULL;
 
     int16_t slice[FADPCM_SAMPLES_PER_FRAME];
@@ -589,10 +623,10 @@ static uint8_t *encode_pcm_to_fsb(const int16_t *pcm, int num_frames, int channe
             } else {
                 for (int s = 0; s < FADPCM_SAMPLES_PER_FRAME; s++) {
                     int f = base_frame + s;
-                    slice[s] = (f < num_frames) ? pcm[f * ch + c] : 0;
+                    slice[s] = (f < num_frames) ? pcm[(size_t)f * (size_t)ch + (size_t)c] : 0;
                 }
             }
-            int frame_offset = block * ch * FADPCM_FRAME_BYTES + c * FADPCM_FRAME_BYTES;
+            size_t frame_offset = ((size_t)block * (size_t)ch + (size_t)c) * (size_t)FADPCM_FRAME_BYTES;
             encode_fadpcm_single_frame(slice, &hist1[c], &hist2[c], out, frame_offset);
         }
     }
@@ -601,7 +635,7 @@ static uint8_t *encode_pcm_to_fsb(const int16_t *pcm, int num_frames, int channe
         free(hist1);
         free(hist2);
     }
-    *out_len = byte_len;
+    *out_len = (int)byte_len64;
     return out;
 }
 
@@ -632,7 +666,13 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeDecodeOggVorbisToPcm16(
     );
     (*env)->ReleaseByteArrayElements(env, oggBytes, ogg_ptr, JNI_ABORT);
 
-    if (num_frames <= 0 || !pcm || channels <= 0 || sample_rate <= 0) {
+    if (num_frames <= 0 || !pcm || channels <= 0 || channels > WTM_MAX_CHANNELS || sample_rate <= 0) {
+        free(pcm);
+        return NULL;
+    }
+
+    int64_t total_samples64 = (int64_t)num_frames * (int64_t)channels;
+    if (total_samples64 <= 0 || total_samples64 > WTM_MAX_TOTAL_SAMPLES || total_samples64 > INT_MAX) {
         free(pcm);
         return NULL;
     }
@@ -642,7 +682,7 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeDecodeOggVorbisToPcm16(
         (*env)->SetIntArrayRegion(env, outMeta, 0, 2, meta);
     }
 
-    int total_samples = num_frames * channels;
+    int total_samples = (int)total_samples64;
     jshortArray result = (*env)->NewShortArray(env, total_samples);
     if (result) {
         (*env)->SetShortArrayRegion(env, result, 0, total_samples, (const jshort *)pcm);
@@ -684,13 +724,17 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeTranscodeOggVorbisBooste
     );
     (*env)->ReleaseByteArrayElements(env, oggBytes, ogg_ptr, JNI_ABORT);
 
-    if (dec_frames <= 0 || !dec_pcm || dec_ch <= 0 || dec_sr <= 0) {
+    if (dec_frames <= 0 || !dec_pcm || dec_ch <= 0 || dec_ch > WTM_MAX_CHANNELS || dec_sr <= 0 || dec_sr > 384000) {
         free(dec_pcm);
         return NULL;
     }
 
     int final_ch = (targetChannels > 0) ? targetChannels : dec_ch;
     int final_sr = (targetSampleRate > 0) ? targetSampleRate : dec_sr;
+    if (final_ch <= 0 || final_ch > WTM_MAX_CHANNELS || final_sr <= 0 || final_sr > 384000) {
+        free(dec_pcm);
+        return NULL;
+    }
     int final_frames = dec_frames;
     int16_t *work_pcm = (int16_t *)dec_pcm;
     int work_owned_separately = 0;
@@ -711,9 +755,15 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeTranscodeOggVorbisBooste
         work_owned_separately = 1;
     }
 
+    int64_t final_total_samples64 = (int64_t)final_frames * (int64_t)final_ch;
+    if (final_total_samples64 <= 0 || final_total_samples64 > WTM_MAX_TOTAL_SAMPLES || final_total_samples64 > INT_MAX) {
+        free(work_pcm);
+        return NULL;
+    }
+
     apply_loudness_inplace(
         work_pcm,
-        final_frames * final_ch,
+        (int)final_total_samples64,
         final_ch,
         final_sr,
         (float)gainDb,
@@ -759,9 +809,10 @@ Java_com_wtmt_voicechanger_fmod_NativeAudioBridge_nativeBoostAndEncodePcm16(
     (void)thiz;
     if (!pcmArray) return NULL;
     jsize total_samples = (*env)->GetArrayLength(env, pcmArray);
-    if (total_samples <= 0) return NULL;
+    if (total_samples <= 0 || total_samples > WTM_MAX_TOTAL_SAMPLES) return NULL;
 
     int ch = (channels > 0) ? channels : 1;
+    if (ch > WTM_MAX_CHANNELS) return NULL;
     int num_frames = total_samples / ch;
     if (num_frames <= 0) return NULL;
 

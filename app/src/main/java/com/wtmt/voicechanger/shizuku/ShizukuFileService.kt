@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.shizuku
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
@@ -109,6 +110,8 @@ class ShizukuFileService : IFileService.Stub {
         return array.toString()
     }
 
+    // UID 2000 无法 chown 给游戏 UID，o+r 为游戏进程跨 UID 读取音频文件所必需
+    @SuppressLint("SetWorldReadable")
     override fun copyFromFd(srcFd: ParcelFileDescriptor?, destPath: String): Boolean {
         if (srcFd == null) return false
         var tmpFile: File? = null

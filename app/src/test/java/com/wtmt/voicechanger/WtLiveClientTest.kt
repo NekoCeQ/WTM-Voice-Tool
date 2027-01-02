@@ -288,4 +288,60 @@ class WtLiveClientTest {
         assertEquals("https://cdn-live.warthunder.com/p2_src.jpg", srcOnly.thumbnailUrl)
         assertEquals(listOf("https://cdn-live.warthunder.com/p2_src.jpg"), srcOnly.imageUrls)
     }
+
+    @Test
+    fun `parseFeedResponse filters out http download links`() {
+        val sampleJson = """
+            {
+              "status": "ok",
+              "data": {
+                "list": [
+                  {
+                    "id": 30001,
+                    "file": {
+                      "name": "insecure.zip",
+                      "link": "http://live.warthunder.com/dl/insecure/",
+                      "size": 1024
+                    }
+                  },
+                  {
+                    "id": 30002,
+                    "file": {
+                      "name": "secure.zip",
+                      "link": "https://live.warthunder.com/dl/secure/",
+                      "size": 1024
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val items = WtLiveClient.parseFeedResponse(sampleJson, page = 0).items
+        assertEquals(1, items.size)
+        assertEquals(30002L, items.single().id)
+    }
+
+    @Test
+    fun `validateSafeHttpsUrl allows https and fake-ip while blocking http and local addresses`() {
+        assertEquals(
+            "https://live.warthunder.com/dl/abc/",
+            WtLiveClient.validateSafeHttpsUrl("https://live.warthunder.com/dl/abc/")
+        )
+        assertEquals(
+            "https://198.18.0.1/dl/proxy.zip",
+            WtLiveClient.validateSafeHttpsUrl("https://198.18.0.1/dl/proxy.zip")
+        )
+
+        val rejected = listOf(
+            "http://live.warthunder.com/dl/abc/",
+            "https://127.0.0.1/a.zip",
+            "https://192.168.1.1/a.zip",
+            "https://localhost/a.zip"
+        )
+        for (url in rejected) {
+            val res = runCatching { WtLiveClient.validateSafeHttpsUrl(url) }
+            assertTrue("Expected failure for $url", res.isFailure)
+        }
+    }
 }

@@ -35,11 +35,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import com.wtmt.voicechanger.storage.PathSafetyGuard
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -88,6 +91,7 @@ data class WtLiveFeedPage(
 
 object WtLiveClient {
     const val FEED_SOUNDS_URL = "https://live.warthunder.com/feed/sounds/"
+    const val MAX_ARCHIVE_DOWNLOAD_BYTES: Long = PathSafetyGuard.MAX_IMPORT_TOTAL_BYTES
     private const val GET_REGULAR_URL = "https://live.warthunder.com/api/feed/get_regular/"
     private const val DEFAULT_PAGE_SIZE = 25
     private const val MAX_REDIRECTS = 5
@@ -288,6 +292,61 @@ object WtLiveClient {
         return if (fallbackId > 0L) "sound_mod_$fallbackId.zip" else "sound_mod.zip"
     }
 
+    internal fun validateSafeHttpsUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        val uri = runCatching { URI(trimmed) }.getOrNull()
+            ?: throw IllegalArgumentException("下载链接格式无效")
+        if (!"https".equals(uri.scheme, ignoreCase = true)) {
+            throw IllegalArgumentException("安全拦截：仅允许 HTTPS 下载链接")
+        }
+        val rawHost = uri.host ?: throw IllegalArgumentException("下载链接缺少主机名")
+        val host = rawHost.trim().removePrefix("[").removeSuffix("]").substringBefore('%').lowercase()
+        if (host.isEmpty() || host == "localhost" || host.endsWith(".local")) {
+            throw IllegalArgumentException("安全拦截：禁止访问本机或本地主机地址")
+        }
+        if (isDisallowedLiteralIp(host)) {
+            throw IllegalArgumentException("安全拦截：禁止向回环或内网地址发起下载请求")
+        }
+        return trimmed
+    }
+
+    private fun isDisallowedLiteralIp(host: String): Boolean {
+        val ipv4Parts = host.split('.')
+        if (ipv4Parts.size == 4 && ipv4Parts.all { part ->
+                part.isNotEmpty() && part.all { it.isDigit() } && part.toIntOrNull() in 0..255
+            }
+        ) {
+            val a = ipv4Parts[0].toInt()
+            val b = ipv4Parts[1].toInt()
+            if (a == 127 || a == 0 || a == 10) return true
+            if (a == 169 && b == 254) return true
+            if (a == 192 && b == 168) return true
+            if (a == 172 && b in 16..31) return true
+            // Intentionally allow 198.18.0.0/15 (Clash/TUN Fake-IP range)
+            return false
+        }
+        if (host.contains(':')) {
+            if (host == "::1" || host == "::") return true
+            if (host.startsWith("fc") || host.startsWith("fd")) return true
+            if (host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun ensureHostNotLocalAddress(safeUrl: String) {
+        val rawHost = runCatching { URI(safeUrl).host }.getOrNull() ?: return
+        val host = rawHost.trim().removePrefix("[").removeSuffix("]").substringBefore('%')
+        val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull() ?: return
+        if (addresses.any {
+                it.isLoopbackAddress || it.isAnyLocalAddress || it.isLinkLocalAddress || it.isSiteLocalAddress
+            }
+        ) {
+            error("安全拦截：禁止向本机或内网地址发起下载请求")
+        }
+    }
+
     fun parseFeedResponse(rawJson: String, page: Int): WtLiveFeedPage {
         val root = json.parseToJsonElement(rawJson).jsonObject
         val status = root["status"].asStringOrNull()
@@ -311,7 +370,7 @@ object WtLiveClient {
             val fileObj = obj["file"] as? JsonObject
             val downloadUrl = fileObj?.get("link").asStringOrNull()
                 ?.trim()
-                ?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+                ?.let { raw -> runCatching { validateSafeHttpsUrl(raw) }.getOrNull() }
                 ?: continue
             val fileName = fileObj?.get("name").asStringOrNull()
                 ?.trim()
@@ -434,9 +493,16 @@ object WtLiveClient {
         }
         val partFile = File(destFile.parentFile, "${destFile.name}.part")
         try {
-            val probe = probeDownloadTarget(url, expectedSize)
+            val safeInitialUrl = validateSafeHttpsUrl(url)
+            if (expectedSize > MAX_ARCHIVE_DOWNLOAD_BYTES) {
+                error("安全熔断：文件超过 ${PathSafetyGuard.formatByteLimit(MAX_ARCHIVE_DOWNLOAD_BYTES)} 下载上限，已中止")
+            }
+            val probe = probeDownloadTarget(safeInitialUrl, expectedSize)
             val resolvedUrl = probe.resolvedUrl
             val totalBytes = probe.totalBytes
+            if (totalBytes > MAX_ARCHIVE_DOWNLOAD_BYTES) {
+                error("安全熔断：文件超过 ${PathSafetyGuard.formatByteLimit(MAX_ARCHIVE_DOWNLOAD_BYTES)} 下载上限，已中止")
+            }
 
             if (totalBytes > 0L) {
                 val reserveBytes = 64L * 1024L * 1024L
@@ -508,6 +574,8 @@ object WtLiveClient {
             if (!currentCoroutineContext().isActive) {
                 throw CancellationException("已取消下载")
             }
+            currentUrl = validateSafeHttpsUrl(currentUrl)
+            ensureHostNotLocalAddress(currentUrl)
             val request = Request.Builder()
                 .url(currentUrl)
                 .get()
@@ -531,7 +599,8 @@ object WtLiveClient {
                         if (++redirects > MAX_REDIRECTS) {
                             error("下载重定向次数过多")
                         }
-                        currentUrl = URL(URL(currentUrl), location).toString()
+                        val nextUrl = URL(URL(currentUrl), location).toString()
+                        currentUrl = validateSafeHttpsUrl(nextUrl)
                         return@use
                     }
                     val contentRangeTotal = parseContentRangeTotal(response.header("Content-Range"))
@@ -560,6 +629,11 @@ object WtLiveClient {
         totalBytes: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ) {
+        if (totalBytes !in 1L..MAX_ARCHIVE_DOWNLOAD_BYTES) {
+            error("安全熔断：文件超过 ${PathSafetyGuard.formatByteLimit(MAX_ARCHIVE_DOWNLOAD_BYTES)} 下载上限，已中止")
+        }
+        val safeUrl = validateSafeHttpsUrl(resolvedUrl)
+        ensureHostNotLocalAddress(safeUrl)
         if (partFile.exists()) partFile.delete()
         RandomAccessFile(partFile, "rw").use { raf ->
             raf.setLength(totalBytes)
@@ -582,7 +656,7 @@ object WtLiveClient {
                             throw CancellationException("已取消下载")
                         }
                         val request = Request.Builder()
-                            .url(resolvedUrl)
+                            .url(safeUrl)
                             .get()
                             .header("User-Agent", MOBILE_USER_AGENT)
                             .header("Referer", FEED_SOUNDS_URL)
@@ -680,68 +754,98 @@ object WtLiveClient {
         expectedSize: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ) {
-        val request = Request.Builder()
-            .url(resolvedUrl)
-            .get()
-            .header("User-Agent", MOBILE_USER_AGENT)
-            .header("Referer", FEED_SOUNDS_URL)
-            .header("Accept", "*/*")
-            .build()
-        val call = downloadHttpClient(followRedirects = true).newCall(request)
-        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) runCatching { call.cancel() }
-        }
-        try {
-            call.execute().use { response ->
-                val code = response.code
-                if (!response.isSuccessful) {
-                    error("下载失败 (HTTP $code)")
-                }
-                val body = response.body ?: error("下载到的文件为空")
-                val contentLength = body.contentLength()
-                val totalBytes = when {
-                    contentLength > 0L -> contentLength
-                    expectedSize > 0L -> expectedSize
-                    else -> -1L
-                }
-                if (partFile.exists()) partFile.delete()
-                var downloaded = 0L
-                var lastEmitBytes = 0L
-                var lastEmitTime = 0L
-                val buffer = ByteArray(32 * 1024)
-                body.byteStream().use { input ->
-                    FileOutputStream(partFile).use { output ->
-                        while (true) {
-                            if (!currentCoroutineContext().isActive) {
-                                throw CancellationException("已取消下载")
-                            }
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (downloaded - lastEmitBytes >= PROGRESS_BYTE_INTERVAL ||
-                                now - lastEmitTime >= PROGRESS_TIME_INTERVAL_MS
-                            ) {
-                                lastEmitBytes = downloaded
-                                lastEmitTime = now
-                                if (currentCoroutineContext().isActive) {
-                                    onProgress(downloaded, totalBytes)
+        var currentUrl = resolvedUrl
+        var redirects = 0
+        val client = downloadHttpClient(followRedirects = false)
+        while (true) {
+            if (!currentCoroutineContext().isActive) {
+                throw CancellationException("已取消下载")
+            }
+            currentUrl = validateSafeHttpsUrl(currentUrl)
+            ensureHostNotLocalAddress(currentUrl)
+            val request = Request.Builder()
+                .url(currentUrl)
+                .get()
+                .header("User-Agent", MOBILE_USER_AGENT)
+                .header("Referer", FEED_SOUNDS_URL)
+                .header("Accept", "*/*")
+                .build()
+            val call = client.newCall(request)
+            val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) runCatching { call.cancel() }
+            }
+            try {
+                val shouldRetryRedirect = call.execute().use { response ->
+                    val code = response.code
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        val location = response.header("Location")
+                        if (location.isNullOrBlank()) {
+                            error("下载重定向缺少目标地址 (HTTP $code)")
+                        }
+                        if (++redirects > MAX_REDIRECTS) {
+                            error("下载重定向次数过多")
+                        }
+                        val nextUrl = URL(URL(currentUrl), location).toString()
+                        currentUrl = validateSafeHttpsUrl(nextUrl)
+                        return@use true
+                    }
+                    if (!response.isSuccessful) {
+                        error("下载失败 (HTTP $code)")
+                    }
+                    val body = response.body ?: error("下载到的文件为空")
+                    val contentLength = body.contentLength()
+                    if (contentLength > MAX_ARCHIVE_DOWNLOAD_BYTES) {
+                        error("安全熔断：文件超过 ${PathSafetyGuard.formatByteLimit(MAX_ARCHIVE_DOWNLOAD_BYTES)} 下载上限，已中止")
+                    }
+                    val totalBytes = when {
+                        contentLength > 0L -> contentLength
+                        expectedSize > 0L -> expectedSize
+                        else -> -1L
+                    }
+                    if (partFile.exists()) partFile.delete()
+                    var downloaded = 0L
+                    var lastEmitBytes = 0L
+                    var lastEmitTime = 0L
+                    val buffer = ByteArray(32 * 1024)
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            while (true) {
+                                if (!currentCoroutineContext().isActive) {
+                                    throw CancellationException("已取消下载")
+                                }
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                downloaded += read
+                                if (downloaded > MAX_ARCHIVE_DOWNLOAD_BYTES) {
+                                    error("安全熔断：下载数据超过 ${PathSafetyGuard.formatByteLimit(MAX_ARCHIVE_DOWNLOAD_BYTES)} 上限，已中止")
+                                }
+                                output.write(buffer, 0, read)
+                                val now = System.currentTimeMillis()
+                                if (downloaded - lastEmitBytes >= PROGRESS_BYTE_INTERVAL ||
+                                    now - lastEmitTime >= PROGRESS_TIME_INTERVAL_MS
+                                ) {
+                                    lastEmitBytes = downloaded
+                                    lastEmitTime = now
+                                    if (currentCoroutineContext().isActive) {
+                                        onProgress(downloaded, totalBytes)
+                                    }
                                 }
                             }
+                            output.flush()
                         }
-                        output.flush()
                     }
+                    if (downloaded <= 0L || partFile.length() <= 0L) {
+                        error("下载到的文件为空")
+                    }
+                    if (currentCoroutineContext().isActive) {
+                        onProgress(downloaded, totalBytes.takeIf { it > 0L } ?: downloaded)
+                    }
+                    false
                 }
-                if (downloaded <= 0L || partFile.length() <= 0L) {
-                    error("下载到的文件为空")
-                }
-                if (currentCoroutineContext().isActive) {
-                    onProgress(downloaded, totalBytes.takeIf { it > 0L } ?: downloaded)
-                }
+                if (!shouldRetryRedirect) return
+            } finally {
+                cancelHandle?.dispose()
             }
-        } finally {
-            cancelHandle?.dispose()
         }
     }
 

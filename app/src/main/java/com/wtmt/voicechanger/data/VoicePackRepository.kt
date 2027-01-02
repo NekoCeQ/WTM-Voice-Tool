@@ -335,11 +335,15 @@ class VoicePackRepository(
                 val collected = mutableListOf<Pair<String, File>>()
                 var visitedEntries = 0
                 var skippedNonAudio = 0
+                var skippedTooDeep = 0
                 var totalBytes = 0L
                 val canonicalRoot = stagingDir.canonicalPath + File.separator
 
                 fun walk(doc: DocumentFile, prefix: String, depth: Int) {
-                    if (depth > PathSafetyGuard.MAX_SCAN_DEPTH) return
+                    if (depth > PathSafetyGuard.MAX_SCAN_DEPTH) {
+                        skippedTooDeep++
+                        return
+                    }
                     for (child in doc.listFiles()) {
                         visitedEntries++
                         if (visitedEntries > PathSafetyGuard.MAX_VISITED_ENTRIES) {
@@ -406,7 +410,9 @@ class VoicePackRepository(
                 onProgress(0.15f, "正在安全扫描语音包文件夹...")
                 walk(rootDoc, "", 0)
                 if (collected.isEmpty()) {
-                    if (skippedNonAudio > 0) {
+                    if (skippedTooDeep > 0) {
+                        error("所选文件夹内目录层数超过 ${PathSafetyGuard.MAX_SCAN_DEPTH} 层深度限制，未找到可用的 .bank / .fsb 语音文件，请直接进入语音包所在子文件夹")
+                    } else if (skippedNonAudio > 0) {
                         error("所选文件夹内未找到任何 .bank / .fsb 语音文件（已自动忽略 $skippedNonAudio 个非语音文件，避免误拷贝无关文件）")
                     } else {
                         error("文件夹内没有找到语音包文件")
@@ -427,6 +433,9 @@ class VoicePackRepository(
                     }
                     if (filterRes.skippedSystemOrEmptyCount > 0) {
                         append(" · 已跳过 ${filterRes.skippedSystemOrEmptyCount} 个空/系统文件")
+                    }
+                    if (skippedTooDeep > 0) {
+                        append(" · 已跳过 $skippedTooDeep 个超过 ${PathSafetyGuard.MAX_SCAN_DEPTH} 层深度的子目录")
                     }
                 }
                 createPackFromStagedFiles(
@@ -982,7 +991,7 @@ class VoicePackRepository(
                             provider.copyToGame(backupFile, gamePath).getOrThrow()
                             cleanedOldCount++
                         } else if (updatedAdded.any { it.equals(safeStaleRel, ignoreCase = true) }) {
-                            provider.deleteGameFile(gamePath)
+                            provider.deleteGameFile(gamePath).getOrThrow()
                             updatedAdded.removeAll { it.equals(safeStaleRel, ignoreCase = true) }
                             cleanedOldCount++
                         }

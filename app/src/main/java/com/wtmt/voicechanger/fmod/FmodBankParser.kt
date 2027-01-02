@@ -10,6 +10,7 @@ object FmodBankParser {
     private const val MAX_SNDH_CHUNK_BYTES = 4L * 1024L * 1024L
     private const val MAX_FSB5_SHDR_BYTES = 32L * 1024L * 1024L
     private const val MAX_FSB5_NAME_TABLE_BYTES = 32L * 1024L * 1024L
+    const val MAX_SINGLE_SAMPLE_BYTES: Long = 64L * 1024L * 1024L
 
     private val FREQ_TABLE = intArrayOf(
         0, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000
@@ -39,6 +40,9 @@ object FmodBankParser {
 
     fun extractSampleRawBytes(file: File, container: Fsb5ContainerInfo, sample: Fsb5SampleInfo): Result<ByteArray> =
         runCatching {
+            require(sample.dataSize in 0L..MAX_SINGLE_SAMPLE_BYTES) {
+                "样本大小异常或超过安全上限 (${sample.dataSize} B)"
+            }
             RandomAccessFile(file, "r").use { raf ->
                 val absOffset = container.dataFileOffset + sample.dataOffsetInFsbData
                 require(absOffset >= 0 && absOffset + sample.dataSize <= raf.length()) {

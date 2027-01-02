@@ -208,7 +208,8 @@ object PathSafetyGuard {
     fun resolveSafePrivilegedFile(
         rawPath: String,
         allowedRoots: List<String>? = null,
-        rejectSymlinkTarget: Boolean = false
+        rejectSymlinkTarget: Boolean = false,
+        expectedPackageName: String? = null
     ): Result<File> = runCatching {
         val trimmed = rawPath.trim()
         require(trimmed.isNotEmpty()) { "安全拦截：路径不能为空" }
@@ -219,8 +220,11 @@ object PathSafetyGuard {
         require(rawSegments.isNotEmpty()) { "安全拦截：禁止操作根目录" }
         require(rawSegments.none { it == "." || it == ".." }) { "安全拦截：路径不允许包含 . 或 .. 跳转" }
 
+        var targetPkg: String? = null
         val target = if (allowedRoots == null) {
-            val validated = validateGameSoundPath(trimmed).getOrThrow()
+            val validated = validateGameSoundPath(trimmed, expectedPackageName = expectedPackageName).getOrThrow()
+            targetPkg = extractAndroidDataPackage(validated)
+                ?: error("安全拦截：无法提取目标包名 ($rawPath)")
             File(validated)
         } else {
             val f = File(trimmed)
@@ -234,6 +238,26 @@ object PathSafetyGuard {
             runCatching { r.canonicalPath }.getOrNull()?.trimEnd('/', '\\')
         }.distinct()
         val rawRoots = effectiveRoots.map { it.trimEnd('/', '\\') }.distinct()
+
+        val pkg = targetPkg
+        if (allowedRoots == null && pkg != null) {
+            for (root in DEFAULT_PRIVILEGED_ROOTS) {
+                val pkgDir = File(root, pkg)
+                val isPkgLink = runCatching { Files.isSymbolicLink(pkgDir.toPath()) }.getOrDefault(false)
+                require(!isPkgLink) { "安全拦截：游戏包名目录为符号链接 ($pkgDir)" }
+            }
+        }
+
+        val pkgCanonicalRoots = if (allowedRoots == null && pkg != null) {
+            canonicalRoots.map { "$it/$pkg" }
+        } else {
+            canonicalRoots
+        }
+        val pkgRawRoots = if (allowedRoots == null && pkg != null) {
+            rawRoots.map { "$it/$pkg" }
+        } else {
+            rawRoots
+        }
 
         val caseInsensitive = allowedRoots == null || File.separatorChar == '\\'
 
@@ -259,14 +283,18 @@ object PathSafetyGuard {
 
         if (existing != null) {
             val canonicalExisting = existing.canonicalPath
-            val allowedByCanonical = isInsideAnyRoot(canonicalExisting, canonicalRoots) ||
-                isInsideAnyRoot(canonicalExisting, rawRoots)
-            require(allowedByCanonical) {
+            val allowedByPkg = isInsideAnyRoot(canonicalExisting, pkgCanonicalRoots) ||
+                isInsideAnyRoot(canonicalExisting, pkgRawRoots)
+            val allowedPendingPkgCreation = allowedRoots == null && pkg != null &&
+                (canonicalRoots.any { canonicalExisting.replace('\\', '/').trimEnd('/').equals(it.replace('\\', '/').trimEnd('/'), ignoreCase = true) } ||
+                    rawRoots.any { canonicalExisting.replace('\\', '/').trimEnd('/').equals(it.replace('\\', '/').trimEnd('/'), ignoreCase = true) }) &&
+                !File(existing, pkg).exists()
+            require(allowedByPkg || allowedPendingPkgCreation) {
                 "安全拦截：路径规范化后越界或存在符号链接逃逸 ($rawPath -> $canonicalExisting)"
             }
         } else {
-            val allowedByRaw = isInsideAnyRoot(target.absolutePath, rawRoots) ||
-                isInsideAnyRoot(target.absolutePath, canonicalRoots)
+            val allowedByRaw = isInsideAnyRoot(target.absolutePath, pkgRawRoots) ||
+                isInsideAnyRoot(target.absolutePath, pkgCanonicalRoots)
             require(allowedByRaw) {
                 "安全拦截：路径不在允许的游戏数据目录范围内 ($rawPath)"
             }
@@ -275,8 +303,8 @@ object PathSafetyGuard {
         // If target itself exists, verify its own canonicalPath is also contained.
         if (target.exists()) {
             val canonicalTarget = target.canonicalPath
-            val contained = isInsideAnyRoot(canonicalTarget, canonicalRoots) ||
-                isInsideAnyRoot(canonicalTarget, rawRoots)
+            val contained = isInsideAnyRoot(canonicalTarget, pkgCanonicalRoots) ||
+                isInsideAnyRoot(canonicalTarget, pkgRawRoots)
             require(contained) {
                 "安全拦截：目标文件规范化路径越界或指向外部符号链接 ($rawPath -> $canonicalTarget)"
             }
@@ -290,9 +318,10 @@ object PathSafetyGuard {
      */
     fun validateTargetSoundDirBeforeWrite(
         targetDir: String,
-        existingEntries: List<GameFileEntry>
+        existingEntries: List<GameFileEntry>,
+        expectedPackageName: String? = null
     ): Result<Unit> = runCatching {
-        val normalized = validateGameSoundPath(targetDir).getOrThrow()
+        val normalized = validateGameSoundPath(targetDir, expectedPackageName = expectedPackageName).getOrThrow()
         val fileEntries = existingEntries.filter { !it.isDirectory }
         if (fileEntries.isEmpty()) return@runCatching
 

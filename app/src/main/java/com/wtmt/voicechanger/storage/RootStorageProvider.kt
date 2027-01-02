@@ -103,7 +103,10 @@ class RootStorageProvider(
 
     override suspend fun exists(path: String): Boolean = withContext(Dispatchers.IO) {
         val safePath = PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = expectedPackageNameProvider()).getOrNull() ?: return@withContext false
-        Shell.cmd("[ -e ${quote(safePath)} ]").exec().isSuccess
+        runCatching {
+            val canonicalCheck = buildCanonicalContainmentCheck(safePath)
+            Shell.cmd("$canonicalCheck\n[ ! -L ${quote(safePath)} ] && [ -e ${quote(safePath)} ]").exec().isSuccess
+        }.getOrDefault(false)
     }
 
     override suspend fun listFiles(dirPath: String, recursive: Boolean): Result<List<GameFileEntry>> =

@@ -15,4 +15,5 @@ interface IFileService {
     String sha256(String path) = 8;
     long fileSize(String path) = 9;
     boolean isProcessRunning(String packageName) = 10;
+    void setAllowedPackage(String packageName) = 11;
 }

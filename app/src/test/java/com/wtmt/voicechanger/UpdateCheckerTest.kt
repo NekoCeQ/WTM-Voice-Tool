@@ -97,4 +97,25 @@ class UpdateCheckerTest {
         assertEquals(UpdateChecker.RELEASES_PAGE_URL, release.htmlUrl)
         assertNull(release.apkDownloadUrl)
     }
+
+    @Test
+    fun `isTrustedReleaseUrl rejects broad githubusercontent hosts and non-release paths`() {
+        val rejected = listOf(
+            "https://objects.githubusercontent.com/github-production-release-asset-2e65be/app.apk",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/app.apk",
+            "https://github.com/NekoCeQ/WTM-Voice-Tool/blob/main/fake.apk"
+        )
+        for (url in rejected) {
+            assertTrue(
+                "Expected rejected download url: $url",
+                !UpdateChecker.isTrustedReleaseUrl(url, requireDownloadPath = true)
+            )
+        }
+        assertTrue(
+            UpdateChecker.isTrustedReleaseUrl(
+                "https://github.com/NekoCeQ/WTM-Voice-Tool/releases/download/v2.12.6/WTMVoiceTool.apk",
+                requireDownloadPath = true
+            )
+        )
+    }
 }

@@ -233,17 +233,17 @@ app/src/main/
 
 ### 方式一：本地构建（Android Studio / CLI）
 
-环境要求：**JDK 17**、**Android SDK 35**、**Android NDK 与 CMake**（用于编译原生 C 音频加速库）。
+环境要求：**JDK 17**、**Android SDK 35**、**Android NDK 与 CMake**（用于编译原生 C 音频加速库）。本仓库未提交二进制 `gradle-wrapper.jar`（CI 使用 Gradle `8.11.1`），本地可直接安装 Gradle 执行，或在 Android Studio 打开 / 执行 `gradle wrapper` 后改用 `./gradlew`。
 
 ```bash
 git clone https://github.com/NekoCeQ/WTM-Voice-Tool.git
 cd WTM-Voice-Tool
 
 # 运行单元测试（FMOD 编解码 / 端游映射引擎）
-./gradlew testDebugUnitTest
+gradle testDebugUnitTest
 
 # 构建 Debug 与 Release APK
-./gradlew assembleDebug assembleRelease
+gradle assembleDebug assembleRelease
 ```
 
 构建产物位于 `app/build/outputs/apk/`。
@@ -270,7 +270,7 @@ cd WTM-Voice-Tool
 欢迎提交 Issue 反馈机型适配、音频映射规则或 Bug，也欢迎直接发起 Pull Request：
 
 1. Fork 本仓库并创建特性分支（`git checkout -b feat/your-feature`）；
-2. 确保现有单元测试通过（`./gradlew testDebugUnitTest`）；
+2. 确保现有单元测试通过（`gradle testDebugUnitTest`）；
 3. 提交清晰规范的 Commit 信息并发起 Pull Request。
 
 - **QQ 交流群**：`1135548214`（闲聊吹水与使用交流，免费开源群，谢绝广告与倒卖）

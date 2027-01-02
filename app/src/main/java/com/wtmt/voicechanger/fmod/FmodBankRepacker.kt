@@ -1,5 +1,6 @@
 package com.wtmt.voicechanger.fmod
 
+import com.wtmt.voicechanger.storage.PathSafetyGuard
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -104,6 +105,9 @@ object FmodBankRepacker {
 
             BufferedOutputStream(FileOutputStream(spoolFile), 64 * 1024).use { spoolOut ->
                 fun appendToSpool(bytes: ByteArray): Pair<Long, Int> = synchronized(spoolLock) {
+                    require(spoolCursor + bytes.size.toLong() <= PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
+                        "重打包输出音频总大小超过 1 GB 安全上限，已中止"
+                    }
                     val off = spoolCursor
                     spoolOut.write(bytes)
                     spoolCursor += bytes.size.toLong()
@@ -112,6 +116,9 @@ object FmodBankRepacker {
 
                 fun readRawFromRaf(raf: RandomAccessFile, sampleInfo: Fsb5SampleInfo): ByteArray? {
                     if (sampleInfo.dataSize <= 0L) return null
+                    require(sampleInfo.dataSize <= FmodBankParser.MAX_SINGLE_SAMPLE_BYTES) {
+                        "音轨样本大小超过 64 MB 安全上限: ${sampleInfo.name} (${sampleInfo.dataSize} B)"
+                    }
                     val absOff = targetBlock.dataFileOffset + sampleInfo.dataOffsetInFsbData
                     val len = sampleInfo.dataSize.toInt()
                     if (absOff < 0L || len <= 0 || absOff + len > raf.length()) return null
@@ -771,6 +778,9 @@ object FmodBankRepacker {
         try {
             BufferedOutputStream(FileOutputStream(spoolFile), 256 * 1024).use { spoolOut ->
                 fun appendToSpool(bytes: ByteArray): Pair<Long, Int> = synchronized(spoolLock) {
+                    require(spoolCursor + bytes.size.toLong() <= PathSafetyGuard.MAX_SINGLE_FILE_BYTES) {
+                        "重打包输出音频总大小超过 1 GB 安全上限，已中止"
+                    }
                     val off = spoolCursor
                     spoolOut.write(bytes)
                     spoolCursor += bytes.size.toLong()
@@ -779,6 +789,9 @@ object FmodBankRepacker {
 
                 fun readSlice(raf: RandomAccessFile, container: Fsb5ContainerInfo, sample: Fsb5SampleInfo): ByteArray {
                     if (sample.dataSize <= 0L) return ByteArray(0)
+                    require(sample.dataSize <= FmodBankParser.MAX_SINGLE_SAMPLE_BYTES) {
+                        "音轨样本大小超过 64 MB 安全上限: ${sample.name} (${sample.dataSize} B)"
+                    }
                     val absOffset = container.dataFileOffset + sample.dataOffsetInFsbData
                     require(absOffset >= 0L && absOffset + sample.dataSize <= raf.length()) {
                         "音轨偏移越界: ${sample.name} (offset=$absOffset, size=${sample.dataSize})"
@@ -1197,6 +1210,9 @@ object FmodBankRepacker {
 
         fun readSlice(raf: RandomAccessFile, container: Fsb5ContainerInfo, sample: Fsb5SampleInfo): ByteArray {
             if (sample.dataSize <= 0L) return ByteArray(0)
+            require(sample.dataSize <= FmodBankParser.MAX_SINGLE_SAMPLE_BYTES) {
+                "音轨样本大小超过 64 MB 安全上限: ${sample.name} (${sample.dataSize} B)"
+            }
             val absOffset = container.dataFileOffset + sample.dataOffsetInFsbData
             require(absOffset >= 0L && absOffset + sample.dataSize <= raf.length()) {
                 "音轨偏移越界: ${sample.name} (offset=$absOffset, size=${sample.dataSize})"
@@ -1514,6 +1530,9 @@ object FmodBankRepacker {
                         sampleInfo.dataSize > 0L
                     ) {
                         val absOffset = targetBlock.dataFileOffset + sampleInfo.dataOffsetInFsbData
+                        require(sampleInfo.dataSize <= FmodBankParser.MAX_SINGLE_SAMPLE_BYTES) {
+                            "音轨样本大小超过 64 MB 安全上限: ${sampleInfo.name} (${sampleInfo.dataSize} B)"
+                        }
                         val len = sampleInfo.dataSize.toInt()
                         if (absOffset >= 0L && len > 0 && absOffset + len <= outLen) {
                             val raw = ByteArray(len)

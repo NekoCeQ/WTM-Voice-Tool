@@ -54,7 +54,8 @@ class AdbStorageProvider(
             daemonPort = port,
             daemonToken = token,
             manualHost = manualHost,
-            manualConnectPort = manualConnectPort
+            manualConnectPort = manualConnectPort,
+            allowedPackageName = configStore.current.packageName
         ).map { ping ->
             configStore.update { it.copy(adbPairedOnce = true) }
             val uidLabel = when (ping.uid) {
@@ -82,16 +83,17 @@ class AdbStorageProvider(
 
             val ping = client.ping(timeoutMs = 700)
             if (ping != null) {
-                val dirExists = client.exists(targetDir)
+                val dirExists = validatePath(targetDir).getOrNull()?.let { client.exists(it) } ?: false
                 val uidLabel = when (ping.uid) {
                     0 -> "Root/UID 0"
                     2000 -> "ADB/UID 2000"
                     else -> "UID ${ping.uid}"
                 }
-                val outdatedTag = if (ping.version != BuildConfig.VERSION_CODE) {
-                    " · 检测到旧版守护进程，建议重新激活升级"
-                } else {
-                    " · 建议保持无线调试开启"
+                val outdatedTag = when {
+                    ping.version != BuildConfig.VERSION_CODE -> " · 检测到旧版守护进程，建议重新激活升级"
+                    ping.allowedPackage != null && !ping.allowedPackage.equals(configStore.current.packageName, ignoreCase = true) ->
+                        " · 守护进程绑定包名与当前配置不一致，请重新激活无线调试"
+                    else -> " · 建议保持无线调试开启"
                 }
                 return@withContext ProviderStatus(
                     mode = mode,

@@ -82,7 +82,8 @@ class WtmAdbConnectionManager private constructor(
         daemonPort: Int,
         daemonToken: String,
         manualHost: String? = null,
-        manualConnectPort: Int? = null
+        manualConnectPort: Int? = null,
+        allowedPackageName: String? = null
     ): Result<DaemonPingInfo> = withContext(Dispatchers.IO) {
         adbMutex.withLock {
         runCatching {
@@ -93,7 +94,9 @@ class WtmAdbConnectionManager private constructor(
 
             // If our daemon is already alive with the same token and current build version, reuse immediately
             client.ping(timeoutMs = 500)?.let { existing ->
-                if (existing.version == BuildConfig.VERSION_CODE) {
+                val pkgMatches = allowedPackageName.isNullOrBlank() ||
+                    existing.allowedPackage.equals(allowedPackageName, ignoreCase = true)
+                if (existing.version == BuildConfig.VERSION_CODE && pkgMatches) {
                     return@runCatching existing
                 }
             }
@@ -140,6 +143,10 @@ class WtmAdbConnectionManager private constructor(
                     append("export CLASSPATH=").append(safeApk).append("\n")
                     append("export WTMT_DAEMON_TOKEN=").append(safeToken).append("\n")
                     append("export WTMT_DAEMON_VER=").append(BuildConfig.VERSION_CODE).append("\n")
+                    val safePkg = allowedPackageName?.trim()?.takeIf { com.wtmt.voicechanger.storage.PathSafetyGuard.isValidAndroidPackageName(it) }
+                    if (safePkg != null) {
+                        append("export WTMT_ALLOWED_PKG='").append(safePkg).append("'\n")
+                    }
                     append("((if command -v setsid >/dev/null 2>&1; then setsid ")
                     append(appProcCmd)
                     append("; elif command -v nohup >/dev/null 2>&1; then nohup ")

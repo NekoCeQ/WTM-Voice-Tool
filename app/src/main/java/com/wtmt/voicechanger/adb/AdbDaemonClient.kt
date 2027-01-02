@@ -16,13 +16,19 @@ import java.net.Socket
 data class DaemonPingInfo(
     val uid: Int,
     val rawInfo: String,
-    val version: Int = 1
+    val version: Int = 1,
+    val allowedPackage: String? = null
 ) {
     companion object {
         fun parse(raw: String): DaemonPingInfo {
             val uid = raw.substringAfter("uid=", "-1").substringBefore(',').toIntOrNull() ?: -1
             val ver = raw.substringAfter("ver=", "1").substringBefore(',').toIntOrNull() ?: 1
-            return DaemonPingInfo(uid = uid, rawInfo = raw, version = ver)
+            val pkg = if (raw.contains("pkg=")) {
+                raw.substringAfter("pkg=").substringBefore(',').trim().ifBlank { null }
+            } else {
+                null
+            }
+            return DaemonPingInfo(uid = uid, rawInfo = raw, version = ver, allowedPackage = pkg)
         }
     }
 }
@@ -151,6 +157,9 @@ class AdbDaemonClient(
     fun putFile(localSource: File, gameDestPath: String): Result<Unit> = runCatching {
         require(localSource.exists() && localSource.isFile) { "本地源文件不存在: ${localSource.absolutePath}" }
         val size = localSource.length()
+        require(size in 0L..AdbDaemonProtocol.MAX_TRANSFER_FILE_BYTES) {
+            "文件大小超过无线 ADB 2 GB 安全传输上限 ($size)"
+        }
         withConnection(soTimeoutMs = 120_000) { input, out ->
             writeHeader(out, AdbDaemonProtocol.CMD_PUT_FILE, gameDestPath)
             out.writeLong(size)

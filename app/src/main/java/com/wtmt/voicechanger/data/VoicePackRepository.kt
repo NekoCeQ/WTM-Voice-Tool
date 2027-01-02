@@ -930,13 +930,13 @@ class VoicePackRepository(
 
                 val provider = storageManager.requireActiveProvider().getOrThrow()
                 val cfg = configStore.current
-                val targetRoot = PathSafetyGuard.validateGameSoundPath(cfg.resolvedSoundDir).getOrThrow()
+                val targetRoot = PathSafetyGuard.validateGameSoundPath(cfg.resolvedSoundDir, expectedPackageName = cfg.packageName).getOrThrow()
 
                 provider.ensureDirectory(targetRoot).getOrThrow()
 
                 // Guard against misconfigured / wrong directory before backing up or writing anything
                 val existingTopEntries = provider.listFiles(targetRoot, recursive = false).getOrDefault(emptyList())
-                PathSafetyGuard.validateTargetSoundDirBeforeWrite(targetRoot, existingTopEntries).getOrThrow()
+                PathSafetyGuard.validateTargetSoundDirBeforeWrite(targetRoot, existingTopEntries, expectedPackageName = cfg.packageName).getOrThrow()
 
                 val currentManifest = readBackupManifest()
                 val updatedEntries = currentManifest.entries.toMutableMap()
@@ -1111,7 +1111,8 @@ class VoicePackRepository(
         gameDirMutex.withLock {
             runCatching {
                 val provider = storageManager.requireActiveProvider().getOrThrow()
-                val targetRoot = PathSafetyGuard.validateGameSoundPath(configStore.current.resolvedSoundDir).getOrThrow()
+                val cfg = configStore.current
+                val targetRoot = PathSafetyGuard.validateGameSoundPath(cfg.resolvedSoundDir, expectedPackageName = cfg.packageName).getOrThrow()
                 val manifest = readBackupManifest()
 
                 val entriesToRestore = manifest.entries.values.toList()

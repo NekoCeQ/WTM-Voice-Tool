@@ -57,23 +57,26 @@ object UpdateChecker {
     const val RELEASES_PAGE_URL = "$REPO_URL/releases"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
 
-    internal fun isTrustedReleaseUrl(rawUrl: String): Boolean {
+    internal fun isTrustedReleaseUrl(rawUrl: String, requireDownloadPath: Boolean = false): Boolean {
         val trimmed = rawUrl.trim()
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
         if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+        if (uri.rawUserInfo != null) return false
         val host = uri.host?.lowercase() ?: return false
-        if (host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com") {
-            return true
-        }
-        if (host == "github.com") {
-            val path = uri.normalize().path?.lowercase() ?: return false
-            if (path.contains("..")) return false
-            return path == "/nekoceq/wtm-voice-tool" ||
-                path.startsWith("/nekoceq/wtm-voice-tool/") ||
+        if (host != "github.com") return false
+        val path = uri.normalize().path?.lowercase() ?: return false
+        if (path.contains("..")) return false
+        return if (requireDownloadPath) {
+            path.startsWith("/nekoceq/wtm-voice-tool/releases/download/") ||
+                path.startsWith("/nekoqura/wtm-voice-tool/releases/download/")
+        } else {
+            path == "/nekoceq/wtm-voice-tool" ||
                 path == "/nekoqura/wtm-voice-tool" ||
-                path.startsWith("/nekoqura/wtm-voice-tool/")
+                path == "/nekoceq/wtm-voice-tool/releases" ||
+                path == "/nekoqura/wtm-voice-tool/releases" ||
+                path.startsWith("/nekoceq/wtm-voice-tool/releases/") ||
+                path.startsWith("/nekoqura/wtm-voice-tool/releases/")
         }
-        return false
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -159,8 +162,8 @@ object UpdateChecker {
                 versionName = remoteVersion,
                 releaseTitle = dto.name.ifBlank { "WTMVoiceTool v$remoteVersion" },
                 releaseNotes = dto.body.trim().ifBlank { "包含功能优化与问题修复。" },
-                htmlUrl = dto.htmlUrl.trim().takeIf { isTrustedReleaseUrl(it) } ?: RELEASES_PAGE_URL,
-                apkDownloadUrl = preferredApk?.browserDownloadUrl?.trim()?.takeIf { isTrustedReleaseUrl(it) },
+                htmlUrl = dto.htmlUrl.trim().takeIf { isTrustedReleaseUrl(it, requireDownloadPath = false) } ?: RELEASES_PAGE_URL,
+                apkDownloadUrl = preferredApk?.browserDownloadUrl?.trim()?.takeIf { isTrustedReleaseUrl(it, requireDownloadPath = true) },
                 apkFileName = preferredApk?.name?.takeIf { it.isNotBlank() },
                 apkSizeBytes = preferredApk?.size ?: 0L,
                 publishedAt = dto.publishedAt.take(10)

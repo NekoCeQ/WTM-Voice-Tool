@@ -8,10 +8,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 class PathSafetyGuardTest {
 
@@ -134,6 +136,39 @@ class PathSafetyGuardTest {
             GameFileEntry("_crew_dialogs_common_zh.assets.bank", "$target/_crew_dialogs_common_zh.assets.bank", "_crew_dialogs_common_zh.assets.bank", 50000L, 0L, false)
         )
         assertTrue(PathSafetyGuard.validateTargetSoundDirBeforeWrite(target, validBanks).isSuccess)
+        assertTrue(
+            PathSafetyGuard.validateTargetSoundDirBeforeWrite(
+                target,
+                validBanks,
+                expectedPackageName = "com.gaijingames.wtm"
+            ).isSuccess
+        )
+        assertTrue(
+            PathSafetyGuard.validateTargetSoundDirBeforeWrite(
+                target,
+                validBanks,
+                expectedPackageName = "com.other.game"
+            ).isFailure
+        )
+    }
+
+    @Test
+    fun `resolveSafePrivilegedFile rejects symlink target when enabled`() {
+        val allowedRoot = tempFolder.newFolder("allowed_symlink_root")
+        val targetFile = File(allowedRoot, "real.bank").apply { writeText("ok") }
+        val symlinkFile = File(allowedRoot, "link.bank")
+        try {
+            Files.createSymbolicLink(symlinkFile.toPath(), targetFile.toPath())
+        } catch (e: Throwable) {
+            Assume.assumeNoException("Current OS environment does not allow creating symlinks", e)
+        }
+
+        val res = PathSafetyGuard.resolveSafePrivilegedFile(
+            symlinkFile.absolutePath,
+            allowedRoots = listOf(allowedRoot.canonicalPath),
+            rejectSymlinkTarget = true
+        )
+        assertTrue(res.isFailure)
     }
 
     @Test

@@ -1359,7 +1359,7 @@ private fun UpdateSheetHost(
             onDismiss = { viewModel.dismissUpdateSheet() },
             onDownloadApk = { url ->
                 viewModel.dismissUpdateSheet()
-                val target = url.takeIf { UpdateChecker.isTrustedReleaseUrl(it) } ?: UpdateChecker.RELEASES_PAGE_URL
+                val target = url.takeIf { UpdateChecker.isTrustedReleaseUrl(it, requireDownloadPath = true) } ?: UpdateChecker.RELEASES_PAGE_URL
                 onOpenUrl(target)
             },
             onOpenReleasePage = { url ->

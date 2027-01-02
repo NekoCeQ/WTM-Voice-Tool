@@ -47,6 +47,10 @@ class AdbDaemonProtocolTest {
             assertEquals(70, ping!!.version)
             assertEquals(71, com.wtmt.voicechanger.adb.DaemonPingInfo.parse("uid=2000,ver=71").version)
             assertEquals(1, com.wtmt.voicechanger.adb.DaemonPingInfo.parse("uid=2000").version)
+            val parsedWithPkg = com.wtmt.voicechanger.adb.DaemonPingInfo.parse("uid=2000,ver=106,pkg=com.gaijingames.wtm")
+            assertEquals(106, parsedWithPkg.version)
+            assertEquals("com.gaijingames.wtm", parsedWithPkg.allowedPackage)
+            assertNull(com.wtmt.voicechanger.adb.DaemonPingInfo.parse("uid=2000,ver=106").allowedPackage)
 
             // Prepare source payload (200 KB binary)
             val srcFile = tempFolder.newFile("source_voice.bank")
@@ -149,6 +153,29 @@ class AdbDaemonProtocolTest {
             val ping = client.ping()
             assertNotNull(ping)
             assertEquals(105, ping!!.version)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `daemon reports allowedPackageName in ping payload`() {
+        val secret = "test_secret_token_pkg_check_0123456789abcdef"
+        val allowedRoot = tempFolder.newFolder("allowed_root_pkg")
+        val server = AdbDaemonServer(
+            requestedPort = 0,
+            secretToken = secret,
+            daemonVersion = 106,
+            allowedRoots = listOf(allowedRoot.canonicalPath),
+            allowedPackageName = "com.gaijingames.wtm"
+        )
+        server.startAsync()
+        try {
+            val client = AdbDaemonClient(portProvider = { server.boundPort }, tokenProvider = { secret })
+            val ping = client.ping()
+            assertNotNull(ping)
+            assertEquals(106, ping!!.version)
+            assertEquals("com.gaijingames.wtm", ping.allowedPackage)
         } finally {
             server.stop()
         }

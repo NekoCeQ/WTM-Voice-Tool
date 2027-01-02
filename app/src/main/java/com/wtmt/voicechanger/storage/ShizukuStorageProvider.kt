@@ -40,6 +40,9 @@ class ShizukuStorageProvider(
     @Volatile
     private var useShellFallback: Boolean = false
 
+    @Volatile
+    private var syncedAllowedPackage: String? = null
+
     private val bindMutex = Mutex()
 
     private val userServiceArgs: Shizuku.UserServiceArgs by lazy {
@@ -78,6 +81,7 @@ class ShizukuStorageProvider(
         fileService = null
         activeConnection = null
         useShellFallback = false
+        syncedAllowedPackage = null
         if (oldConn != null && Shizuku.pingBinder()) {
             runCatching { Shizuku.unbindUserService(userServiceArgs, oldConn, true) }
         }
@@ -96,9 +100,20 @@ class ShizukuStorageProvider(
      * Attempts to obtain the AIDL UserService. Returns null if UserService fails or times out
      * (cleaning up any stale binding so Shizuku never gets stuck).
      */
+    private fun syncAllowedPackageIfNeeded(svc: IFileService) {
+        val pkg = expectedPackageNameProvider()?.trim()?.takeIf { PathSafetyGuard.isValidAndroidPackageName(it) }
+        if (pkg != null && pkg != syncedAllowedPackage) {
+            runCatching {
+                svc.setAllowedPackage(pkg)
+                syncedAllowedPackage = pkg
+            }
+        }
+    }
+
     private suspend fun tryGetUserService(allowRetryBind: Boolean): IFileService? = bindMutex.withLock {
         val current = fileService
         if (current != null && current.asBinder().pingBinder()) {
+            syncAllowedPackageIfNeeded(current)
             return@withLock current
         }
         fileService = null
@@ -135,6 +150,7 @@ class ShizukuStorageProvider(
 
             override fun onServiceDisconnected(name: ComponentName?) {
                 fileService = null
+                syncedAllowedPackage = null
             }
         }
 
@@ -147,6 +163,7 @@ class ShizukuStorageProvider(
                 deferred.await()
             }
             useShellFallback = false
+            syncAllowedPackageIfNeeded(svc)
             svc
         } catch (_: Throwable) {
             // Always clean up timed-out or failed UserService binding to avoid stuck records
@@ -353,8 +370,9 @@ class ShizukuStorageProvider(
     // ==================== Unified File Operations (Dual Channel) ====================
 
     private suspend fun existsViaShell(path: String): Boolean {
+        val safePath = PathSafetyGuard.validateGameSoundPath(path, expectedPackageName = expectedPackageNameProvider()).getOrNull() ?: return false
         return runCatching {
-            execShell("[ -e ${quote(path)} ]").exitCode == 0
+            execShell("[ ! -L ${quote(safePath)} ] && [ -e ${quote(safePath)} ]").exitCode == 0
         }.getOrDefault(false)
     }
 

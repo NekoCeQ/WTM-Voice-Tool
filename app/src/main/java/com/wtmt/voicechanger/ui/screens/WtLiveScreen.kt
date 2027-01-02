@@ -72,7 +72,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -935,14 +934,14 @@ private fun WtLiveSoundCard(
     onOpenPost: () -> Unit
 ) {
     val thumbnailUrl = if (noImageMode) null else item.thumbnailUrl
-    val bitmap by produceState<ImageBitmap?>(
-        initialValue = thumbnailUrl?.let { WtLiveImageLoader.getCached(it) },
-        key1 = thumbnailUrl
-    ) {
-        value = if (thumbnailUrl == null) {
-            null
-        } else {
-            value ?: WtLiveImageLoader.load(thumbnailUrl)
+    var bitmap by remember(thumbnailUrl) {
+        mutableStateOf<ImageBitmap?>(thumbnailUrl?.let { WtLiveImageLoader.getCached(it) })
+    }
+    LaunchedEffect(thumbnailUrl) {
+        if (thumbnailUrl == null) {
+            bitmap = null
+        } else if (bitmap == null) {
+            bitmap = WtLiveImageLoader.load(thumbnailUrl)
         }
     }
 

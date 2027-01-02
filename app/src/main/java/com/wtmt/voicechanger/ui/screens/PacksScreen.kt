@@ -784,7 +784,7 @@ fun PacksScreen(
                 )
                 SheetActionRow(
                     icon = Icons.Rounded.UploadFile,
-                    title = "导入 ZIP 压缩包",
+                    title = "导入压缩包（ZIP / RAR）",
                     subtitle = "自动识别手游语音包与 PC 端游语音包结构",
                     tint = WtmColors.TechYellow,
                     onClick = {
@@ -1696,7 +1696,7 @@ private fun LauncherHeroCard(
                         )
                         Text(
                             text = when {
-                                primaryPack == null -> "导入 ZIP 或 .bank 语音包后，即可一键安全启动并在大厅热替换"
+                                primaryPack == null -> "导入 ZIP / RAR 或 .bank 语音包后，即可一键安全启动并在大厅热替换"
                                 selectedLangBadge != null -> "${primaryPack.files.size} 个文件 · ${formatFileSize(primaryPack.totalSize)} · 覆盖 $selectedLangBadge"
                                 else -> "${primaryPack.files.size} 个文件 · ${formatFileSize(primaryPack.totalSize)}"
                             },

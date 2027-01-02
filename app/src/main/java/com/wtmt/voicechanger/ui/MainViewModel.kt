@@ -26,6 +26,8 @@ import com.wtmt.voicechanger.adapter.MatchConfidence
 import com.wtmt.voicechanger.adapter.PcAdaptSession
 import com.wtmt.voicechanger.adapter.PcVoicePackAdapter
 import com.wtmt.voicechanger.data.AppConfig
+import com.wtmt.voicechanger.data.ArchiveFormat
+import com.wtmt.voicechanger.data.ArchiveFormatDetector
 import com.wtmt.voicechanger.data.BackupManifest
 import com.wtmt.voicechanger.data.GameSoundItem
 import com.wtmt.voicechanger.data.PackContentDetector
@@ -360,19 +362,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return low.endsWith(".7z")
     }
 
+    private suspend fun inspectUriFileHeader(uri: Uri): Pair<ArchiveFormat, Boolean> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
+                    val (buf, n) = ArchiveFormatDetector.readHeader(stream, 12)
+                    ArchiveFormatDetector.detect(buf, n) to ArchiveFormatDetector.isFmodAudioHeader(buf, n)
+                }
+            }.getOrNull() ?: (ArchiveFormat.UNKNOWN to false)
+        }
+
     fun smartImportZip(uri: Uri) {
         viewModelScope.launch {
-            val displayName = withContext(Dispatchers.IO) { queryDisplayName(uri).orEmpty() }
-            if (displayName.isNotBlank()) {
-                if (isBankOrFsbName(displayName)) {
+            val (displayName, headerResult) = withContext(Dispatchers.IO) {
+                queryDisplayName(uri).orEmpty() to inspectUriFileHeader(uri)
+            }
+            val (format, isFmodAudio) = headerResult
+            if (format == ArchiveFormat.UNKNOWN) {
+                if (isFmodAudio && isBankOrFsbName(displayName)) {
                     toast("检测到所选为 .bank/.fsb 音频文件，已自动转入「导入 .bank 文件」流程")
                     importBankFiles(listOf(uri), displayName.substringBeforeLast('.').ifBlank { "导入 Bank 语音包" })
-                    return@launch
+                } else {
+                    toast(ArchiveFormatDetector.NOT_ARCHIVE_ERROR_MESSAGE)
                 }
-                if (isUnsupportedArchiveName(displayName)) {
-                    toast("当前选择的是 7z 压缩包，暂不支持直接解压；请先用解压软件解压后改用「导入文件夹」")
-                    return@launch
-                }
+                return@launch
             }
             runExclusiveTask { token ->
                 setBusyTask(token, BusyTask("检测压缩包结构", "正在识别语音包格式..."))
@@ -1164,7 +1177,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun performImportZipPack(uri: Uri, token: ExclusiveTaskToken) {
-        setBusyTask(token, BusyTask("导入语音包", "正在解析 ZIP 文件...", 0f))
+        setBusyTask(token, BusyTask("导入语音包", "正在解析压缩包...", 0f))
         val res = repository.importFromZipUri(uri) { p, msg ->
             setBusyTask(token, BusyTask("导入语音包", msg, p))
         }
@@ -1202,10 +1215,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val namedUris = withContext(Dispatchers.IO) {
                 uris.map { it to (queryDisplayName(it).orEmpty()) }
             }
-            if (namedUris.size == 1 && namedUris.first().second.lowercase().endsWith(".zip")) {
-                toast("检测到所选为 ZIP 压缩包，已自动转入「导入 ZIP 压缩包」流程")
-                smartImportZip(namedUris.first().first)
-                return@launch
+            if (namedUris.size == 1) {
+                val singleUri = namedUris.first().first
+                val (format, _) = inspectUriFileHeader(singleUri)
+                if (format == ArchiveFormat.ZIP || format == ArchiveFormat.RAR4 || format == ArchiveFormat.RAR5) {
+                    toast("检测到所选为压缩包，已自动转入「导入压缩包」流程")
+                    smartImportZip(singleUri)
+                    return@launch
+                }
             }
             val validUris = namedUris
                 .filter { (_, name) -> name.isBlank() || isBankOrFsbName(name) }
@@ -1438,17 +1455,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun inspectPcZip(uri: Uri) {
         viewModelScope.launch {
-            val displayName = withContext(Dispatchers.IO) { queryDisplayName(uri).orEmpty() }
-            if (displayName.isNotBlank()) {
-                if (isBankOrFsbName(displayName)) {
+            val (displayName, headerResult) = withContext(Dispatchers.IO) {
+                queryDisplayName(uri).orEmpty() to inspectUriFileHeader(uri)
+            }
+            val (format, isFmodAudio) = headerResult
+            if (format == ArchiveFormat.UNKNOWN) {
+                if (isFmodAudio && isBankOrFsbName(displayName)) {
                     toast("检测到所选为 .bank 音频文件，已自动载入 PC 适配")
                     inspectPcBankUris(listOf(uri), displayName.substringBeforeLast('.').ifBlank { "PC 适配 Bank" })
-                    return@launch
+                } else {
+                    toast(ArchiveFormatDetector.NOT_ARCHIVE_ERROR_MESSAGE)
                 }
-                if (isUnsupportedArchiveName(displayName)) {
-                    toast("暂不支持直接解析 7z 压缩包，请先用解压软件解压后改用「选择文件夹」")
-                    return@launch
-                }
+                return@launch
             }
             runExclusiveTask { token ->
                 setBusyTask(token, BusyTask("分析 PC 语音包", "正在解压并解析 FMOD Bank 结构..."))

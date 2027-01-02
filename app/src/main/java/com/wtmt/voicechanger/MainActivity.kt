@@ -143,6 +143,7 @@ import com.wtmt.voicechanger.ui.components.QuickGuideBottomSheet
 import com.wtmt.voicechanger.ui.components.SheetHeader
 import com.wtmt.voicechanger.ui.components.SpotlightGuideOverlay
 import com.wtmt.voicechanger.ui.components.SpotlightRegistry
+import com.wtmt.voicechanger.util.ARCHIVE_PICKER_MIME_TYPES
 import com.wtmt.voicechanger.util.OpenDocumentInDownloads
 import com.wtmt.voicechanger.util.OpenDocumentTreeInDownloads
 import com.wtmt.voicechanger.util.OpenMultipleDocumentsInDownloads
@@ -512,7 +513,7 @@ class MainActivity : ComponentActivity() {
                                         onOpenGuide = { showGuideSheet = true },
                                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
                                         onOpenOfficialRepo = { openExternalUrl(UpdateChecker.REPO_URL) },
-                                        onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                                        onImportZip = { importZipLauncher.launch(ARCHIVE_PICKER_MIME_TYPES) },
                                         onImportBanks = { importBanksLauncher.launch(arrayOf("*/*")) },
                                         onImportFolder = { importFolderLauncher.launch(null) },
                                         onStartHotSwap = { packIds, launchGame ->
@@ -531,7 +532,7 @@ class MainActivity : ComponentActivity() {
                                         topBarOffsetProvider = { topBarOffsetPxState.floatValue },
                                         onExpandTopBar = expandTopBar,
                                         onTopScrollOffsetChanged = reportTopScrollOffset,
-                                        onPickPcZip = { pcZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                                        onPickPcZip = { pcZipLauncher.launch(ARCHIVE_PICKER_MIME_TYPES) },
                                         onPickPcFolder = { pcFolderLauncher.launch(null) },
                                         onPickLocalBank = { studioLocalBankLauncher.launch(arrayOf("*/*")) },
                                         onPickStudioSlotAudio = { slotIdx ->

@@ -63,14 +63,41 @@ object ArchiveFormatDetector {
         }.getOrDefault(ArchiveFormat.UNKNOWN)
     }
 
-    fun detect(stream: InputStream): ArchiveFormat {
-        val header = ByteArray(8)
+    fun isFmodAudioHeader(header: ByteArray, length: Int = header.size): Boolean {
+        val len = minOf(length, header.size)
+        if (len < 4) return false
+        val isRiff = header[0] == 0x52.toByte() &&
+            header[1] == 0x49.toByte() &&
+            header[2] == 0x46.toByte() &&
+            header[3] == 0x46.toByte()
+        if (isRiff) {
+            val isWebp = len >= 12 &&
+                header[8] == 0x57.toByte() &&
+                header[9] == 0x45.toByte() &&
+                header[10] == 0x42.toByte() &&
+                header[11] == 0x50.toByte()
+            return !isWebp
+        }
+        return header[0] == 0x46.toByte() &&
+            header[1] == 0x53.toByte() &&
+            header[2] == 0x42.toByte() &&
+            header[3] == 0x35.toByte()
+    }
+
+    fun readHeader(stream: InputStream, maxBytes: Int = 12): Pair<ByteArray, Int> {
+        val size = maxBytes.coerceAtLeast(0)
+        val header = ByteArray(size)
         var totalRead = 0
         while (totalRead < header.size) {
             val r = stream.read(header, totalRead, header.size - totalRead)
             if (r <= 0) break
             totalRead += r
         }
+        return header to totalRead
+    }
+
+    fun detect(stream: InputStream): ArchiveFormat {
+        val (header, totalRead) = readHeader(stream)
         return detect(header, totalRead)
     }
 

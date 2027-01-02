@@ -7,6 +7,14 @@ import android.os.Build
 import android.provider.DocumentsContract
 import androidx.activity.result.contract.ActivityResultContracts
 
+val ARCHIVE_PICKER_MIME_TYPES: Array<String> = arrayOf(
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/vnd.rar",
+    "application/x-rar-compressed",
+    "application/octet-stream"
+)
+
 internal object DownloadsInitialUri {
     private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
     private const val DOWNLOAD_DOC_ID = "primary:Download"
